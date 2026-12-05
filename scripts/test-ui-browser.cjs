@@ -41,6 +41,26 @@ function assert(condition, message) {
   if (!condition) fail(message)
 }
 
+/**
+ * `page.waitForFunction` for a predicate that has to await something: the
+ * clipboard, CacheStorage. Playwright does not await the predicate, and a
+ * Promise is truthy, so `waitForFunction(async () => false)` resolves at once.
+ * Seven waits in this file were written that way and passed without checking
+ * anything until this replaced them. A page mid-navigation reads as "not yet".
+ */
+async function waitForAsyncCondition(page, predicate, arg, { timeout = 10000, message } = {}) {
+  const deadline = Date.now() + timeout
+  for (;;) {
+    const met = await page.evaluate(predicate, arg).catch(error => {
+      if (/Execution context was destroyed|navigat/i.test(error.message)) return false
+      throw error
+    })
+    if (met) return
+    if (Date.now() > deadline) fail(message || `waited ${timeout}ms for a condition that never held`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+}
+
 /** A square is a passive image or contains the board library's piece button. */
 function readBoardSquareLabel(element) {
   return element.getAttribute('aria-label')
@@ -7117,12 +7137,12 @@ async function checkLiveExportCopy(browser) {
         await page.evaluate(() => { window.__liveNativeSelection = null })
         await page.keyboard.press('Meta+c')
         assert(await page.evaluate(() => window.__liveNativeSelection) === expected, 'Command+C did not copy the selected read-only PGN')
-        if (nativeClipboard) await page.waitForFunction(async text => await window.__readLiveClipboard() === text, expected, { timeout: 5000 })
+        if (nativeClipboard) await waitForAsyncCondition(page, async text => await window.__readLiveClipboard() === text, expected, { timeout: 5000 })
         const prefix = expected.slice(0, 24)
         await output.evaluate((el, length) => el.setSelectionRange(0, length), prefix.length)
         await page.keyboard.press('Control+c')
         assert(await page.evaluate(() => window.__liveNativeSelection) === prefix, 'read-only Copy ignored a partial selection')
-        if (nativeClipboard) await page.waitForFunction(async text => await window.__readLiveClipboard() === text, prefix, { timeout: 5000 })
+        if (nativeClipboard) await waitForAsyncCondition(page, async text => await window.__readLiveClipboard() === text, prefix, { timeout: 5000 })
         await output.press('Control+a')
       }
       await output.focus(); await output.press('Control+a')
@@ -7341,7 +7361,7 @@ async function checkManualClipboardFallback(browser) {
         assert(await field.inputValue() === value, 'manual selection changed the text')
         await page.keyboard.press('Control+c')
         assert(await page.evaluate(() => window.__manualCopySelection) === value, 'native Copy did not receive the entire selected text')
-        if (nativeClipboard) await page.waitForFunction(async value => await window.__readManualClipboard() === value, value, { timeout: 5000 })
+        if (nativeClipboard) await waitForAsyncCondition(page, async value => await window.__readManualClipboard() === value, value, { timeout: 5000 })
       }
       const output = dialog.getByRole('textbox', { name: 'Annotated Output', exact: true })
       assert(await output.evaluate(el => el.scrollHeight > el.clientHeight * 2), 'manual-copy fixture does not extend beyond the visible field')
@@ -7362,7 +7382,7 @@ async function checkManualClipboardFallback(browser) {
       await link.evaluate(el => el.setSelectionRange(0, 0))
       await link.press('Meta+a'); await link.press('Meta+c')
       assert(await page.evaluate(() => window.__manualCopySelection) === url, 'Command+A/C did not copy the whole read-only fallback link')
-      if (nativeClipboard) await page.waitForFunction(async value => await window.__readManualClipboard() === value, url, { timeout: 5000 })
+      if (nativeClipboard) await waitForAsyncCondition(page, async value => await window.__readManualClipboard() === value, url, { timeout: 5000 })
       await dialog.getByRole('button', { name: 'FEN', exact: true }).click()
       assert(await dialog.getByRole('button', { name: 'Select PGN text', exact: true }).count() === 0, 'FEN tab offers selection of the previous PGN')
       const fen = dialog.locator('.fen-textarea')
@@ -15944,7 +15964,7 @@ async function checkConsoleSelectAll(browser) {
         assert(await output.evaluate(el => document.activeElement === el && window.getSelection()?.toString() === el.textContent), 'console Select All includes other page text or misses output')
         await page.keyboard.press('Control+c')
         assert(await page.evaluate(() => window.__nativeConsoleCopy) === text, 'native Copy did not receive the selected console text')
-        if (nativeClipboard) await page.waitForFunction(async text => await window.__readConsoleClipboard() === text, text, { timeout: 5000 })
+        if (nativeClipboard) await waitForAsyncCondition(page, async text => await window.__readConsoleClipboard() === text, text, { timeout: 5000 })
         return text
       }
       await run('uci')
@@ -22651,6 +22671,9 @@ async function checkCrossOriginIsolationIsRestored(browser) {
   const requestsByPath = new Map()
   let removedAsset = null
   let serverFailureStatus = 0
+  // Stands in for a later deploy's build-files.json, which is what sw.js
+  // reads to decide which cached chunks are still wanted.
+  let buildFilesOverride = null
   const types = {
     '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
     '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml',
@@ -22665,6 +22688,11 @@ async function checkCrossOriginIsolationIsRestored(browser) {
     }
     if (url.pathname === removedAsset) {
       response.writeHead(404).end('removed by deployment')
+      return
+    }
+    if (buildFilesOverride && url.pathname === '/web-chess/build-files.json') {
+      response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+        .end(JSON.stringify(buildFilesOverride))
       return
     }
     let filePath = decodeURIComponent(url.pathname).replace(/^\/web-chess\/?/, '') || 'index.html'
@@ -22748,7 +22776,7 @@ async function checkCrossOriginIsolationIsRestored(browser) {
         .map(el => new URL(el.src || el.href).pathname)
         .filter(url => url.includes('/assets/')))
     assert(assetPaths.length >= 4, 'the cache check needs the production scripts and stylesheet')
-    await page.waitForFunction(async paths => {
+    await waitForAsyncCondition(page, async paths => {
       const cache = await caches.open('web-chess-v1:runtime')
       return (await Promise.all(paths.map(url => cache.match(url)))).every(Boolean)
     }, assetPaths)
@@ -22777,6 +22805,54 @@ async function checkCrossOriginIsolationIsRestored(browser) {
     assert((requestsByPath.get('/web-chess/index.html') || 0) === documentBefore + 1,
       'the mutable document stopped checking the network for new releases')
     console.log('  deploy: a saved chunk survives removal; a new hash and the document still reach the network')
+
+    // Saved chunks are kept for the deployed build and the one before it, and
+    // no longer: before this every deploy added a full set to every returning
+    // reader's cache for good. Three fake deploys, each adding one chunk name
+    // to the real list, so the page itself keeps working throughout.
+    const builtFiles = JSON.parse(fs.readFileSync(path.join(dist, 'build-files.json'), 'utf8')).files
+    assert(builtFiles.some(file => /reviewBackupWorker-/.test(file)),
+      'build-files.json leaves out the review worker, so the service worker would evict it on every visit')
+    const assetUrl = name => new URL(`assets/${name}`, bare).href
+    const cachedNames = () => page.evaluate(async () =>
+      (await (await caches.open('web-chess-v1:runtime')).keys()).map(request => request.url.split('/').pop()))
+    const seed = names => page.evaluate(async urls => {
+      const cache = await caches.open('web-chess-v1:runtime')
+      for (const url of urls) await cache.put(url, new Response('// an older build', { headers: { 'Content-Type': 'text/javascript' } }))
+    }, names.map(assetUrl))
+    // Waits for the worker to record the deploy, and for `gone` to leave the
+    // cache when one is named; the record is written before anything is evicted.
+    const deploy = async (added, gone) => {
+      buildFilesOverride = { files: [...builtFiles, `assets/${added}`] }
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await waitForAsyncCondition(page, async ({ record, added, gone }) => {
+        const cache = await caches.open('web-chess-v1:runtime')
+        const stored = await cache.match(record)
+        const builds = stored ? await stored.json() : null
+        return Boolean(builds && builds.current.includes(added)) && !(gone && await cache.match(gone))
+      }, { record: new URL('__web-chess-sw-builds.json', bare).href, added: assetUrl(added), gone: gone && assetUrl(gone) },
+      { message: `deploying ${added}: the worker did not record it${gone ? ` and evict ${gone}` : ''}` })
+    }
+
+    // Nothing is evicted before a deploy has been seen: an older chunk in the
+    // cache may still be what an open tab needs.
+    await seed(['older-build-0a0a0a0a.js', 'next-build-1b1b1b1b.js'])
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.locator('#chessboard-square-e2').waitFor()
+    await page.waitForTimeout(1000)
+    assert((await cachedNames()).includes('older-build-0a0a0a0a.js'),
+      'a chunk of an unknown older build was evicted before any deploy was seen')
+
+    await deploy('next-build-1b1b1b1b.js', 'older-build-0a0a0a0a.js')
+    await deploy('after-next-2c2c2c2c.js', null)
+    assert((await cachedNames()).includes('next-build-1b1b1b1b.js'),
+      'the previous build’s chunk was evicted, which breaks a tab opened before the latest deploy')
+    await deploy('third-build-3d3d3d3d.js', 'next-build-1b1b1b1b.js')
+    const kept = await cachedNames()
+    const missing = assetPaths.map(url => url.split('/').pop()).filter(name => !kept.includes(name))
+    assert(missing.length === 0, `the running build’s chunks were evicted: ${missing.join(', ')}`)
+    buildFilesOverride = null
+    console.log('  deploys: chunks two builds old evicted; the current and previous builds kept')
 
     // A Range request must be served correctly through the worker, and no
     // partial may land in the cache.

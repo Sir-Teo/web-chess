@@ -78,6 +78,20 @@ const NETWORK_FAILED = Symbol('network failed');
 
 /** The document to fall back to when a navigation cannot reach the network. */
 const APP_SHELL_URL = './index.html';
+/**
+ * The list of every file under assets/ in the deployed build (the
+ * build-file-list plugin in vite.config.ts writes it).
+ *
+ * Hashed chunks are cached for good -- an old tab must still be able to load
+ * the lazy dialog it was built against after a deploy removes it from the
+ * server -- so without pruning, every deploy added a full set of chunks to every
+ * returning reader's cache and nothing ever left. The rule: keep the current
+ * build's chunks and the previous build's, which covers a tab opened before the
+ * latest deploy, and drop the rest.
+ */
+const BUILD_FILES_URL = './build-files.json';
+/** A cache entry, not a real file: the chunk lists of the last two builds seen. */
+const BUILDS_RECORD_URL = './__web-chess-sw-builds.json';
 
 let coepCredentialless = false;
 
@@ -162,6 +176,77 @@ function isCacheable(request, url) {
   return request.method === 'GET' && url.origin === self.location.origin;
 }
 
+function scopeUrl(path) {
+  return new URL(path, self.registration.scope).href;
+}
+
+function buildFileUrls(list) {
+  const files = list && Array.isArray(list.files) ? list.files : [];
+  return files.filter((file) => typeof file === 'string').map(scopeUrl).sort();
+}
+
+/**
+ * Drop cached chunks that belong to neither the deployed build nor the one
+ * before it. Until the first deploy after this worker started recording, it
+ * only records: it cannot know which of the older chunks an open tab still
+ * needs. Any failure -- offline, no list on an older deploy, a
+ * malformed file -- leaves the cache exactly as it was.
+ */
+async function pruneOldBuildAssets() {
+  try {
+    // Revalidated rather than taken from the HTTP cache: a list older than
+    // the document just stored would name the previous build as current and
+    // evict the chunks this page is about to load. It runs once per network
+    // navigation, and on GitHub Pages it is usually a 304.
+    const response = await fetch(scopeUrl(BUILD_FILES_URL), { cache: 'no-cache' });
+    if (response.status !== 200) return;
+    const current = buildFileUrls(await response.json());
+    if (current.length === 0) return;
+
+    const cache = await caches.open(CACHE_NAME);
+    const stored = await cache.match(scopeUrl(BUILDS_RECORD_URL));
+    const record = stored ? await stored.json() : null;
+    const known = record && Array.isArray(record.current) ? record : null;
+    const sameBuild = known !== null && known.current.join('\n') === current.join('\n');
+    if (!sameBuild) {
+      await cache.put(
+        scopeUrl(BUILDS_RECORD_URL),
+        Response.json({ current, previous: known ? known.current : null }),
+      );
+    }
+    // previous is null until a deploy has been seen: the first record cannot
+    // tell the chunks an open tab still needs from dead ones, so eviction waits.
+    const previous = sameBuild ? known.previous : known && known.current;
+    if (!Array.isArray(previous)) return;
+
+    const keep = new Set([...current, ...previous]);
+    const assetsPrefix = scopeUrl('assets/');
+    for (const request of await cache.keys()) {
+      const url = request.url.split(/[?#]/)[0];
+      if (url.startsWith(assetsPrefix) && !keep.has(url)) await cache.delete(request);
+    }
+  } catch {
+    // Pruning is housekeeping; it must never break a page load.
+  }
+}
+
+/**
+ * The engine binaries are named by Stockfish major version (stockfish-19-lite
+ * .wasm), not by content hash, and live outside assets/, so the build list
+ * does not cover them. When one
+ * version is stored, the cached files of every other version are dead weight:
+ * after the 18 -> 19 upgrade that was ~14 MB per returning reader.
+ */
+async function pruneOtherEngineVersions(storedUrl) {
+  const match = /\/engine\/stockfish-(\d+)-[^/]*$/.exec(new URL(storedUrl).pathname);
+  if (!match) return;
+  const cache = await caches.open(CACHE_NAME);
+  for (const request of await cache.keys()) {
+    const other = /\/engine\/stockfish-(\d+)-[^/]*$/.exec(new URL(request.url).pathname);
+    if (other && other[1] !== match[1]) await cache.delete(request);
+  }
+}
+
 function isImmutableBuildAsset(request, url) {
   const assetsPath = new URL('assets/', self.registration.scope).pathname;
   return isCacheable(request, url)
@@ -205,6 +290,10 @@ async function respond(event) {
         caches
           .open(CACHE_NAME)
           .then((cache) => cache.put(cacheKey, copy))
+          .then(() => {
+            if (request.mode === 'navigate') return pruneOldBuildAssets();
+            return pruneOtherEngineVersions(request.url);
+          })
           // Quota is the realistic failure here, and a cache miss later is a
           // far better outcome than a rejected fetch event now.
           .catch(() => undefined)

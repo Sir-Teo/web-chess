@@ -555,7 +555,10 @@ given, and the app answering the reader who touches it.
   to its own responses, which is the only way a host like GitHub Pages can give
   the page the cross-origin isolation multi-threaded Stockfish needs, and it
   caches what it serves so the app opens offline. They live in one worker
-  because a second one registered at the same scope replaces the first.
+  because a second one registered at the same scope replaces the first. The
+  cache holds the current and previous builds' chunks and one engine version;
+  older ones are evicted (see "How long a chunk stays cached" in
+  [docs/architecture.md](docs/architecture.md)).
 
 ## Quality Gates
 

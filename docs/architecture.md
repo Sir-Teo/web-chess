@@ -1354,6 +1354,26 @@ first attempt produced a `react` chunk of 0.00 kB and left everything in
 `index`. The build output reports chunk sizes and nothing else would have
 said so; read them after changing this.
 
+### How long a chunk stays cached
+
+`sw.js` serves a hashed chunk from its cache once it has one, and keeps it
+there when a deploy removes the file from the server: a tab opened before the
+deploy still has to be able to load the lazy dialog it was built against.
+Until December 2026 nothing ever left, so every deploy added a full set of
+chunks to every returning reader's cache, and the Stockfish 18 → 19 upgrade
+left ~14 MB of dead engine files behind.
+
+Now the build writes `build-files.json`, every file under `assets/` (the
+`build-file-list` plugin in `vite.config.ts`; not Vite's `build.manifest`,
+which leaves out the bundled review worker), and on each network navigation
+the worker keeps the chunks of the deployed build and of the one before it and
+deletes the rest. The first time it runs it only records: until it has seen a
+deploy it cannot tell an older chunk an open tab still needs from a dead one.
+Engine files are named by Stockfish major version, not hash, so storing one
+version deletes the cached files of any other. The `offline` browser check
+walks three fake deploys through this and fails if the previous build's chunks
+are evicted, if nothing is, or if anything is before a deploy has been seen.
+
 ## Project Invariants
 
 - Engine scores are POV side-to-move; after a move the perspective flips.

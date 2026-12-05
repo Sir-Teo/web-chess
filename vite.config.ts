@@ -1,6 +1,8 @@
 // vitest/config re-exports Vite's defineConfig with the `test` field typed.
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { deferStylesheets } from './src/engine/indexHtml'
 
 const crossOriginIsolationHeaders = {
@@ -15,6 +17,19 @@ export default defineConfig({
     // stylesheet had landed, which was 2724ms behind a 3G connection.
     name: 'defer-stylesheet',
     transformIndexHtml: (html: string) => deferStylesheets(html),
+  }, {
+    // Every file of this build under assets/, which public/sw.js reads to
+    // evict the cached chunks of builds two or more deploys old. Not Vite's
+    // build.manifest: that leaves out the bundled review worker, which the
+    // service worker would then have evicted on every visit. Written after
+    // the bundle, when the worker's file is part of it, and at the root, where
+    // a static host serves it (Vite's default .vite/ may not be).
+    name: 'build-file-list',
+    apply: 'build',
+    async writeBundle(options, bundle) {
+      const files = Object.keys(bundle).filter((file) => file.startsWith('assets/')).sort()
+      await writeFile(join(options.dir ?? 'dist', 'build-files.json'), `${JSON.stringify({ files }, null, 2)}\n`)
+    },
   }],
   base: '/web-chess/',
   build: {
