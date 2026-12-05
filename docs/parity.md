@@ -18,19 +18,25 @@ typecheck during this work. Run the gate, then read `$?`.
 
 ## Where each check runs
 
-| check | `verify` | deploy (push to `main` or manual dispatch) |
-| --- | --- | --- |
-| typecheck / lint / unit tests | yes | no |
-| dependency audit | no; run `npm run audit` | no |
-| browser workflows | no; run `npm run test:ui:browser` | no |
-| production bundle | TypeScript + Vite | Vite |
+| check | `verify` | CI (pull requests, push to `main`) | deploy (push to `main` or manual dispatch) |
+| --- | --- | --- | --- |
+| typecheck / lint / unit tests | yes | yes | no |
+| dependency audit | no; run `npm run audit` | yes | no |
+| bundle-size budget | yes (`npm run size`) | yes | no |
+| browser workflows | no; run `npm run test:ui:browser` | no | no |
+| production bundle | TypeScript + Vite | TypeScript + Vite | Vite |
 
-The only configured workflow is [deploy.yml](../.github/workflows/deploy.yml).
-It installs dependencies with `npm ci --no-audit`, builds with `npx vite build`
-on Node 20, and publishes to Pages. Commit `30bad69` deliberately removed
-`ci.yml` and the deployment verification steps. A successful deployment records
-a successful bundle and publication; verification results come from the local
-commands above. Changes to the checks should keep this table synchronized.
+Two workflows are configured, both on Node 24 (Node 20 reached end of life on
+2026-04-30). [ci.yml](../.github/workflows/ci.yml) runs the audit and
+`npm run verify` and *reports*: it does not gate publishing.
+[deploy.yml](../.github/workflows/deploy.yml) installs with `npm ci --no-audit`,
+builds with `npx vite build` and publishes to Pages. Commit `30bad69`
+deliberately removed the verification steps from deployment, and that stays
+true; ci.yml was restored in December 2026 as a separate, non-blocking signal
+(make it a required status check in branch protection to gate merges instead).
+The size budgets and the reasons for them are in
+[scripts/check-bundle-size.js](../scripts/check-bundle-size.js). Changes to the
+checks should keep this table synchronized.
 
 The browser suite is also the only tier that can cover App-level *wiring* —
 which rule applies in which mode. `checkPlayedMoveBecomesTheGame` is there for

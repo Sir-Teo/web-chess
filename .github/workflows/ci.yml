@@ -1,0 +1,48 @@
+name: CI
+
+# Fast checks on every pull request and every push to main: typecheck, lint,
+# unit tests, a production build and the bundle-size budget -- about a minute.
+#
+# Deliberately NOT a gate on deployment. Commit 30bad69 removed the gates from
+# deploy.yml on purpose, so Pages publishes even when a check here fails; this
+# workflow reports instead of blocking. Branch protection can make it required
+# for merging without touching deploys. The Playwright browser suite
+# (`npm run test:ui:browser`, ~30 minutes) is not run here; see
+# docs/parity.md.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit
+
+      - name: Audit dependencies
+        run: npm run audit
+
+      # typecheck -> lint -> unit tests -> build -> size budget, stopping at the
+      # first failure. The same command developers run locally.
+      - name: Verify
+        run: npm run verify

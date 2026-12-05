@@ -2,6 +2,9 @@
 
 A browser chess app for playing, importing, and reviewing games with Stockfish-powered analysis.
 
+The [December 5 review](docs/competitor-and-ux-review-2026-12-05.md) compares Web Chess
+with Lichess, Chess.com and the free web reviewers on UI/UX, performance and code
+health, and sets the current roadmap.
 The [October 27 audit](docs/audit-2026-10-27.md) records the continuing study-navigation
 improvements and browser verification. The [October 25 audit](docs/audit-2026-10-25.md) records the library,
 import, position-setup, keyboard and dependency fixes with validation evidence.
@@ -681,9 +684,11 @@ The Lichess Opening Explorer endpoints require API authentication. Create a pers
 ## Continuous Deployment
 
 GitHub Actions installs dependencies, builds the site with Vite, and deploys to
-GitHub Pages whenever code is pushed to `main`. Automated audit, typecheck,
-lint, unit-test, and browser-test gates are disabled in GitHub Actions. The
-local verification commands above remain available.
+GitHub Pages whenever code is pushed to `main`; deployment is not gated on any
+check. A separate CI workflow runs the dependency audit, typecheck, lint, unit
+tests, production build and bundle-size budget on every pull request and push to
+`main`, and reports the result without blocking deployment. The browser suite
+runs locally only (`npm run test:ui:browser`).
 
 ## Related Apps
 
@@ -697,9 +702,11 @@ review pass, a saved-game library — for Go and xiangqi:
 current as things land here.
 [`docs/cross-app-learning-plan.md`](docs/cross-app-learning-plan.md) compares the
 three and tracks what is worth moving between them.
-[`docs/architecture.md`](docs/architecture.md) covers this app on its own, and
-[`docs/audit-2026-09-pass-5.md`](docs/audit-2026-09-pass-5.md) is the latest
-audit pass, including the measurements behind the numbers above.
+[`docs/architecture.md`](docs/architecture.md) covers this app on its own.
+[`docs/competitor-and-ux-review-2026-12-05.md`](docs/competitor-and-ux-review-2026-12-05.md)
+compares it with Lichess, Chess.com and the free web reviewers and sets the
+current roadmap; the audits linked at the top of this file hold the earlier
+measurements.
 
 ## License
 

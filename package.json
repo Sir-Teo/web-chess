@@ -9,7 +9,8 @@
     "audit": "npm audit --audit-level=moderate",
     "lint": "eslint .",
     "typecheck": "tsc -b",
-    "verify": "npm run typecheck && npm run lint && npm test && npm run build",
+    "verify": "npm run typecheck && npm run lint && npm test && npm run build && npm run size",
+    "size": "node scripts/check-bundle-size.js",
     "test": "vitest run",
     "sync:stockfish": "node scripts/sync-stockfish-assets.js",
     "test:ui:install": "playwright install chromium",
@@ -18,7 +19,6 @@
   },
   "dependencies": {
     "chess.js": "^1.4.0",
-    "coi-serviceworker": "^0.1.7",
     "react": "^19.2.0",
     "react-chessboard": "^5.10.0",
     "react-dom": "^19.2.0",

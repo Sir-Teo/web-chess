@@ -38,7 +38,8 @@ flowchart LR
 
 ## Main Thread
 
-`src/App.tsx` is the whole application shell, and at ~6,400 lines it is by far
+`src/App.tsx` is the whole application shell, and at ~10,400 lines (December
+2026; it was ~6,400 when this section was first written) it is by far
 the largest file in the repo. It owns the board, the panels, every dialog, and
 all persisted settings. This is the one place the three apps diverge sharply:
 web-katrain moved the equivalent state into `store/gameStore.ts` and has
@@ -85,9 +86,13 @@ PGN export can include either.
   interval rather than per line, because the engine emits far faster than the
   UI can usefully render.
 - Engine builds are declared in `engine/profiles.ts` with the capabilities each
-  needs. `lite-single-local` is the default because it needs no special
-  headers; the multi-threaded builds need cross-origin isolation, which
-  `index.html` obtains on GitHub Pages via `coi-serviceworker`.
+  needs. `pickAutoProfile` chooses `lite-multi-local` on a cross-origin-isolated
+  desktop with enough cores and memory, and `lite-single-local`, which needs no
+  special headers, everywhere else. GitHub Pages cannot send COOP/COEP, so the
+  app's own `public/sw.js` adds them to every response it serves; `index.html`
+  registers that worker and reloads once, when it takes control, to become
+  isolated. (`coi-serviceworker` did this job before `sw.js` existed and has
+  been removed.)
 - Thread count and starting hash size are sized to the device by
   `recommendedThreadCount` and `recommendedHashMb`.
 
