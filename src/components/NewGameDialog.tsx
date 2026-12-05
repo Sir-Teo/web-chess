@@ -52,7 +52,7 @@ import * as React from 'react'
 
 const MODE_OPTIONS: { value: GameMode; icon: React.ReactNode; label: string; description: string }[] = [
     { value: 'human-vs-human', icon: <IconUsers />, label: 'Human vs Human', description: 'Pass & play on the same device' },
-    { value: 'human-vs-ai', icon: <IconBot />, label: 'Human vs AI', description: 'Challenge Stockfish 18' },
+    { value: 'human-vs-ai', icon: <IconBot />, label: 'Human vs AI', description: 'Challenge Stockfish' },
     { value: 'ai-vs-ai', icon: <IconZap />, label: 'AI vs AI', description: 'Watch engines battle it out' },
 ]
 

@@ -890,7 +890,8 @@ what reaches its worker: at difficulty 8 it sends only `position` and
 `go movetime 2000`.
 
 There is no download saving in it. The two binaries are the same size
-(`stockfish-18-lite.wasm` 6.8 MB, `...-single.wasm` 7.0 MB), so the app already
+(`stockfish-18-lite.wasm` 6.8 MB, `...-single.wasm` 7.0 MB; with Stockfish 19 they are
+1.7 and 1.8 MB), so the app already
 pays for the multi-threaded build and then uses one core of it.
 
 Worth reading against "The strongest local engine never started" above, which

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import localStockfishBuild from './localStockfishBuild.json'
 import { snapshotFromSearchLines } from './reviewPoolRunner'
 
 /**
@@ -154,7 +155,7 @@ describe('a pooled engine that gives out', () => {
     for (const line of SEARCH) worker.emit(line)
     await run.done
     expect(onResult).toHaveBeenCalledWith('startpos-fen', expect.objectContaining({
-      engine: { profile: 'full-single-cdn', version: '18.0.7', name: 'Stockfish Pool Identity' },
+      engine: { profile: 'full-single-cdn', version: localStockfishBuild.version, name: 'Stockfish Pool Identity' },
     }))
     expect(worker.terminated).toBe(true)
   })

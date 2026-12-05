@@ -3,6 +3,7 @@ const { chromium, firefox, webkit } = require('playwright')
 const fs = require('node:fs')
 const path = require('node:path')
 const assert = require('node:assert/strict')
+const STOCKFISH_VERSION = require('../src/engine/localStockfishBuild.json').version
 
 const base = process.env.SMOKE_URL || 'http://127.0.0.1:4324/web-chess/'
 const output = process.env.SMOKE_OUTPUT || '/tmp/web-chess-engine-smoke'
@@ -273,7 +274,7 @@ async function main() {
           const before = await position.innerText()
           assert.match(before, /^[+-]?\d/)
           const source = await page.getByTestId('position-engine-source').innerText()
-          assert.match(source, /Stockfish 18.*build 18\.0\.7/)
+          assert.match(source, new RegExp(`Stockfish ${STOCKFISH_VERSION.split('.')[0]}.*build ${STOCKFISH_VERSION.replace(/\./g, '\\.')}`))
 
           stage = 'restricted search'
           await page.getByRole('button', { name: 'Open settings', exact: true }).click()

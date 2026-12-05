@@ -23,14 +23,27 @@ export type EngineCapabilities = {
   isMobile: boolean
 }
 
+import localStockfishBuild from './localStockfishBuild.json'
+
 const baseUrl = import.meta.env.BASE_URL
+
+/**
+ * The Stockfish build in public/engine, written by `npm run sync:stockfish`.
+ * File names carry the major version (stockfish-19-lite.js), so deriving them
+ * here keeps the local files, the CDN builds and the evaluation provenance on
+ * one version: upgrading is `npm install stockfish@x` and a sync, not a hunt
+ * for string literals.
+ */
+const stockfishVersion = localStockfishBuild.version
+const stockfishMajor = stockfishVersion.split('.')[0]
+const cdnBin = `https://unpkg.com/stockfish@${stockfishVersion}/bin`
 
 export const engineProfiles: EngineProfile[] = [
   {
     id: 'lite-single-local',
     name: 'Lite Single (Local)',
     description: 'Fast startup, single-threaded, strongest no-header local option.',
-    workerPath: `${baseUrl}engine/stockfish-18-lite-single.js`,
+    workerPath: `${baseUrl}engine/stockfish-${stockfishMajor}-lite-single.js`,
     strength: 'lite',
     requiresIsolation: false,
     source: 'local',
@@ -39,7 +52,7 @@ export const engineProfiles: EngineProfile[] = [
     id: 'lite-multi-local',
     name: 'Lite Multi (Local)',
     description: 'Multi-thread lite profile. Requires cross-origin isolation.',
-    workerPath: `${baseUrl}engine/stockfish-18-lite.js`,
+    workerPath: `${baseUrl}engine/stockfish-${stockfishMajor}-lite.js`,
     strength: 'lite',
     requiresIsolation: true,
     source: 'local',
@@ -47,8 +60,8 @@ export const engineProfiles: EngineProfile[] = [
   {
     id: 'full-single-cdn',
     name: 'Full Single (CDN)',
-    description: 'Full-strength single-thread profile from unpkg (~113MB wasm).',
-    workerPath: 'https://unpkg.com/stockfish@18.0.7/bin/stockfish-18-single.js',
+    description: 'Full-strength single-thread profile from unpkg (~99MB wasm).',
+    workerPath: `${cdnBin}/stockfish-${stockfishMajor}-single.js`,
     strength: 'full',
     requiresIsolation: false,
     source: 'cdn',
@@ -57,7 +70,7 @@ export const engineProfiles: EngineProfile[] = [
     id: 'full-multi-cdn',
     name: 'Full Multi (CDN)',
     description: 'Strongest profile. Requires cross-origin isolation and larger download.',
-    workerPath: 'https://unpkg.com/stockfish@18.0.7/bin/stockfish-18.js',
+    workerPath: `${cdnBin}/stockfish-${stockfishMajor}.js`,
     strength: 'full',
     requiresIsolation: true,
     source: 'cdn',

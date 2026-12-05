@@ -4,6 +4,7 @@
  * A watchdog stops any search that unexpectedly loses its depth limit.
  */
 const assert = require('node:assert/strict')
+const STOCKFISH_VERSION = require('../src/engine/localStockfishBuild.json').version
 const { chromium, firefox, webkit } = require('playwright')
 
 const BASE = process.env.SMOKE_URL || 'http://127.0.0.1:4324/web-chess/'
@@ -78,7 +79,7 @@ async function check(browser, name) {
       searches.push({ raw, dispatched: sent[0], maxDepth: Math.max(...depths) })
     }
     const engine = await page.evaluate(() => window.__nativeConsoleReplies.find(text => text.startsWith('id name ')))
-    assert(engine?.includes('Stockfish 18'), 'the smoke test did not use real Stockfish 18')
+    assert(engine?.includes(`Stockfish ${STOCKFISH_VERSION.split('.')[0]}`), `the smoke test did not use real Stockfish ${STOCKFISH_VERSION}`)
     assert.deepEqual(errors, [])
     console.log(JSON.stringify({ browser: name, engine, base: BASE, searches, watchdogStops: [] }, null, 2))
   } finally {

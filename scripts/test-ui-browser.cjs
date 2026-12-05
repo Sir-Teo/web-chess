@@ -24,6 +24,9 @@ const path = require('node:path')
 const os = require('node:os')
 
 const PORT = Number(process.env.UI_TEST_PORT || 4319)
+// The self-hosted Stockfish build; profiles.ts derives every engine path from it.
+const STOCKFISH_VERSION = require('../src/engine/localStockfishBuild.json').version
+const STOCKFISH_MAJOR = STOCKFISH_VERSION.split('.')[0]
 // A second server that sends no COOP/COEP, the way GitHub Pages does.
 const BARE_PORT = PORT + 1
 const BASE = `http://127.0.0.1:${PORT}/web-chess/`
@@ -431,7 +434,7 @@ const SCENARIO = ${JSON.stringify(scenario)};
   window.__workerUrls = [];
   window.Worker = function Worker(url, options) {
     const target = String(url);
-    if (SCENARIO === 'console-search' && window.__throwPreferredBoot && target.includes('stockfish-18-single.wasm')) throw new Error('Controlled preferred constructor failure');
+    if (SCENARIO === 'console-search' && window.__throwPreferredBoot && /stockfish-\d+-single\.wasm/.test(target)) throw new Error('Controlled preferred constructor failure');
     window.__workerUrls.push(target.slice(0, 60));
     // Only the engine is faked; anything else the app or Vite starts is real.
     if (target.startsWith('blob:') || target.includes('stockfish')) return new FakeStockfish(target);
@@ -1022,7 +1025,7 @@ async function checkQueuedAnalysisSurvivesFallback(browser) {
             return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
           })
         }
-        assert(await page.evaluate(() => window.__consoleEngine.workerUrl.includes('stockfish-18-lite-single.wasm')), 'the held worker is not the local fallback')
+        assert(await page.evaluate(() => /stockfish-\d+-lite-single\.wasm/.test(window.__consoleEngine.workerUrl)), 'the held worker is not the local fallback')
         assert(await page.evaluate(() => !window.__uciCommands.some(line => /^go\s/.test(line))), 'a stale preferred-worker reply started analysis before fallback readiness')
         if (kind === 'latest') { await play('b8', 'c6', 'bN'); await run.click() }
         if (kind === 'cancelled') {
@@ -1721,14 +1724,14 @@ async function checkEvaluationEngineProvenance(browser) {
         null, { timeout: 15000 },
       ).catch(() => {})
       const producerText = await source.innerText()
-      assert(producerText.includes('QA Full · Full Single (CDN) · build 18.0.7')
+      assert(producerText.includes(`QA Full · Full Single (CDN) · build ${STOCKFISH_VERSION}`)
         && !producerText.includes('different engine profile'),
         `the newer reading did not carry its producer: ${JSON.stringify(producerText)}`)
       await page.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
       await page.getByRole('button', { name: 'Export', exact: true }).click()
       const exported = await page.getByRole('textbox', { name: 'Annotated Output' }).inputValue()
       const command = exported.match(/\[%wcengine\s+([^\]]+)\]/)?.[1]
-      assert(command && JSON.stringify(JSON.parse(decodeURIComponent(command))) === JSON.stringify(['full-single-cdn', '18.0.7', 'QA Full']),
+      assert(command && JSON.stringify(JSON.parse(decodeURIComponent(command))) === JSON.stringify(['full-single-cdn', STOCKFISH_VERSION, 'QA Full']),
         'export did not save the producer of the actual score')
       await page.locator('.dialog-check-option', { hasText: /^Engine evals$/ }).locator('input').uncheck()
       assert(!(await page.getByRole('textbox', { name: 'Annotated Output' }).inputValue()).includes('[%wcengine'), 'disabling analysis export left engine metadata behind')
@@ -22786,8 +22789,8 @@ async function checkCrossOriginIsolationIsRestored(browser) {
     // promise inside `waitUntil` is allowed to fail the event, and browsers
     // that are lenient today need not stay so — but it is defensive rather than
     // test-enforced, and this asserts the outcome a reader can actually see.
-    const ranged = await page.evaluate(async () => {
-      const url = new URL('engine/stockfish-18-lite.js', location.href).toString()
+    const ranged = await page.evaluate(async major => {
+      const url = new URL(`engine/stockfish-${major}-lite.js`, location.href).toString()
       const response = await fetch(url, { headers: { Range: 'bytes=0-63' } })
       const cache = await caches.open('web-chess-v1:runtime')
       const cached = await cache.match(url)
@@ -22795,7 +22798,7 @@ async function checkCrossOriginIsolationIsRestored(browser) {
         status: response.status,
         cachedStatus: cached ? cached.status : null,
       }
-    })
+    }, STOCKFISH_MAJOR)
     assert(ranged.status === 206,
       `the Range request returned ${ranged.status}; the test server did not serve a partial, so this proves nothing`)
     assert(ranged.cachedStatus === null || ranged.cachedStatus === 200,

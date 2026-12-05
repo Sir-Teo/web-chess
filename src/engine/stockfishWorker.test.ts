@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createStockfishWorker, engineWorkerBootstrapSource } from './stockfishWorker'
-import { engineProfiles, profileById, type EngineProfile } from './profiles'
+import { deriveWasmPath, engineProfiles, profileById, type EngineProfile } from './profiles'
 
 type WorkerStub = { url: string; terminate: () => void }
 
@@ -77,7 +77,7 @@ describe('Stockfish worker bootstrap', () => {
   it('hands each pthread the same wasm URL its parent was given', () => {
     const profile = profileById('lite-multi-local')
     const source = engineWorkerBootstrapSource(profile)
-    const wasmUrl = new URL('engine/stockfish-18-lite.wasm', globalThis.location?.href ?? 'http://localhost/').toString()
+    const wasmUrl = new URL(deriveWasmPath(profile.workerPath), globalThis.location?.href ?? 'http://localhost/').toString()
     expect(source).toContain(encodeURIComponent(wasmUrl))
   })
 })

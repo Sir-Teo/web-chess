@@ -22,10 +22,10 @@ const BUDGETS = {
   // Everything index.html makes the browser fetch before React can mount:
   // entry, modulepreloads and stylesheet, gzip.
   criticalPathGzip: 290 * KB,
-  // Any single self-hosted engine binary, raw. The lite builds are ~7 MB with
-  // Stockfish 18 and ~2 MB with 19; the full builds (~100 MB) load from a CDN
-  // and must never be copied into public/.
-  engineWasmRaw: 8 * KB * KB,
+  // Any single self-hosted engine binary, raw. The Stockfish 19 lite builds
+  // are 1.7-1.8 MB (18's were 7.1-7.3 MB); the full builds (~100 MB) load from
+  // a CDN and must never be copied into public/.
+  engineWasmRaw: 3 * KB * KB,
 }
 
 const dist = process.argv[2] ?? 'dist'

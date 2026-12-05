@@ -545,7 +545,9 @@ given, and the app answering the reader who touches it.
 - **Chess Logic**: `chess.js`
 - **Chess Engine**: `stockfish.js`
 - **UI Components**: `react-chessboard` plus local SVG icon components
-- **Engine Profiles**: local Stockfish 18 lite assets with optional full-strength CDN profiles. On a
+- **Engine Profiles**: local Stockfish 19 lite assets (1.8 MB single-threaded, 1.7 MB
+  multi-threaded; the Stockfish 18 lite builds they replaced were 7.3 and 7.1 MB) with optional
+  full-strength CDN profiles. On a
   cross-origin-isolated page the multi-threaded build is chosen automatically and sized to the
   device; both the analysis engine and the opponent fall back to the single-threaded build if it
   cannot start, and say so.
