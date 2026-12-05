@@ -111,6 +111,21 @@ describe('sizing a review pool', () => {
     expect(plan.threadsPerWorker).toBe(1)
   })
 
+  /**
+   * Isolation used to make a four-core review slower: one engine per pair of
+   * threads left a single three-thread search, 18-28s against 6s for the two
+   * single-thread engines the same machine got without isolation.
+   */
+  it('runs one engine per usable thread on four-core isolated desktops', () => {
+    const plan = planReviewPool({ profile: multi, capabilities: desktop({ hardwareConcurrency: 4 }), queueLength: LONG_QUEUE, hashMb: 64 })
+    expect(plan).toEqual({ workers: 2, threadsPerWorker: 1, hashMbPerWorker: 32 })
+  })
+
+  it('still gives each engine two threads when there are eight to spend', () => {
+    const plan = planReviewPool({ profile: multi, capabilities: desktop({ hardwareConcurrency: 16 }), queueLength: LONG_QUEUE, hashMb: 64 })
+    expect(plan).toEqual({ workers: MAX_POOL_WORKERS, threadsPerWorker: 2, hashMbPerWorker: 16 })
+  })
+
   it('leaves the hash the reader chose alone when it falls back', () => {
     const plan = planReviewPool({ profile: multi, capabilities: desktop(), queueLength: 2, hashMb: 128 })
     expect(plan).toEqual({ workers: 1, threadsPerWorker: 8, hashMbPerWorker: 128 })
