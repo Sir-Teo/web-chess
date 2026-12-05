@@ -3,6 +3,24 @@
 
 <head>
   <meta charset="UTF-8" />
+  <script>
+    // The host does not force HTTPS: teozeng.dev answers plain http:// with a
+    // 200, and the github.io address redirects *to* http://. Over http the
+    // page is not a secure context, so the service worker never registers and
+    // with it go offline support, cross-origin isolation and every threaded
+    // engine -- silently. "Enforce HTTPS" in the Pages settings is the real
+    // fix; this covers any browser that lands here before it is switched on.
+    // Hosts that are only ever served locally keep plain http, so `vite` and
+    // `vite preview` on a LAN address still work.
+    (function () {
+      var host = location.hostname
+      var local = host === 'localhost' || /\.(localhost|local|test)$/.test(host) ||
+        /^[\d.]+$/.test(host) || host.indexOf(':') !== -1 || host.indexOf('.') === -1
+      if (location.protocol === 'http:' && !local) {
+        location.replace('https://' + location.host + location.pathname + location.search + location.hash)
+      }
+    })()
+  </script>
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon-180.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -14,9 +32,10 @@
   <title>Web Chess</title>
   <style>
     /* Painted with this file, so it needs nothing that is still downloading.
-       The board arrives when 214kB of stylesheet and JavaScript have landed
-       and React has mounted: measured on the production build at 390x844,
-       1651ms behind a 4G connection and 5446ms behind a 3G one, every one of
+       The board arrives when ~264kB (gzip, December 2026; 214kB when first
+       measured) of stylesheet and JavaScript have landed and React has
+       mounted: measured on the production build at 390x844, 1651ms behind a
+       4G connection and 5446ms behind a 3G one (at 214kB), every one of
        them a blank screen with no brand, no shape and no sign of progress.
        The colours are the app's own defaults, and the page is already dark
        before its stylesheet by way of the color-scheme meta above, so nothing
@@ -138,8 +157,14 @@
 
       navigator.serviceWorker.register(coiServiceWorker.url, { scope: coiServiceWorker.scope }).then(registration => {
         if (!needsIsolation) return
-        registration.addEventListener('updatefound', reloadForCrossOriginIsolation)
-
+        // Reload once the worker controls the page, never when it merely starts
+        // installing. A reload on `updatefound` fired as installation began, so
+        // on a slow link the second page arrived before the worker was active,
+        // came up uncontrolled and unisolated, and `clients.claim()` then
+        // reloaded it a third time -- three boards drawn on every first visit,
+        // 0.6-0.9s lost on a phone over 4G. `controllerchange` (listened for
+        // above) covers a fresh install and an update alike, because the
+        // worker calls skipWaiting() and clients.claim().
         if (registration.active && !navigator.serviceWorker.controller) {
           reloadForCrossOriginIsolation()
         }
