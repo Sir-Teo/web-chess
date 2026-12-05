@@ -45,6 +45,7 @@ import {
 } from '../engine/gameArchives'
 import { fetchArchiveGames } from '../engine/archiveFetch'
 import { ARCHIVE_PREFERENCES_STORAGE_KEY, archivePreferencesAfterFetch, readArchivePreferences } from '../engine/archivePreferences'
+import type { ArchiveLink } from '../engine/archiveLink'
 import { IconDownload, IconClipboard, IconUpload, IconFlip, IconClose } from './icons'
 import { fenTextForShareLink } from './pgnDialogHelpers'
 import { isCompositionKey } from './shortcutKeys'
@@ -66,8 +67,11 @@ import './NewGameDialog.css'
 type PgnDialogProps = {
     open: boolean
     initialTab?: 'import' | 'fen' | 'export'
+    /** A player named by a `#lichess=` style link: filled in, not fetched. */
+    initialArchive?: ArchiveLink | null
     onClose: () => void
-    onImport: (pgn: string) => ImportResult
+    /** `review` starts the game review once the game is loaded. */
+    onImport: (pgn: string, options?: { review?: boolean }) => ImportResult
     onLoadFen: (fen: string) => ImportResult
     currentFen: string
     mainLineNodes: GameNode[]
@@ -140,7 +144,7 @@ const SETUP_CASTLING_OPTIONS: Array<{ right: SetupCastlingRight; label: string; 
     { right: 'q', label: 'Black queenside', short: 'q' },
 ]
 
-export function PgnDialog({ open, initialTab = 'import', onClose, onImport, onLoadFen, currentFen, mainLineNodes, gameNodes, evaluations, pgnHeaders, openingName, onImportManyToLibrary, droppedFile, onDroppedFileTaken }: PgnDialogProps) {
+export function PgnDialog({ open, initialTab = 'import', initialArchive = null, onClose, onImport, onLoadFen, currentFen, mainLineNodes, gameNodes, evaluations, pgnHeaders, openingName, onImportManyToLibrary, droppedFile, onDroppedFileTaken }: PgnDialogProps) {
     const [tab, setTab] = useState<'import' | 'fen' | 'export'>(initialTab)
     const [importText, setImportText] = useState('')
     const [fenText, setFenText] = useState(currentFen)
@@ -158,8 +162,10 @@ export function PgnDialog({ open, initialTab = 'import', onClose, onImport, onLo
     const [shareLinkFallback, setShareLinkFallback] = useState('')
     const [archiveDefaults] = useState(readArchivePreferences)
     const archivePreferencesRef = useRef(archiveDefaults)
-    const [archiveSource, setArchiveSource] = useState<ArchiveSource>(archiveDefaults.source)
-    const [archiveUsernames, setArchiveUsernames] = useState(archiveDefaults.usernames)
+    const [archiveSource, setArchiveSource] = useState<ArchiveSource>(initialArchive?.source ?? archiveDefaults.source)
+    const [archiveUsernames, setArchiveUsernames] = useState(() => initialArchive
+        ? { ...archiveDefaults.usernames, [initialArchive.source]: initialArchive.username }
+        : archiveDefaults.usernames)
     const archiveUsername = archiveUsernames[archiveSource] ?? ''
     const [archiveCount, setArchiveCount] = useState(String(archiveDefaults.count))
     const [archivePreferencesStored, setArchivePreferencesStored] = useState<boolean | null>(null)
@@ -227,14 +233,14 @@ export function PgnDialog({ open, initialTab = 'import', onClose, onImport, onLo
         onClose()
     }, [cancelPendingImport, onClose, resetFeedback])
 
-    const handleImport = () => {
+    const handleImport = (review: boolean) => {
         const importError = pgnImportLengthError(importText) ?? pgnImportContentError(importText)
         if (importError) {
             setError(importError)
             return
         }
 
-        const result = onImport(importText)
+        const result = onImport(importText, { review })
         if (result.ok) {
             setImportText('')
             setImportFileName(null)
@@ -717,7 +723,9 @@ export function PgnDialog({ open, initialTab = 'import', onClose, onImport, onLo
         await copyText(fenShareUrl, 'link-copied', fenShareUrl)
     }
 
-    useModalFocus(open, panelRef, closeDialog)
+    // A link that named a player is answered by Fetch, so that is where focus
+    // starts: Enter is the one press between the link and the games.
+    useModalFocus(open, panelRef, closeDialog, initialArchive ? { initialFocus: '.archive-fetch-btn' } : undefined)
 
     if (!open) return null
 
@@ -1294,10 +1302,21 @@ export function PgnDialog({ open, initialTab = 'import', onClose, onImport, onLo
                 </div>
                 {tab === 'import' && (
                     <div className="dialog-actions">
+                        {/* A game is brought here to be reviewed far more often than
+                            to sit on its final position, and getting to the review
+                            took a second press in the panel after this one: four
+                            interactions from an empty board, where WintrChess takes
+                            two. Review is the primary; plain import stays beside it. */}
                         <button type="button" className="btn-cancel" onClick={closeDialog}>Cancel</button>
-                        <button type="button" className="btn-start" onClick={handleImport} disabled={!canImportPgn || readingFile}
-                            aria-describedby={readingFile ? fileReadStatusId : undefined}>
+                        <button type="button" className="btn-cancel" onClick={() => handleImport(false)} disabled={!canImportPgn || readingFile}
+                            aria-describedby={readingFile ? fileReadStatusId : undefined}
+                            title="Open the game on its final position with live analysis">
                             Import & Analyze
+                        </button>
+                        <button type="button" className="btn-start" onClick={() => handleImport(true)} disabled={!canImportPgn || readingFile}
+                            aria-describedby={readingFile ? fileReadStatusId : undefined}
+                            title="Open the game and grade every move: accuracy, turning points and mistakes">
+                            Import & Review
                         </button>
                     </div>
                 )}

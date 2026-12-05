@@ -38,7 +38,8 @@ import './NewGameDialog.css'
  * that before losing to it. The words say what the number feels like.
  */
 const DIFFICULTY_DESCRIPTIONS: Record<AiDifficulty, string> = {
-    1: 'The gentlest the engine goes · about 1320 Elo',
+    0: 'For your first games · about 200 points below Beginner',
+    1: 'Stockfish’s lowest rated level · about 1320 Elo',
     2: 'Casual club play · about 1500 Elo',
     3: 'Steady club player · about 1700 Elo',
     4: 'Strong club player · about 1900 Elo',
@@ -197,7 +198,7 @@ export function NewGameDialog({
                             </p>
                             <input
                                 type="range"
-                                min={1}
+                                min={0}
                                 max={8}
                                 step={1}
                                 value={difficulty}
@@ -207,7 +208,7 @@ export function NewGameDialog({
                                 onChange={(e) => setDifficulty(Number(e.target.value) as AiDifficulty)}
                             />
                             <div className="difficulty-ticks">
-                                {([1, 2, 3, 4, 5, 6, 7, 8] as AiDifficulty[]).map((level) => (
+                                {([0, 1, 2, 3, 4, 5, 6, 7, 8] as AiDifficulty[]).map((level) => (
                                     <button
                                         key={level}
                                         type="button"

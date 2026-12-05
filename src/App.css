@@ -5324,10 +5324,13 @@ button.pv-move:focus-visible {
     border-radius: 8px;
   }
 
-  /* Bigger for a finger. Square and unsqueezable from the base rule. */
+  /* Bigger for a finger. Square and unsqueezable from the base rule. 1.5rem,
+     not 1.3rem: the row around it is the 44px target, but the box alone
+     measured 21x21 on a phone, the one control under WCAG 2.2's 24px minimum
+     (2.5.8) in the December 2026 review, and an audit reads the box. */
   input[type="checkbox"] {
-    width: 1.3rem;
-    height: 1.3rem;
+    width: 1.5rem;
+    height: 1.5rem;
   }
 
   .engine-options {

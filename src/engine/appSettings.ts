@@ -114,7 +114,7 @@ export type PersistedAppSettings = {
    * start a game without the dialog. What was *asked for*: Random stays
    * Random rather than becoming whichever it rolled.
    */
-  lastDifficulty: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
+  lastDifficulty: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
   lastSideChoice: SideChoice
   /**
    * The width each side panel was last dragged to on a desktop. A preference,
@@ -381,7 +381,7 @@ export function loadPersistedSettings(): PersistedAppSettings {
         ? parsed.boardThemeId
         : DEFAULT_PERSISTED_SETTINGS.boardThemeId,
       theme: isThemePreference(parsed.theme) ? parsed.theme : DEFAULT_PERSISTED_SETTINGS.theme,
-      lastDifficulty: normalizeInteger(parsed.lastDifficulty, 1, 8, DEFAULT_PERSISTED_SETTINGS.lastDifficulty) as PersistedAppSettings['lastDifficulty'],
+      lastDifficulty: normalizeInteger(parsed.lastDifficulty, 0, 8, DEFAULT_PERSISTED_SETTINGS.lastDifficulty) as PersistedAppSettings['lastDifficulty'],
       lastSideChoice: isSideChoice(parsed.lastSideChoice) ? parsed.lastSideChoice : DEFAULT_PERSISTED_SETTINGS.lastSideChoice,
       leftPanelWidth: normalizeInteger(parsed.leftPanelWidth, MIN_SIDE_PANEL_WIDTH, MAX_SIDE_PANEL_WIDTH, DEFAULT_PERSISTED_SETTINGS.leftPanelWidth),
       rightPanelWidth: normalizeInteger(parsed.rightPanelWidth, MIN_SIDE_PANEL_WIDTH, MAX_SIDE_PANEL_WIDTH, DEFAULT_PERSISTED_SETTINGS.rightPanelWidth),

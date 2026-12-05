@@ -1626,7 +1626,7 @@ async function checkBookMoveAnalysisActions(browser) {
         assert((await page.getByRole('button', { name: 'Analyze', exact: true }).getAttribute('class')).includes('active'), 'book analysis did not reveal Analyze')
         assert((await page.getByTestId('candidate-search-notice').innerText()).includes('e4'), 'book analysis did not disclose the restriction')
         await page.waitForFunction(() => {
-          const button = document.querySelector('.analysis-actions .btn-primary')
+          const button = document.querySelector('.analysis-actions .analyze-position-btn')
           const r = button.getBoundingClientRect()
           return [r.top + 2, r.bottom - 2].every(y => button.contains(document.elementFromPoint(r.x + r.width / 2, y)))
         })
@@ -5137,6 +5137,196 @@ async function checkTheMarkupSaysWhatItShows(browser) {
  * would test Playwright's patience rather than the app. That the board is
  * reachable at all is `checkTheMarkupSaysWhatItShows`'s assertion.
  */
+/**
+ * `#lichess=NAME` is a bookmark for "my recent games".
+ *
+ * It opens the import with the player filled in and Fetch focused, so Enter
+ * is the one press between the link and the games -- and it does not fetch on
+ * its own. That is deliberate and is the half most worth guarding: a link
+ * anyone can send must not make a reader's browser call Lichess or Chess.com
+ * before they ask, which is the promise the archive form already keeps.
+ */
+async function checkArchiveLinksFillTheImport(browser) {
+  // Blocked: a request the service worker makes is invisible to context.route,
+  // so with it in control the fetch went past the fixture to the real site.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' })
+  const page = await context.newPage()
+  const asked = []
+  try {
+    await context.route(/lichess\.org\/api\/games\/user|api\.chess\.com/, async route => {
+      asked.push(route.request().url())
+      await route.fulfill({ status: 200, contentType: 'application/x-chess-pgn',
+        body: '[Event "Linked"]\n[White "alice"]\n[Black "bob"]\n[Result "1-0"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0\n' })
+    })
+    // No fakeEngineScript: it patches window.fetch and answers Lichess with a
+    // 404 itself, so the route above would never see a request.
+    await page.goto(`${BASE}#lichess=alice`, { waitUntil: 'domcontentloaded' })
+    const dialog = page.locator('.pgn-dialog')
+    await dialog.waitFor({ timeout: 15000 })
+    await page.waitForTimeout(600)
+    const opened = await page.evaluate(() => ({
+      username: document.querySelector('.pgn-dialog input[placeholder*="username" i]')?.value,
+      lichess: document.querySelector('.archive-source-btn[aria-pressed="true"]')?.textContent.trim(),
+      focused: document.activeElement?.classList.contains('archive-fetch-btn'),
+    }))
+    assert(opened.username === 'alice' && opened.lichess === 'Lichess' && opened.focused,
+      `#lichess=alice did not open the import with the player filled in and Fetch focused: ${JSON.stringify(opened)}`)
+    assert(asked.length === 0, `a link alone made the browser call another site: ${asked.join(', ')}`)
+
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => /Linked/.test(document.querySelector('.pgn-dialog textarea')?.value || ''), null, { timeout: 10000 })
+      .catch(async () => fail(`Enter on Fetch did not bring the games in: asked ${JSON.stringify(asked)}, dialog says ${JSON.stringify(await dialog.innerText().catch(() => ''))}`.slice(0, 1500)))
+    assert(asked.length === 1 && /lichess\.org\/api\/games\/user\/alice\b/.test(asked[0]),
+      `Fetch asked for the wrong games: ${asked.join(', ')}`)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached', timeout: 5000 })
+
+    await page.evaluate(() => { location.hash = 'username=bob&site=chess.com' })
+    await dialog.waitFor({ timeout: 10000 })
+    await page.waitForTimeout(400)
+    const chessCom = await page.evaluate(() => ({
+      username: document.querySelector('.pgn-dialog input[placeholder*="username" i]')?.value,
+      source: document.querySelector('.archive-source-btn[aria-pressed="true"]')?.textContent.trim(),
+    }))
+    assert(chessCom.username === 'bob' && chessCom.source === 'Chess.com',
+      `#username=bob&site=chess.com did not choose Chess.com: ${JSON.stringify(chessCom)}`)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached', timeout: 5000 })
+
+    await page.evaluate(() => { location.hash = 'lichess=..%2Fadmin' })
+    await page.waitForFunction(() => /cannot be looked up/.test(document.body.innerText), null, { timeout: 5000 })
+    assert(await dialog.count() === 0 && asked.length === 1, 'an unusable name opened the import or made a request')
+    console.log('  archive links: #lichess= and #username=&site= fill the import with Fetch focused; nothing is fetched until Enter; a bad name is explained')
+  } finally {
+    await context.close()
+  }
+}
+
+/**
+ * Learner is the level below Stockfish's 1320 floor: Skill Level 0 with the
+ * strength limit off (on, the engine reads UCI_Elo and ignores the skill) and
+ * a one-ply depth cap. The slider has to reach it and the opponent has to be
+ * configured as the level says.
+ */
+async function checkLearnerLevelIsWeakerThanBeginner(browser) {
+  for (const width of [1280, 320]) {
+    const context = await browser.newContext({ viewport: { width, height: width > 900 ? 900 : 568 } })
+    const page = await context.newPage()
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const startFresh = page.getByRole('button', { name: /start fresh/i })
+      if (await startFresh.count()) await startFresh.first().click()
+      await page.getByRole('button', { name: 'Start new game', exact: true }).first().click()
+      const dialog = page.locator('.new-game-dialog')
+      await dialog.waitFor({ timeout: 10000 })
+      await dialog.locator('.mode-card', { hasText: 'Human vs AI' }).click()
+      const slider = dialog.getByRole('slider')
+      await slider.focus()
+      await slider.press('Home')
+      const learner = await page.evaluate(() => ({
+        label: document.querySelector('.difficulty-label-value')?.textContent,
+        value: document.querySelector('.difficulty-slider')?.value,
+        ticks: document.querySelectorAll('.difficulty-ticks .tick').length,
+        overflow: (() => { const row = document.querySelector('.difficulty-ticks'); const panel = row.closest('.dialog-panel'); const r = row.getBoundingClientRect(), p = panel.getBoundingClientRect(); return r.left < p.left - 0.5 || r.right > p.right + 0.5 || document.documentElement.scrollWidth > innerWidth })(),
+        smallest: Math.min(...[...document.querySelectorAll('.difficulty-ticks .tick')].map(t => Math.min(t.getBoundingClientRect().width, t.getBoundingClientRect().height))),
+      }))
+      assert(learner.label === 'Learner' && learner.value === '0' && learner.ticks === 9,
+        `Home on the difficulty slider did not reach Learner: ${JSON.stringify(learner)}`)
+      assert(!learner.overflow && learner.smallest >= 24,
+        `nine ticks do not fit at ${width}px, or one fell under 24px: ${JSON.stringify(learner)}`)
+      await dialog.locator('.btn-start').click()
+      await dialog.waitFor({ state: 'detached', timeout: 10000 })
+      await page.waitForTimeout(1000)
+      if (!await page.evaluate(() => window.__uciCommands.some(c => c.startsWith('go ')))) {
+        // Playing White: move, so the engine has a move to answer.
+        await page.click('#chessboard-square-e2'); await page.click('#chessboard-square-e4')
+      }
+      await page.waitForFunction(() => window.__uciCommands.some(c => c.startsWith('go ')), null, { timeout: 15000 })
+      const commands = await page.evaluate(() => window.__uciCommands)
+      const last = name => commands.filter(c => c.startsWith(`setoption name ${name} value `)).at(-1)
+      assert(last('UCI_LimitStrength') === 'setoption name UCI_LimitStrength value false'
+        && last('Skill Level') === 'setoption name Skill Level value 0'
+        && /^go depth 1 movetime \d+$/.test(commands.filter(c => c.startsWith('go ')).at(-1)),
+      `Learner did not configure the opponent as documented: ${JSON.stringify(commands.filter(c => /^(setoption|go )/.test(c)).slice(-8))}`)
+      console.log(`  learner (${width}px): slider reaches level 0 and nine ticks fit; Skill Level 0, no Elo limit, depth 1`)
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
+ * A game is brought in to be reviewed, so the path there is one press.
+ *
+ * The December 2026 review counted four interactions from an empty board to a
+ * review of a pasted game -- open the dialog, paste, Import & Analyze, then
+ * Review this game -- where WintrChess takes two. Import & Review now does the
+ * last two at once; Import & Analyze stays for reading the final position, and
+ * on that path the review offer is the primary button, above Analyze, until
+ * it has run. A PGN with no moves has nothing to review and opens for
+ * analysis. The same pass checks the first screen's other mixed signal: the
+ * game-mode pill lit "Human vs Human" beside the Start card's "Play Stockfish".
+ */
+async function checkImportAndReviewIsOnePress(browser) {
+  for (const width of [1280, 375]) {
+    const context = await browser.newContext({ viewport: { width, height: width > 900 ? 900 : 812 } })
+    const page = await context.newPage()
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const startFresh = page.getByRole('button', { name: /start fresh/i })
+      if (await startFresh.count()) await startFresh.first().click()
+      await page.getByTestId('start-card').waitFor()
+      const lit = await page.evaluate(() => [...document.querySelectorAll('[data-mode-group="game"] [aria-pressed="true"]')].map(p => p.textContent.trim()))
+      assert(lit.length === 0, `the first screen lit a game mode nobody chose: ${lit.join(', ')}`)
+
+      const importPgn = async (pgn, button) => {
+        await page.getByRole('button', { name: 'Open PGN and FEN dialog' }).click()
+        const textarea = page.locator('.dialog-panel textarea').first()
+        await textarea.waitFor({ timeout: 10000 })
+        await textarea.fill(pgn)
+        await page.getByRole('button', { name: button, exact: true }).click()
+        await page.locator('.dialog-panel').waitFor({ state: 'detached', timeout: 10000 })
+      }
+
+      await importPgn('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *', 'Import & Review')
+      await page.waitForFunction(
+        () => /Evaluated6\/6/.test((document.querySelector('.accuracy-summary')?.textContent || '').replace(/\s+/g, '')),
+        null, { timeout: 20000 })
+      assert(await page.locator('.analysis-tab-btn.active', { hasText: 'Review' }).count() === 1,
+        'Import & Review finished the review somewhere other than the Review tab')
+
+      await importPgn('[SetUp "1"]\n[FEN "8/8/8/4k3/8/8/4K3/4R3 w - - 0 1"]\n\n*', 'Import & Review')
+      await page.waitForTimeout(500)
+      const noMoves = await page.evaluate(() => ({
+        analyzeTab: Boolean(document.querySelector('.analysis-tab-btn.active')?.textContent.includes('Analyze')),
+        offer: document.querySelectorAll('[data-testid="review-offer"]').length,
+        error: document.querySelector('[role="alert"]')?.textContent || '',
+      }))
+      assert(noMoves.analyzeTab && noMoves.offer === 0 && !noMoves.error,
+        `a PGN with no moves did not open plainly for analysis: ${JSON.stringify(noMoves)}`)
+
+      await importPgn('1. d4 d5 2. c4 e6 3. Nc3 Nf6 *', 'Import & Analyze')
+      await page.getByTestId('review-offer').waitFor({ timeout: 15000 })
+      const order = await page.evaluate(() => {
+        const offer = document.querySelector('[data-testid="review-offer"]')
+        const analyze = document.querySelector('.analysis-actions [aria-label="Analyze position"]')
+        return {
+          offerPrimary: offer.classList.contains('btn-primary'),
+          analyzePrimary: analyze.classList.contains('btn-primary'),
+          offerFirst: Boolean(offer.compareDocumentPosition(analyze) & Node.DOCUMENT_POSITION_FOLLOWING),
+        }
+      })
+      assert(order.offerPrimary && !order.analyzePrimary && order.offerFirst,
+        `after Import & Analyze the review should be the one primary action, above Analyze: ${JSON.stringify(order)}`)
+      console.log(`  import & review (${width}px): one press to a finished review; no-move PGN opens for analysis; Import & Analyze leads with the review offer; no mode lit on the first screen`)
+    } finally {
+      await context.close()
+    }
+  }
+}
+
 /**
  * The offer to review this game belongs to the game on the board.
  *
@@ -24018,6 +24208,9 @@ async function main() {
       'finished-clock': checkAFinishedGameKeepsItsStoppedClock,
       'navigation-clock': checkNavigationKeepsTheClockHonest,
       'review-offer': checkTheReviewOfferFollowsTheGame,
+      'import-and-review': checkImportAndReviewIsOnePress,
+      'archive-link': checkArchiveLinksFillTheImport,
+      learner: checkLearnerLevelIsWeakerThanBeginner,
       'nudge': checkBlunderIsPointedOut,
       'import-sweep': checkAnImportSweepRunsToTheEnd,
       'hint-copy': checkAHintSaysWhereToLookOnlyIfItIsDrawn,
@@ -24815,6 +25008,9 @@ async function main() {
     await checkBlunderIsPointedOut(browser)
     await checkReviewReportHoldsStill(browser)
     await checkTheReviewOfferFollowsTheGame(browser)
+    await checkImportAndReviewIsOnePress(browser)
+    await checkArchiveLinksFillTheImport(browser)
+    await checkLearnerLevelIsWeakerThanBeginner(browser)
     await checkPracticeOwnsTheBoard(browser)
     await checkReturnToDrill(browser)
     await checkDrillHiddenHints(browser)

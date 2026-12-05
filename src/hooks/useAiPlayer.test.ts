@@ -4,11 +4,14 @@ import {
     addStoppedSearchBestMoveAck,
     AI_MIN_MOVETIME_MS,
     aiDifficultyCommands,
+    aiGoCommand,
     aiMovetimeMs,
     aiThreadCount,
     consumeStoppedSearchBestMove,
     fetchExactTablebaseMove,
     aiMultiPv,
+    DIFFICULTY_LABELS,
+    LEARNER_DEPTH,
     pickVarietyMove,
     pickExactTablebaseMove,
 } from './useAiPlayer'
@@ -63,6 +66,29 @@ describe('AI difficulty UCI commands', () => {
      */
     it('restores full skill when it stops limiting strength', () => {
         expect(aiDifficultyCommands(8)).toContain('setoption name Skill Level value 20')
+    })
+
+    /**
+     * Learner sits below `UCI_Elo`'s 1320 floor, which the engine treats as
+     * Skill Level 0. So it sets Skill Level 0 directly, with the limit off --
+     * the limit on would read `UCI_Elo` instead and ignore the skill -- and
+     * takes the rest of its weakness from a depth cap.
+     */
+    it('sets Learner below the Elo range with Skill Level 0 and a depth cap', () => {
+        expect(DIFFICULTY_LABELS[0]).toBe('Learner')
+        expect(aiDifficultyCommands(0)).toEqual([
+            'setoption name UCI_LimitStrength value false',
+            'setoption name Skill Level value 0',
+        ])
+        expect(aiDifficultyCommands(0).join(' ')).not.toContain('UCI_Elo')
+        expect(aiGoCommand(0, 150)).toBe(`go depth ${LEARNER_DEPTH} movetime 150`)
+        expect(aiMultiPv(0)).toBe(4)
+    })
+
+    it('keeps every other level on a plain time budget', () => {
+        for (const difficulty of [1, 2, 3, 4, 5, 6, 7, 8] as const) {
+            expect(aiGoCommand(difficulty, 400)).toBe('go movetime 400')
+        }
     })
 })
 

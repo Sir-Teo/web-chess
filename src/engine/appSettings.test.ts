@@ -43,6 +43,11 @@ describe('reading settings back', () => {
     expect(loadPersistedSettings()).toMatchObject({ lastDifficulty: 7, lastSideChoice: 'random' })
     installStorage(stored({ lastDifficulty: 12, lastSideChoice: 'green' }))
     expect(loadPersistedSettings()).toMatchObject({ lastDifficulty: 4, lastSideChoice: 'white' })
+    // Learner, below Beginner, is a real level and survives a reload.
+    installStorage(stored({ lastDifficulty: 0 }))
+    expect(loadPersistedSettings()).toMatchObject({ lastDifficulty: 0 })
+    installStorage(stored({ lastDifficulty: -1 }))
+    expect(loadPersistedSettings()).toMatchObject({ lastDifficulty: 4 })
   })
 
   it('remembers the panel widths, within what a panel can be', () => {

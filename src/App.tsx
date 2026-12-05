@@ -115,6 +115,7 @@ import { restoreSavedReview, reviewLineKey, type SavedReview } from './engine/sa
 import { SavedReviews } from './components/SavedReviews'
 import { fetchSamplePgn } from './engine/samplePgn'
 import { buildFenShareUrl, hashCarriesShare, parseFenShareHash } from './engine/shareLink'
+import { hashCarriesArchiveLink, parseArchiveLinkHash, type ArchiveLink } from './engine/archiveLink'
 import { MAX_SHARED_GAME_CHARS, buildGameShareUrl, parseGameShareHash, replaySharedGame } from './engine/shareGame'
 import { clearSharedRecovery, recordSharedRecovery, shouldResumeSharedRecovery } from './engine/sharedRecovery'
 import { nullMoveProbe } from './engine/threats'
@@ -485,6 +486,7 @@ function useStableNodeList(next: GameNode[]): GameNode[] {
   return next
 }
 const SHARED_LINK_UNREADABLE = 'That shared link could not be read — showing the starting position.'
+const ARCHIVE_LINK_UNREADABLE = 'That link names a player who cannot be looked up: use a Lichess or Chess.com username.'
 const SHARED_LINK_UNREADABLE_CURRENT = 'That shared link could not be read — keeping the current position.'
 
 /**
@@ -1011,6 +1013,15 @@ function App() {
   const [showNewGameDialog, setShowNewGameDialog] = useState(false)
   const [showPgnDialog, setShowPgnDialog] = useState(false)
   const [pgnDialogInitialTab, setPgnDialogInitialTab] = useState<'import' | 'fen' | 'export'>('import')
+  /** The player a `#lichess=` style link named, for the dialog to fill in. */
+  const [pgnDialogArchiveLink, setPgnDialogArchiveLink] = useState<ArchiveLink | null>(null)
+  /**
+   * Held until the offer to restore the last session has been answered. A
+   * shared game dismisses that offer because it replaces the board; this link
+   * does not touch the board, so dismissing would delete an unfinished game
+   * for nothing, and the two dialogs cannot both hold focus.
+   */
+  const [pendingArchiveLink, setPendingArchiveLink] = useState<ArchiveLink | null>(null)
   const [droppedPgnFile, setDroppedPgnFile] = useState<File | null>(null)
   /** Set when the browser refuses to keep settings. See {@link persistSettings}. */
   const [settingsAreKept, setSettingsAreKept] = useState(true)
@@ -3606,6 +3617,8 @@ function App() {
       ? 'Wait for the engine to finish loading.'
       : status === 'error' ? 'The engine could not start. Choose another engine in Engine Lab.' : null
   const reviewFromPlay = workspaceMode === 'play' && status === 'disabled' && mainLineNodes.length > 1
+  const reviewOffered = !reviewGameDisabledReason && !isBatchReviewing && !frozenReview
+  const analyzeIsPrimary = !reviewOffered && !currentEvaluation && status !== 'analyzing' && status !== 'loading'
   // Same shape as the reason above: shown rather than hidden, so a reader
   // looking for the button learns why it will not do anything.
   const playFromHereDisabledReason = isGameOver
@@ -5266,6 +5279,7 @@ function App() {
   const openPgnDialog = useCallback((event?: SyntheticEvent<HTMLElement>, initialTab: 'import' | 'fen' | 'export' = 'import') => {
     rememberModalTrigger(event)
     setPgnDialogInitialTab(initialTab)
+    setPgnDialogArchiveLink(null)
     setSettingsOpen(false)
     setShowNewGameDialog(false)
     setShowLibraryDialog(false)
@@ -5704,8 +5718,19 @@ function App() {
   }, [gameTree, handlePgnImport])
 
   const handleAnalysisPgnImport = useCallback(
-    (pgnText: string) => handlePgnImport(pgnText, { analyzeAfterLoad: true }),
-    [handlePgnImport],
+    (pgnText: string, options?: { review?: boolean }) => {
+      if (!options?.review) return handlePgnImport(pgnText, { analyzeAfterLoad: true })
+      // Not analysed on the way in: the review evaluates every position anyway,
+      // and the shallow import sweep would only hold the engine it needs.
+      const result = handlePgnImport(pgnText, { analyzeAfterLoad: false })
+      if (!result.ok) return result
+      // A PGN with no moves -- a position, a header block -- has nothing to
+      // review, so it is opened the way Import & Analyze opens it.
+      if (gameTree.mainLine().length <= 1) return handlePgnImport(pgnText, { analyzeAfterLoad: true })
+      reviewFinishedGame()
+      return result
+    },
+    [gameTree, handlePgnImport, reviewFinishedGame],
   )
 
   const handleLibraryLoad = useCallback(
@@ -5858,6 +5883,18 @@ function App() {
     setAutoSaveRestoreError(null)
     setAutoSaveRecovery(null)
   }, [])
+
+  useEffect(() => {
+    if (!pendingArchiveLink || !autoSaveReady || autoSaveRecovery) return
+    setPendingArchiveLink(null)
+    setShowCommandPalette(false)
+    setShowNewGameDialog(false)
+    setShowLibraryDialog(false)
+    setSettingsOpen(false)
+    setPgnDialogInitialTab('import')
+    setPgnDialogArchiveLink(pendingArchiveLink)
+    setShowPgnDialog(true)
+  }, [autoSaveReady, autoSaveRecovery, pendingArchiveLink])
 
   /**
    * A failed restore used to delete the slot and close the dialog without a
@@ -6046,6 +6083,18 @@ function App() {
       if (sharedGame && loadSharedGame(sharedGame)) {
         dismissAutoSaveRecovery()
         setShowCommandPalette(false)
+        return
+      }
+      // `#lichess=NAME`: a bookmark for "my recent games". It opens the import
+      // with the player filled in and Fetch focused, and leaves the board as
+      // it was -- nothing is loaded until a game is chosen.
+      const archiveLink = parseArchiveLinkHash(window.location.hash)
+      if (archiveLink) {
+        setPendingArchiveLink(archiveLink)
+        return
+      }
+      if (hashCarriesArchiveLink(window.location.hash)) {
+        announce(ARCHIVE_LINK_UNREADABLE, NOTICE_EXPLAIN_MS)
         return
       }
       const sharedFen = loadSharedFenFromUrl()
@@ -7318,6 +7367,13 @@ function App() {
   const leftPanelCollapsed = leftPanelUnavailable || leftWidth === 0
   const rightPanelCollapsed = rightWidth === 0
   const playEngineActive = workspaceMode === 'play' && gameMode !== 'human-vs-human'
+  // The first screen: nothing chosen yet, whatever gameMode defaults to.
+  const startCardShown = mainLineNodes.length <= 1 && !gameResultLabel && !playEngineActive && !gameStarted
+  // A game-mode pill is lit only for a game that was actually chosen. The
+  // default mode lit "Human vs Human" beside the Start card's "Play Stockfish"
+  // -- two answers to "what am I about to play?" on the first screen -- and
+  // stayed lit across Analysis, where there is no opponent at all.
+  const gameModeChosen = workspaceMode === 'play' && !startCardShown
   const playEngineStatus = isAiThinking ? 'thinking' : aiPlayer.status
   const aiDifficultyLabel = DIFFICULTY_LABELS[aiDifficulty]
   const playEngineReport = describePlayEngine({
@@ -7693,8 +7749,8 @@ function App() {
                   <button
                     key={id}
                     type="button"
-                    className={`gc-pill ${gameMode === id ? 'gc-pill-active' : ''}`}
-                    aria-pressed={gameMode === id}
+                    className={`gc-pill ${gameModeChosen && gameMode === id ? 'gc-pill-active' : ''}`}
+                    aria-pressed={gameModeChosen && gameMode === id}
                     aria-haspopup="dialog"
                     title={title}
                     onClick={event => openNewGameDialogForMode(id, event)}
@@ -8789,6 +8845,8 @@ function App() {
             <PgnDialog
               open
               initialTab={pgnDialogInitialTab}
+              initialArchive={pgnDialogArchiveLink}
+              key={pgnDialogArchiveLink ? `${pgnDialogArchiveLink.source}:${pgnDialogArchiveLink.username}` : 'pgn'}
               onClose={closePgnDialog}
               onImport={handleAnalysisPgnImport}
               onLoadFen={handleAnalysisFenLoad}
@@ -9024,7 +9082,7 @@ function App() {
                       paragraph about the engine being on standby; a player
                       who opens the app wants a game, and a returning one
                       wants the game they had last time. */}
-                  {mainLineNodes.length <= 1 && !gameResultLabel && !playEngineActive && !gameStarted && (
+                  {startCardShown && (
                     <div className="start-card" data-testid="start-card">
                       <h3><span className="section-icon"><IconPlay /></span> Start</h3>
                       <button
@@ -9175,33 +9233,19 @@ function App() {
 
               {workspaceMode === 'analysis' && analysisTab === 'analyze' && (
                 <>
-                  {/* Analyze is always on offer: it starts a search, restarts
-                      one after a setting changed, takes the engine over from a
-                      search typed into the console, or wakes a released
-                      engine. Stop joins it while there is a search to stop,
-                      including one waiting for that engine to load. */}
-                  <div className="inline-actions analysis-actions">
-                    <button type="button" className="btn-primary" aria-label="Analyze position" onClick={() => runAnalyze()}>
-                      <IconPlay /> Analyze position
-                    </button>
-                    {(status === 'analyzing' || status === 'loading') && (
-                      <button type="button" className="analysis-stop" aria-label="Stop analysis" onClick={stop}>
-                        <IconStop /> Stop
-                      </button>
-                    )}
-                  </div>
-                  {/* Its own row rather than a third column beside Analyze and
-                      Stop. Those two are engine commands and this is a mode
-                      change, and at the panel's default 320px a three-way split
-                      cut the label off mid-word. */}
                   {/* The review is the reason most games are brought here, and
                       from this tab it was a tab switch and a button away with
-                      nothing saying so. One press, offered until it has run. */}
-                  {!reviewGameDisabledReason && !isBatchReviewing && !frozenReview && (
+                      nothing saying so. One press, offered until it has run --
+                      and while it is on offer it is the main action, above
+                      Analyze: an imported game used to land with "Analyze
+                      position" as the one primary button and the review as a
+                      plain one under it, which is the wrong way round for what
+                      the import was for. */}
+                  {reviewOffered && (
                     <div className="inline-actions review-offer-row">
                       <button
                         type="button"
-                        className="review-offer-btn"
+                        className="btn-primary review-offer-btn"
                         onClick={reviewFinishedGame}
                         title="Grade every move, find the turning points, and score the accuracy"
                         aria-label="Review this game: grade every move and score the accuracy"
@@ -9211,6 +9255,25 @@ function App() {
                       </button>
                     </div>
                   )}
+                  {/* Analyze is always on offer: it starts a search, restarts
+                      one after a setting changed, takes the engine over from a
+                      search typed into the console, or wakes a released
+                      engine. Stop joins it while there is a search to stop,
+                      including one waiting for that engine to load. It is the
+                      primary action only when it is the next thing to do: not
+                      beside a review on offer, and not once this position
+                      already has its reading or a search running for it. */}
+                  <div className="inline-actions analysis-actions">
+                    <button type="button" className={analyzeIsPrimary ? 'btn-primary analyze-position-btn' : 'analyze-position-btn'}
+                      aria-label="Analyze position" onClick={() => runAnalyze()}>
+                      <IconPlay /> Analyze position
+                    </button>
+                    {(status === 'analyzing' || status === 'loading') && (
+                      <button type="button" className="analysis-stop" aria-label="Stop analysis" onClick={stop}>
+                        <IconStop /> Stop
+                      </button>
+                    )}
+                  </div>
                   {!isMobileLayout && playFromHereRow}
                   {!isMobileLayout && drillRow}
                   {drillCard}

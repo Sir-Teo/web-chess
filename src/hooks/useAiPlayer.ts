@@ -19,11 +19,12 @@ import { buildPositionCommand, isUciMove } from '../engine/uci'
 import { scoreToCp } from '../engine/analysis'
 import { parseInfoLine, type EngineLine } from './useStockfishEngine'
 
-export type AiDifficulty = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
+export type AiDifficulty = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
 
 // Per Stockfish.js docs: UCI_LimitStrength + UCI_Elo (range 1320-3190)
 // Skill Level alone is coarser (0-20) so we use Elo for a richer difficulty curve.
-const DIFFICULTY_ELO: Record<AiDifficulty, number> = {
+// Learner (0) is below that range and is set another way: see LEARNER_DEPTH.
+const DIFFICULTY_ELO: Record<Exclude<AiDifficulty, 0>, number> = {
     1: 1320,
     2: 1500,
     3: 1700,
@@ -37,6 +38,7 @@ const DIFFICULTY_ELO: Record<AiDifficulty, number> = {
 // movetime in ms per difficulty — give easier levels more think time
 // so they can choose from more moves (and still not feel instant)
 const DIFFICULTY_MOVETIME: Record<AiDifficulty, number> = {
+    0: 100,
     1: 200,
     2: 300,
     3: 400,
@@ -108,6 +110,7 @@ export function aiMovetimeMs(difficulty: AiDifficulty, clock?: AiClockReading | 
  * only spreads the choice among them.
  */
 const VARIETY: Partial<Record<AiDifficulty, { chance: number; windowCp: number; lines: number }>> = {
+    0: { chance: 0.5, windowCp: 350, lines: 4 },
     1: { chance: 0.38, windowCp: 180, lines: 4 },
     2: { chance: 0.20, windowCp: 90, lines: 4 },
 }
@@ -117,11 +120,36 @@ export function aiMultiPv(difficulty: AiDifficulty): number {
     return VARIETY[difficulty]?.lines ?? 1
 }
 
+/**
+ * How far Learner looks ahead, in plies. Stockfish's strength options bottom
+ * out at UCI_Elo 1320, which it treats as Skill Level 0, and that was the
+ * weakest opponent on offer -- too strong for someone in their first games,
+ * the players a free app most has to keep. Lichess's weakest levels cap depth
+ * and time the same way. Quiescence search still runs past the cap, so a
+ * piece left hanging to a capture is still seen; what goes is any plan.
+ *
+ * **Measured** (December 2026, Stockfish 19 lite, these exact settings
+ * against Beginner's, alternating colours over ten openings): depth 1 with
+ * the variety above scored 11.5/50, 23%, about 210 Elo below Beginner. Depth
+ * 2 with a 300cp window scored 8/20 (about 70 below), too close to Beginner
+ * to be a separate level; depth 1 with a 60% chance and a 400cp window scored
+ * 5/30, 17%, and ended games twenty plies sooner -- gifts rather than games.
+ */
+export const LEARNER_DEPTH = 1
+
+/** The search request for one opponent move. */
+export function aiGoCommand(difficulty: AiDifficulty, movetimeMs: number): string {
+    return difficulty === 0
+        ? `go depth ${LEARNER_DEPTH} movetime ${movetimeMs}`
+        : `go movetime ${movetimeMs}`
+}
+
 const EXACT_TABLEBASE_DIFFICULTY: AiDifficulty = 8
 const TABLEBASE_AI_TIMEOUT_MS = 2500
 const TABLEBASE_AI_ABORT_MESSAGE = 'AI tablebase request aborted.'
 
 export const DIFFICULTY_LABELS: Record<AiDifficulty, string> = {
+    0: 'Learner',
     1: 'Beginner',
     2: 'Novice',
     3: 'Club',
@@ -153,6 +181,15 @@ export function aiDifficultyCommands(difficulty: AiDifficulty): string[] {
         return [
             'setoption name UCI_LimitStrength value false',
             'setoption name Skill Level value 20',
+        ]
+    }
+    // Below the Elo range. UCI_Elo 1320, its floor, is Skill Level 0 inside the
+    // engine, so asking for less is a matter of how deep it may look instead:
+    // see aiGoCommand.
+    if (difficulty === 0) {
+        return [
+            'setoption name UCI_LimitStrength value false',
+            'setoption name Skill Level value 0',
         ]
     }
 
@@ -750,7 +787,7 @@ export function useAiPlayer(enabled = true) {
                     searchFenRef.current = fen
                     worker.postMessage(buildPositionCommand(fen, history?.moves, history?.rootFen))
                     // Per docs: "go movetime N" is the clean way to get a single best move
-                    worker.postMessage(`go movetime ${movetime}`)
+                    worker.postMessage(aiGoCommand(difficulty, movetime))
                 })
             })()
         },

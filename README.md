@@ -35,8 +35,12 @@ given, and the app answering the reader who touches it.
   The level, side and clock are
   remembered between visits, and Random stays Random rather than becoming
   whichever it rolled. The difficulty dialog says what each level plays like
-  and the Elo it asks the engine for, because the gentlest is about 1320 — a
-  club player — and a learner deserves to know that before losing to it.
+  and the Elo it asks the engine for, because Stockfish's lowest rating is
+  about 1320 — a club player — and a learner deserves to know that before
+  losing to it. **Learner**, below Beginner, goes under that floor: Skill
+  Level 0 with no rating limit, looking one move ahead, and often choosing
+  among the engine's weaker top lines. Measured against Beginner's own
+  settings it scored 23% over 50 games, about 200 points weaker.
 - **Play and watch modes**: Play human vs human, human vs Stockfish, or AI vs AI with adjustable difficulty, pause/resume controls, speed control, and single-step playback. The browser tab reports engine loading, thinking, pause, Step waiting and failure in both opponent and watch games. At *Maximum* the opponent searches on every thread the device can spare — the levels below it are capped by Elo, where extra threads buy nothing — and the panel says so. The two weakest levels vary their play by choosing among the engine's own top lines within a small window of the best, not by playing a random legal move: a Beginner that hangs its queen every third move is not one a learner can learn from. With a clock, a takeback, premoves and a resign button below, a game against the engine is a game rather than a position trainer.
 - **Recover an unavailable opponent**: If both engine builds fail, **Retry opponent** in the opponent card or Commands restarts the simpler build in place, keeping the position, moves, clock banks and Step/Pause settings. Starting another AI game, including **Play from here**, also retries a failed opponent.
 - **Either colour, or whichever**: The New Game dialog offered White or Black,
@@ -454,6 +458,13 @@ given, and the app answering the reader who touches it.
   or changing the archive request keeps late replies from replacing your newer draft.
   Press Enter in either the username or Games field to fetch. Repeated or held
   Enter keeps the current request running; **Cancel fetch** stops it explicitly.
+  **A bookmark for your games**: `…/web-chess/#lichess=NAME`,
+  `#chesscom=NAME` or `#username=NAME&site=chess.com` (Lichess when `site` is
+  left out) opens this form with the player filled in and **Fetch** focused, so
+  Enter brings the games in. The link fills the form and fetches nothing by
+  itself: a link anyone can send does not make your browser contact another
+  site until you press Fetch. A name the form would reject is explained instead
+  of opened, and an offer to restore your last game is answered first.
 - **Import a whole database**: Paste or open a PGN file with many games in it —
   which is what Lichess and chess.com hand you — and add the lot to the library
   in one go, each named from its own headers. A game in the file that will not
@@ -474,6 +485,10 @@ given, and the app answering the reader who touches it.
   to copy, including when the app's clipboard API is unavailable.
 - **Promotion choices**: Choose a full named piece or press Q/R/B/N, including underpromotions for either color. The picker adapts to enlarged text and short screens, keeps keyboard focus visible, and preserves browser shortcuts and composing keystrokes.
 - **PGN and FEN workflows**: Import/export annotated PGN, copy FEN/share links, and build custom FEN positions with editable pieces, side to move, castling rights, en passant targets, and move counters. Flip the setup board to work from either player's viewpoint; coordinates and keyboard movement follow the view while the position stays intact. File and rank labels identify setup squares. Editing a position preserves its en passant capture; changing the side or removing the required pawn clears it. The palette and board each use one Tab stop. Left/Right move through tools; all four arrows move between board squares. Enter/Space selects a tool or places/erases. Home/End jumps to the first/last tool or either end of a rank.
+  **Import & Review** opens the game and starts the full review in one press
+  (a PGN with no moves opens for analysis instead); **Import & Analyze** opens
+  it on its final position with live analysis, where **Review this game** is
+  then the main button until the review has run. **Import & Review**,
   **Import & Analyze** and **Load & Analyze** reopen the analysis panel at its
   saved width, including when loading saved games or position studies.
   Invalid starting positions are rejected without replacing the current study;

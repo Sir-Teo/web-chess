@@ -732,6 +732,11 @@
     padding: 0;
     width: 36px;
     height: 36px;
+    /* Nine of them since Learner (level 0) joined: 324px edge to edge, wider
+       than the section on a 320px phone. They give a little rather than
+       overflow, and stay well over WCAG 2.2's 24px floor. */
+    flex: 0 1 36px;
+    min-width: 28px;
     border-radius: 50%;
     background: transparent;
     cursor: pointer;
