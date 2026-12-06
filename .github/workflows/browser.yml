@@ -1,0 +1,80 @@
+name: Browser suite
+
+# The Playwright browser suite (`npm run test:ui:browser`): about 270 checks
+# of App-level wiring, layout, focus and contrast across desktop and phone
+# viewports, which no unit test can drive. About 30 minutes on one runner.
+#
+# Like ci.yml, this reports and does not gate deployment: commit 30bad69
+# removed the gates from deploy.yml on purpose. Make it a required check in
+# branch protection to gate merges instead. Pull requests run it only when
+# they change something the suite exercises; a new push to the same ref
+# cancels the run in progress, so a burst of pushes to main runs it once.
+#
+# The suite stops at its first failure and leaves a screenshot under /tmp for
+# many of its checks; those are kept as an artifact for two weeks. To run a
+# few checks by hand, dispatch the workflow with their names (the keys of
+# `focusedChecks` in the script, as UI_TEST_ONLY takes them).
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'scripts/test-ui-browser.cjs'
+      - 'vite.config.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/browser.yml'
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Focused check names, comma-separated (UI_TEST_ONLY). Empty runs the whole suite.'
+        required: false
+        default: ''
+
+concurrency:
+  group: browser-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit
+
+      # Only Chromium: the suite drives Chromium unless UI_TEST_BROWSER says
+      # otherwise, and the other two would double the install for nothing.
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      # The script builds dist/ itself before serving it, so it always tests
+      # the commit it runs on.
+      - name: Run the browser suite
+        env:
+          UI_TEST_ONLY: ${{ github.event.inputs.only }}
+        run: npm run test:ui:browser
+
+      - name: Keep failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-suite-screenshots
+          path: /tmp/web-chess-*.png
+          if-no-files-found: ignore
+          retention-days: 14

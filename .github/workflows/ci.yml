@@ -7,8 +7,8 @@ name: CI
 # deploy.yml on purpose, so Pages publishes even when a check here fails; this
 # workflow reports instead of blocking. Branch protection can make it required
 # for merging without touching deploys. The Playwright browser suite
-# (`npm run test:ui:browser`, ~30 minutes) is not run here; see
-# docs/parity.md.
+# (`npm run test:ui:browser`, ~30 minutes) runs separately, in browser.yml;
+# see docs/parity.md.
 on:
   pull_request:
   push:

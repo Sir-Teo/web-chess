@@ -23,10 +23,10 @@ typecheck during this work. Run the gate, then read `$?`.
 | typecheck / lint / unit tests | yes | yes | no |
 | dependency audit | no; run `npm run audit` | yes | no |
 | bundle-size budget | yes (`npm run size`) | yes | no |
-| browser workflows | no; run `npm run test:ui:browser` | no | no |
+| browser workflows | no; run `npm run test:ui:browser` | yes, in [browser.yml](../.github/workflows/browser.yml) (~30 min; PRs touching the app, push to `main`, manual) | no |
 | production bundle | TypeScript + Vite | TypeScript + Vite | Vite |
 
-Two workflows are configured, both on Node 24 (Node 20 reached end of life on
+Three workflows are configured, all on Node 24 (Node 20 reached end of life on
 2026-04-30). [ci.yml](../.github/workflows/ci.yml) runs the audit and
 `npm run verify` and *reports*: it does not gate publishing.
 [deploy.yml](../.github/workflows/deploy.yml) installs with `npm ci --no-audit`,
@@ -34,6 +34,9 @@ builds with `npx vite build` and publishes to Pages. Commit `30bad69`
 deliberately removed the verification steps from deployment, and that stays
 true; ci.yml was restored in December 2026 as a separate, non-blocking signal
 (make it a required status check in branch protection to gate merges instead).
+[browser.yml](../.github/workflows/browser.yml) runs the Playwright suite the
+same way: it reports, keeps failure screenshots as an artifact, and gates
+nothing.
 The size budgets and the reasons for them are in
 [scripts/check-bundle-size.js](../scripts/check-bundle-size.js). Changes to the
 checks should keep this table synchronized.
@@ -80,8 +83,8 @@ web-chess workflow entries reflect the current configuration described above.
 | --- | --- | --- | --- |
 | `verify` steps | typecheck, lint, test, build | typecheck, test:typecheck, lint, test, build | typecheck, lint, test, openings, library, smoke, parity, build:react |
 | Browser suite | `test:ui:browser` (Playwright) | `test:viewport` (raw CDP, no dependency) | `test:ui:layout` (Playwright) |
-| Where the browser suite runs | local command | `ci.yml` (PRs + main) | `ci.yml` (PRs + main) |
-| Node in CI / deploy | no CI / 20 | 24 / 24 | 20 / 20 |
+| Where the browser suite runs | `browser.yml` (PRs + main, non-blocking) | `ci.yml` (PRs + main) | `ci.yml` (PRs + main) |
+| Node in CI / deploy | 24 / 24 | 24 / 24 | 20 / 20 |
 | Deploy checks | Vite build | audit, lint, test:typecheck, test, build | audit, build (WASM), verify |
 | Hostile-input sweep | `src/__fuzz.test.ts` | `src/__fuzz.test.ts` | `src/__fuzz.test.ts` |
 | Where the ceilings sit | search query; library PGN 512KB; backup 8MB; auto-save 2MB | search query; auto-save 5MB; model upload 128MB; verdict scan 4000 nodes | search query; **import text 200KB, UCI moves 1024, tree nodes 1024** |
