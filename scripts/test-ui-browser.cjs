@@ -2494,7 +2494,18 @@ async function checkSavedReviews(browser) {
       assert(firstValues[0].startsWith('0.00') && firstValues[1].startsWith('+') && firstValues[2].startsWith('-'), `comparison scores or subtraction are reversed: ${JSON.stringify(firstValues)}`)
       await comparison.getByRole('button', { name: 'Show starting position', exact: true }).click()
       await page.waitForFunction(() => document.querySelector('#chessboard-square-e2 [data-piece="wP"]'))
+      // The position must be in sight. While the pinned review board sticks,
+      // it is the copy in sight and the page stays at the comparison; without
+      // it, the real board scrolls up into view.
       if (width === 375) await page.waitForFunction(() => {
+        const band = document.querySelector('[data-testid="pinned-review-board"].is-sticky')
+        if (band) {
+          const scroller = document.querySelector('.main-container').getBoundingClientRect()
+          const r = band.getBoundingClientRect()
+          // Squares run a8..h8 down to a1..h1 with White at the bottom: e2 is 52.
+          const e2 = band.querySelectorAll('.pinned-review-square')[52]
+          return r.top >= scroller.top - 1 && r.bottom <= scroller.bottom + 1 && Boolean(e2?.querySelector('svg'))
+        }
         const box = document.querySelector('.board-surface').getBoundingClientRect()
         return box.top >= 0 && box.top < innerHeight / 2
       })
