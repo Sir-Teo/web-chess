@@ -7,6 +7,7 @@ import { PinnedReviewBoard } from './components/PinnedReviewBoard'
 import { formatDiagnostics, serviceWorkerState, storageState } from './engine/diagnostics'
 import { COACH_NOTE_LABELS, coachNotes as readCoachNotes, countCoachNotes, type CoachNote } from './engine/coachNotes'
 import { GradingMethod } from './components/GradingMethod'
+import { formatReviewSearch, summarizeReviewSearch } from './engine/reviewSearchSummary'
 import { EngineDetails } from './components/EngineDetails'
 import { EngineConsoleOutput } from './components/EngineConsoleOutput'
 import { keepFocusedControlVisible, revealInViewport } from './components/keepFocusedControlVisible'
@@ -3604,6 +3605,10 @@ function App() {
     return evaluation ? [evaluationSourceLabel(evaluation)] : []
   }))], [reviewEvaluations, reviewLineNodes])
 
+  const reviewSearchSummary = useMemo(
+    () => summarizeReviewSearch(reviewLineNodes.map(node => reviewEvaluations.get(node.fen))),
+    [reviewEvaluations, reviewLineNodes],
+  )
   const reviewRows = useMemo(
     () => buildReviewRows(reviewLineMoves, reviewEvaluations, currentRootFen, { isBookPosition }),
     [currentRootFen, isBookPosition, reviewEvaluations, reviewLineMoves],
@@ -9936,6 +9941,14 @@ function App() {
                         {currentReviewReport.complete ? 'Completed review' : 'Partial review'}
                         {analysisExperience === 'pro' && ` · Target depth ${currentReviewReport.settings.depth} · ${currentReviewReport.reused} positions reused`}
                         {!currentReviewReport.complete && '. Run Review Game to finish the remaining positions.'}
+                      </p>
+                    )}
+                    {/* What the searches reached, which the target alone does not
+                        say: the same target stops at different depths on
+                        different devices, and the builds use different nets. */}
+                    {analysisExperience === 'pro' && currentReviewReport && !isBatchReviewing && reviewSearchSummary && (
+                      <p className="panel-copy small" data-testid="review-search-summary">
+                        {formatReviewSearch(reviewSearchSummary)}
                       </p>
                     )}
                     {currentReviewReport && !isBatchReviewing && reviewRows.some(row => row.confidence === 'shallow') && (

@@ -5380,6 +5380,10 @@ async function checkCoachNotes(browser) {
         ? (await page.getByTestId('review-coach-notes').innerText()).replace(/\s+/g, ' ') : null
       if (view === 'pro') {
         assert(noted.length === 0 && summary === null, `Pro view showed coach notes: ${JSON.stringify({ noted, summary })}`)
+        // The report says what the searches reached, not only what was asked.
+        const search = await page.getByTestId('review-search-summary').innerText()
+        assert(/^Depth \d+(–\d+, median \d+)? · [\d.]+[kMB]? nodes over \d+ positions · Net nn-[0-9a-f]+$/.test(search),
+          `the Pro report does not say what the searches reached: ${search}`)
       } else {
         assert(JSON.stringify(noted) === JSON.stringify(['Bxb5+ Great', 'Rxd7 Miss', 'Qb8+ Brilliant']),
           `the coach notes are not on the scripted moves: ${JSON.stringify(noted)}`)

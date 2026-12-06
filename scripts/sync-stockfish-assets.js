@@ -43,7 +43,13 @@ for (const file of files) {
 
 copyFile(path.join(stockfishRoot, 'Copying.txt'), path.join(publicEngine, 'Copying.txt'))
 
+// The lite builds name their embedded NNUE network in their header comment.
+// Recorded so a review can say which network graded it; the full builds load
+// theirs at run time and do not say, so nothing is claimed for them.
+const liteHeader = fs.readFileSync(path.join(stockfishBin, `stockfish-${major}-lite-single.js`), 'utf8').slice(0, 4096)
+const liteNet = /network_name=(nn-[0-9a-f]+)/.exec(liteHeader)?.[1]
+
 // Track the build actually copied into public/, even if node_modules changes later.
 fs.writeFileSync(path.join(repoRoot, 'src', 'engine', 'localStockfishBuild.json'),
-  `${JSON.stringify({ version: packageJson.version }, null, 2)}\n`)
+  `${JSON.stringify(liteNet ? { version: packageJson.version, liteNet } : { version: packageJson.version }, null, 2)}\n`)
 console.log(`Synced Stockfish ${packageJson.version} assets to public/engine.`)
