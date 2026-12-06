@@ -69,12 +69,9 @@ export type AiClockReading = {
 /**
  * How long the opponent may think about one move.
  *
- * Without a clock this is the difficulty's fixed budget, which is what it has
- * always been. With one it is a share of what that side actually has left, and
- * that is the bug this exists for: `DIFFICULTY_MOVETIME[8]` is 2000ms, so at
- * Maximum on a 1+0 clock the opponent spent two seconds a move on a sixty
- * second clock and **flagged itself around move thirty**, having never been
- * told there was a clock at all.
+ * Without a clock this is the difficulty's fixed budget. With one it is a
+ * share of what that side has left: Maximum's fixed 2000ms a move would flag
+ * a 1+0 game around move thirty.
  *
  * The share is the ordinary sudden-death rule -- a thirtieth of what is left,
  * plus most of the increment -- which decays rather than running out: 2.0s at
@@ -102,12 +99,10 @@ export function aiMovetimeMs(difficulty: AiDifficulty, clock?: AiClockReading | 
  * How often the two weakest levels play something other than the engine's
  * first choice, and how much worse that something may be.
  *
- * They used to play a uniformly random legal move that often -- at Beginner
- * a hung queen every third move, which no 1320 does and nothing a learner can
- * learn from. The engine is asked for four lines instead, and the alternative
- * comes from those, no further below the best than the window allows.
- * Stockfish's own strength limit already blunts the lines themselves; this
- * only spreads the choice among them.
+ * The alternative comes from the engine's top four lines, no further below
+ * the best than the window allows, not from a random legal move that would
+ * hang pieces no 1320 hangs. Stockfish's own strength limit already blunts the
+ * lines themselves; this only spreads the choice among them.
  */
 const VARIETY: Partial<Record<AiDifficulty, { chance: number; windowCp: number; lines: number }>> = {
     0: { chance: 0.5, windowCp: 350, lines: 4 },
@@ -122,11 +117,11 @@ export function aiMultiPv(difficulty: AiDifficulty): number {
 
 /**
  * How far Learner looks ahead, in plies. Stockfish's strength options bottom
- * out at UCI_Elo 1320, which it treats as Skill Level 0, and that was the
- * weakest opponent on offer -- too strong for someone in their first games,
- * the players a free app most has to keep. Lichess's weakest levels cap depth
- * and time the same way. Quiescence search still runs past the cap, so a
- * piece left hanging to a capture is still seen; what goes is any plan.
+ * out at UCI_Elo 1320, which it treats as Skill Level 0 -- too strong for
+ * someone in their first games, the players a free app most has to keep.
+ * Lichess's weakest levels cap depth and time the same way. Quiescence search
+ * still runs past the cap, so a piece left hanging to a capture is still seen;
+ * what goes is any plan.
  *
  * **Measured** (December 2026, Stockfish 19 lite, these exact settings
  * against Beginner's, alternating colours over ten openings): depth 1 with
@@ -166,10 +161,9 @@ export const DIFFICULTY_LABELS: Record<AiDifficulty, string> = {
  *
  * Stockfish documents that **`UCI_Elo` takes precedence over `Skill Level`**:
  * with `UCI_LimitStrength` on it derives its own internal level from the Elo
- * and the `Skill Level` option is not consulted. So every level below Maximum
- * was sending a third option the engine ignored -- and, worse, one that reads
- * as a second, disagreeing strength control to anyone in the Engine Lab
- * watching the values.
+ * and the `Skill Level` option is not consulted. So levels below Maximum do
+ * not send it: it would be ignored, and would read as a second, disagreeing
+ * strength control to anyone in the Engine Lab watching the values.
  *
  * Maximum is the exception and its `Skill Level 20` is load-bearing. It turns
  * `UCI_LimitStrength` *off*, at which point `Skill Level` starts being read
@@ -286,12 +280,9 @@ function abortLinkedController(controller: AbortController, signal?: AbortSignal
  * The exact move from the Lichess tablebase, or null when there is none to
  * be had in time.
  *
- * `timeoutMs` is how long the opponent may wait for the answer. It used to be
- * a flat 2.5 seconds, which on a bullet clock is most of a move: at Maximum
- * with seven men left the opponent could sit through a slow reply and only
- * then start searching, on a budget that had been computed before the wait.
- * The caller passes its move budget, so the lookup can never cost more than
- * the move it is for.
+ * `timeoutMs` is how long the opponent may wait for the answer. The caller
+ * passes its move budget, so on a bullet clock the lookup can never cost more
+ * than the move it is for.
  */
 export async function fetchExactTablebaseMove(
     fen: string,
@@ -341,19 +332,16 @@ export function useAiPlayer(enabled = true) {
      * `setoption name Threads` tears down and rebuilds the engine's thread
      * pool, and on the multi-threaded WASM build a `go` issued in the same tick
      * as that rebuild never answers -- one `go`, no `bestmove`, the engine
-     * stuck for good. That is the hang `useStockfishEngine` records, and it is
-     * the reason the opponent had no thread count at all: there was nowhere
-     * safe to put one without a handshake. This is the handshake.
+     * stuck for good. That is the hang `useStockfishEngine` records; this
+     * handshake keeps a search out of that tick.
      */
     const appliedThreadsRef = useRef<number | null>(null)
     const awaitingReadyRef = useRef(0)
     /**
      * Requests parked behind a thread-count handshake, and the generation a
-     * cancel bumps so a parked request knows it was overtaken. `requestMove`
-     * used to resolve null when the handshake began and leave the retry to the
-     * caller; the AI loop retried on the ready tick, the hint did not, and on
-     * a multi-core machine every hint after an engine move -- Maximum for the
-     * hint, one thread for the opponent -- silently did nothing.
+     * cancel bumps so a parked request knows it was overtaken. Parking, rather
+     * than resolving null, means every caller -- the hint as well as the AI
+     * loop -- gets its search once the handshake finishes.
      */
     const readyWaitersRef = useRef<Array<() => void>>([])
     const cancelGenerationRef = useRef(0)
@@ -367,12 +355,9 @@ export function useAiPlayer(enabled = true) {
     /**
      * The build to fall back to when the chosen one will not boot.
      *
-     * The analysis engine has had this since it existed; the opponent had not,
-     * and the two degrade very differently. Analysis without its preferred
-     * build is analysis on fewer threads. An opponent without its build is no
-     * opponent at all: `requestMove` returns null forever and the engine simply
-     * never plays, which is a game that cannot be started rather than a game
-     * that is a little weaker.
+     * Analysis without its preferred build is analysis on fewer threads. An
+     * opponent without its build is no opponent at all: `requestMove` returns
+     * null forever and the game cannot be started.
      *
      * `lite-single-local` is the floor -- no isolation, no pthreads, nothing to
      * fail past -- so a failure there is a real failure and stops here.
@@ -465,13 +450,9 @@ export function useAiPlayer(enabled = true) {
          *
          * A hint is asked at `HINT_DIFFICULTY`, which is 8, and
          * `aiThreadCount` gives the device's full count at 8 and one thread
-         * below it. So asking a Beginner for a hint raised Threads for the
-         * hint and dropped them again for the opponent's next move --
-         * **measured** on a threaded profile against a level-3 opponent:
-         * `Threads value 8` then `Threads value 1`, two tear-downs and two
-         * rebuilds of the WASM thread pool for one question. The comment on
-         * `shouldApplyRecommendedThreads` records what that costs, down to a
-         * `go` in the same tick never answering.
+         * below it. Following the request would tear down and rebuild the WASM
+         * thread pool twice per hint against a weaker opponent; the comment on
+         * `shouldApplyRecommendedThreads` records what that costs.
          *
          * Strength is unaffected: what makes a hint full strength is
          * `UCI_LimitStrength` and the Elo, applied above from the requested

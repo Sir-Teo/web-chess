@@ -52,9 +52,8 @@ export function EngineOptionControl({ option, onSetOption, disabled = false }: E
     }
   }, [disabled])
 
-  // Keep an editable draft, but reset it before committing a changed external
-  // value. An effect briefly displayed the old setting after the new one had
-  // already been applied and persisted by the console or shared controls.
+  // Keep an editable draft, but reset it during render when the external value
+  // changes (console or shared controls), so a stale setting never flashes.
   if (previousOptionValue !== optionValue) {
     setPreviousOptionValue(optionValue)
     setValue(optionValue)

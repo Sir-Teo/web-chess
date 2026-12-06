@@ -42,10 +42,8 @@ const NOTES: Term[] = [
 /**
  * "How moves are graded", under the review's counts.
  *
- * The December 2026 review found that the commonest complaint about every
- * free reviewer is a grade nobody can explain, and that Chess.com does not
- * publish how it assigns its own. This one is published here, beside the
- * grades it explains, with the thresholds read from the code that applies
+ * A grade nobody can explain is worth little, so the method is published
+ * beside the grades, with the thresholds read from the code that applies
  * them. docs/grading.md says the same at more length.
  */
 export const GradingMethod = memo(function GradingMethod() {

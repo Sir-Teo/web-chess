@@ -198,10 +198,8 @@ export function useGameTree(startFen?: string) {
                 // With the clock the move was actually played on. `[%clk]` is
                 // the reading after the move, and a takeback refunds nothing,
                 // so the second attempt is always further down the clock than
-                // the first -- keeping the old reading exported a time the
-                // player's clock had already gone past, and `buildMoveTimeSeries`
-                // recovers a think by differencing those readings, so the
-                // think went missing from this move and turned up on the reply.
+                // the first. `buildMoveTimeSeries` differences those readings,
+                // so a stale one would move this move's think onto the reply.
                 //
                 // Only when one is supplied: walking a line in Analysis calls
                 // this with no reading at all, and must not wipe the clocks an
@@ -426,8 +424,7 @@ export function useGameTree(startFen?: string) {
      *
      * The main line is the first-child chain, and it is what `mainLine()`, the
      * review pass, the accuracy summary, the graphs and PGN export all read --
-     * so before this, a better line found in analysis stayed a footnote: it was
-     * never reviewed, never scored and never exported as the game.
+     * so promoting a better line found in analysis makes it the game.
      *
      * Returns whether anything moved, so a caller can say nothing happened
      * rather than claim it did.

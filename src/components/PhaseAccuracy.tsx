@@ -15,9 +15,7 @@ type Props = {
  * Where a game was played well and where it was not.
  *
  * A single overall accuracy hides the common shape of an amateur game — a
- * decent opening followed by a collapse — which is exactly what a review is
- * for. Ported in spirit from web-katrain, whose report has had a phase filter
- * all along.
+ * decent opening followed by a collapse — which is what a review is for.
  *
  * Nothing is shown for a game that never left one phase: a lone bar labelled
  * "Opening" repeats the overall figure without adding to it.

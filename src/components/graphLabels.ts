@@ -6,12 +6,9 @@ export type GraphPointLabel = {
 /**
  * The tick under a point on the trend graph: a bare move number.
  *
- * It used to be the label's first token, which is "7." for a White move and
- * "7..." for a Black one — and an axis reading "7... 14... 21..." looks like
- * text that did not fit rather than like Black's seventh move. The axis has
- * room for a number and nothing else, and which side moved is already carried
- * by `formatGraphPositionLabel`, which is what the tooltip and the slider's
- * accessible value read.
+ * Not "7." or "7...": an axis reading "7... 14... 21..." looks like text that
+ * did not fit. Which side moved is carried by `formatGraphPositionLabel`, which
+ * the tooltip and the slider's accessible value read.
  */
 export function formatGraphAxisLabel(point: GraphPointLabel): string {
   const label = point.label.trim()
@@ -34,9 +31,8 @@ export function formatGraphPositionLabel(point: GraphPointLabel | undefined, ind
 
 /**
  * What the slider announces for the selected ply: the position, and the
- * reading when there is one. It used to name the position alone, so a
- * screen-reader user scrubbing the graph heard "After 12. Nf3" and never
- * the number the graph exists to show.
+ * reading when there is one, so a screen-reader user scrubbing the graph
+ * hears the number the graph exists to show.
  */
 export function describeWinratePosition(
   point: (GraphPointLabel & { whiteWinrate: number }) | undefined,

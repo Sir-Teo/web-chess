@@ -9,19 +9,10 @@ const FOCUSABLE_SELECTOR = [
   'textarea:not([disabled])',
   /*
    * A `<details>` disclosure is focusable and the browser tabs to it, but it
-   * is none of the above and carries no `tabindex`, so the trap could not see
-   * it -- and a trap that disagrees with the browser about what is focusable
-   * is not a trap.
-   *
-   * Measured in the Settings dialog, which is `aria-modal`: 25 elements the
-   * browser will tab to against 23 the trap matched, and one of the two it
-   * missed -- "Advanced engine options" -- sat *after* the last one it knew
-   * about. So the wrap fired at the wrong element and never covered it.
-   * Expand the advanced options, collapse them again (a click leaves focus on
-   * the summary it toggled) and press Tab: focus was on `<body>`, outside a
-   * dialog the rest of the page is hidden behind, with only Shift+Tab to get
-   * back. Reached by clicking, which is how a disclosure is used, so a plain
-   * Tab sweep of the dialog never found it.
+   * is none of the above and carries no `tabindex`. A trap that disagrees with
+   * the browser about what is focusable wraps at the wrong element: in Settings
+   * the "Advanced engine options" summary is the last control, and Tab from it
+   * would leave the modal for `<body>`.
    *
    * `isFocusable` below still does the deciding: a second `<summary>` in the
    * same `<details>` is not the disclosure and reports `tabIndex === -1`,
@@ -76,9 +67,8 @@ export function useModalFocus(
   // Held in a ref so it stays out of the effect's dependencies. Callers rebuild
   // `onClose` on most renders, and an overlay's owner re-renders constantly —
   // engine status alone ticks several times a second. Re-running the effect
-  // pulled focus back to the first control while the reader was tabbing, and
-  // left it holding a node that the close then detached, so focus fell to
-  // <body> instead of returning to whatever opened the overlay.
+  // would pull focus back to the first control while the reader tabs, and
+  // return focus to <body> rather than to whatever opened the overlay.
   const onCloseRef = useRef(onClose)
   useEffect(() => {
     onCloseRef.current = onClose
@@ -158,13 +148,9 @@ export function useModalFocus(
      *
      * Safari, with "Press Tab to highlight each item" off -- its default, and
      * there is no other engine on iOS -- tabs to text fields and disclosures
-     * and skips every button. Measured in WebKit: the Settings dialog holds 25
-     * controls and Tab visits three of them, so the ends of the cycle the
-     * reader actually walks are nowhere near this list's first and last. Three
-     * presses of Shift+Tab from the dialog put focus on the summary that opens
-     * it -- outside an `aria-modal` dialog, with the rest of the page hidden
-     * from a screen reader -- because the control it stepped back from was in
-     * the middle of the list, and the handler below only speaks at the ends.
+     * and skips every button. So the ends of the cycle the reader walks are
+     * not this list's first and last, and the handler, which only speaks at the
+     * ends, would let focus step out of an `aria-modal` dialog.
      *
      * Rather than seize Tab and march through this list, which would impose
      * one browser's convention on another inside a dialog and nowhere else,

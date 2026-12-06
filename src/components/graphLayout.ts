@@ -66,8 +66,7 @@ export function graphKeyboardTarget(key: string, currentIndex: number, maxIndex:
  * Plies between x-axis ticks.
  *
  * `innerWidth` is the plot area the ticks have to share. A step chosen from the
- * ply count alone overlapped its labels as soon as the graph was squeezed into
- * the rail: a 116-ply game at a tick every 12 plies drew them 24px apart.
+ * ply count alone overlaps its labels once the graph is squeezed into the rail.
  */
 export function graphTickStep(maxIndex: number, innerWidth = Number.POSITIVE_INFINITY): number {
   const normalizedMaxIndex = Number.isFinite(maxIndex) ? Math.max(0, Math.floor(maxIndex)) : 0

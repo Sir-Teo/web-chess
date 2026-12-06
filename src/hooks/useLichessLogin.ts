@@ -10,10 +10,9 @@ export type LichessLoginState = { status: 'idle' | 'waiting'; error: string | nu
  * "Log in with Lichess" for the opening explorer: the popup, the wait for its
  * answer, the exchange and the log-out. See engine/lichessOAuth for the flow.
  *
- * The first piece of App.tsx moved into a hook of its own, as the December
- * 2026 review proposed: it owns its state outright, reaches the rest of the
- * app through two callbacks, and its whole flow is covered by the
- * `lichess-login` browser check.
+ * It owns its state outright, reaches the rest of the app through two
+ * callbacks, and its whole flow is covered by the `lichess-login` browser
+ * check.
  *
  * The PKCE verifier stays in a ref and never leaves this page's memory; the
  * token goes to `onToken`, which is the explorer's session-only token field.

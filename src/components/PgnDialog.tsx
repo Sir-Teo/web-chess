@@ -127,13 +127,9 @@ function readExportOptions(): Required<PgnExportOptions> {
 /**
  * What an unusable username is told, whether it is typed at or pressed at.
  *
- * The Fetch button turns itself off for one, which is right and was the whole
- * of it: measured by typing "two words", a forty-character name and
- * "erik?tab=games" into the field and then leaving it, nothing was said while
- * typing, nothing was said on blur, and `aria-invalid` was never set. A reader
- * with a mouse had a dead button and no reason for it anywhere, and a reader on
- * a screen reader had a field that never announced itself as wrong. The
- * sentence existed already -- it was only reachable by pressing Enter.
+ * The Fetch button turns itself off for one, so the field also says why and
+ * marks itself invalid: a disabled button alone gives no reason, to a mouse
+ * or to a screen reader.
  */
 const ARCHIVE_USERNAME_ERROR = 'That is not a username. Type the name, or paste a link to the profile page.'
 
@@ -333,24 +329,18 @@ export function PgnDialog({ open, initialTab = 'import', initialArchive = null, 
      * before it is stored, which is 3.1s for the 500 the library holds on a
      * phone's processor -- and it happens on the thread that draws. So the
      * label is changed and the browser given two frames to paint it before the
-     * work starts: without that the press produced three seconds of a frozen
-     * screen with a button still looking as though it had not been pressed, and
-     * the first sign of anything happening was the answer.
+     * work starts, rather than seconds of frozen screen with a button that
+     * looks unpressed.
      */
     const handleImportDatabase = async () => {
         /*
          * The guard is a ref because `databaseBusy` is state, and state is not
-         * readable in the tick it is set. **Measured** with a four-game file:
-         * three clicks in one tick put **twelve** games in the library, each
-         * press importing the whole file again.
+         * readable in the tick it is set; without it, each extra click in that
+         * tick imports the whole file again.
          *
-         * The two frames below make that worse rather than better. They are
-         * there for a good reason -- see above -- but the button cannot
-         * actually disable until React has rendered the label they are waiting
-         * for, so the window this opens is the window a second press lands in.
-         * A real database file is hundreds of games, and the press that
-         * duplicates them is the one a reader makes *because* the screen has
-         * not moved yet.
+         * The two frames below widen that window: the button cannot disable
+         * until React renders the label they wait for, and a reader presses
+         * again *because* the screen has not moved yet.
          */
         if (!databaseGames || !onImportManyToLibrary || databaseBusyRef.current) return
         databaseBusyRef.current = true

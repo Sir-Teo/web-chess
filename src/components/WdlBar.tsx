@@ -2,7 +2,7 @@ import './WdlBar.css'
 import type { EvalSnapshot } from '../engine/analysis'
 import { evalBarSplit, evalBarWhiteShare } from '../engine/evalBar'
 
-/** Shown until the engine has an opinion: an even split, as 333/334/333 was. */
+/** Shown until the engine has an opinion: an even split. */
 const EVEN_SPLIT = { white: 33.3, draw: 33.4, black: 33.3 }
 
 

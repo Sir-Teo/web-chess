@@ -45,10 +45,8 @@ export function SavedReviews({ line, report, headers, openingName, qualities, bu
    * The same flag, readable in the tick it is set.
    *
    * Every routine below opens with `if (busy || working) return`, which reads
-   * React state -- so three clicks on Save review in one tick all saw `false`
-   * and all ran. **Measured**: three identical runs in storage. The button had
-   * the right idea already, `lastSavedReport === report`, and no chance to act
-   * on it, because nothing had re-rendered between the clicks.
+   * React state, so several clicks in one tick would all see `false` and all
+   * run: nothing re-renders between them.
    *
    * The state stays: it is what the buttons are disabled from, and what a
    * reader sees. The ref is what the routines ask.

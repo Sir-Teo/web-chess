@@ -20,11 +20,9 @@ export type VariationPreview = {
  * and cuts it at {@link VARIATION_PREVIEW_LENGTH} -- except that it always
  * reaches the current node.
  *
- * That exception is the point. The cap on its own was silent and it could hide
- * the position the reader is standing on: navigate seven moves into a variation
- * and the list had no chip for the current node, so nothing was highlighted,
- * nothing carried `aria-current`, and the auto-scroll had nothing to scroll to.
- * The move list stopped answering "where am I", which is most of its job.
+ * That exception is the point: without it the cap could hide the position the
+ * reader is standing on, leaving nothing highlighted, nothing `aria-current`
+ * and nothing for the auto-scroll, so the list would not answer "where am I".
  *
  * Given the whole current path rather than one id, it reaches any node on it.
  * That is what a variation nested inside this one needs: the reader standing

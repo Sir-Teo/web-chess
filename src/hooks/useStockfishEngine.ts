@@ -129,21 +129,15 @@ export function reusableAnalysisCacheKey(request: AnalyzeRequest): string | null
  * Whether to send the thread count this device is sized for.
  *
  * Only when the worker has not been told one. The recommendation is a
- * *default*, and a default that reasserts itself is not a default: `readyok`
- * arrives after every `isready` and `ucinewgame` sends one, so a comparison
- * against the recommended value re-sent it on every new game and on every PGN
- * import -- and set a reader's own choice back. Raise Threads to 12 in the
- * Engine Lab on a 16-core machine, import a game, and the engine is quietly on
- * 8 again with nothing on screen saying so. It is the one setting a pro is
- * most likely to change and the one this app was surest it knew better about.
+ * *default*: `readyok` arrives after every `isready` and `ucinewgame` sends
+ * one, so comparing against the recommended value would re-send it on every
+ * new game and import, silently undoing a Threads value set in the Engine Lab.
  *
- * Skipping the resend also keeps the hang this guard was written for. A
- * `setoption name Threads` tears down and rebuilds the pool, and on the
- * multi-threaded WASM build a `go` issued in the same tick as that rebuild
- * never answers -- one `go`, no `bestmove`, the engine stuck on "analyzing"
- * for good. Reproduced on the import path, which does `ucinewgame` and then
- * queues a 70ms search, and on no run of the single-threaded profile, which
- * never sends Threads at all.
+ * Skipping the resend also avoids a hang. A `setoption name Threads` tears
+ * down and rebuilds the pool, and on the multi-threaded WASM build a `go`
+ * issued in the same tick as that rebuild never answers -- one `go`, no
+ * `bestmove`, the engine stuck on "analyzing" for good. The import path does
+ * `ucinewgame` and then queues a 70ms search, which is exactly that tick.
  *
  * A fresh worker starts at its own defaults with an empty record, so the
  * recommendation lands once per worker, which is exactly where it belongs.
@@ -165,10 +159,9 @@ export function shouldApplyRecommendedThreads(
  * search ends on its own in seconds, and stopping it costs more than it saves:
  * the game review counts a position as reviewed the moment the engine goes
  * ready, and cannot tell a search that reached its depth from one a tab
- * switch cut off at depth 6. So a review left running behind another tab
- * came back finished, with positions graded shallow and nothing to say so --
- * and the review is precisely the work the reader switched away to let
- * finish. The import sweep has the same shape.
+ * switch cut off at depth 6, so stopping it would grade positions shallow
+ * with nothing to say so -- and the review is precisely the work the reader
+ * switched away to let finish. The import sweep has the same shape.
  */
 export function suspendsWhileHidden(request: AnalyzeRequest): boolean {
   return Boolean(request.limits?.infinite) || request.mode === 'infinite'
@@ -237,11 +230,9 @@ function normalizeWorkerLines(data: string): string[] {
  *
  * `fallbackReason` is why the app is not running what it chose, and it is a
  * parameter rather than something this works out because only the boot that
- * failed knows. Without it the reason was written by `applyFallback` and then
- * immediately overwritten: setting the fallback re-resolves the profile, which
- * re-runs the boot effect, whose own message is this function's answer for the
- * *replacement*. On `auto` that answer is the replacement's description, so a
- * multi-threaded build that failed to start left no trace anywhere.
+ * failed knows: setting the fallback re-resolves the profile and re-runs the
+ * boot effect, whose own message describes the *replacement*, so a build that
+ * failed to start would otherwise leave no trace.
  */
 export function profileRuntimeMessage(
   selectedProfile: EngineProfileId,
@@ -286,8 +277,7 @@ function positiveNumber(value: string | undefined): number | undefined {
  * Almost always yes -- later lines are deeper or better informed. The exception
  * is a bound: `score cp 900 lowerbound` means "at least 900", and it arrives
  * from an aspiration re-search *after* the exact line at that depth, so
- * last-line-wins puts an inequality on the eval bar. Seen in the browser test:
- * a position the engine had evaluated at +3.0 displayed as +9.0.
+ * last-line-wins would put an inequality on the eval bar (+3.0 shown as +9.0).
  *
  * A deeper bound still wins, because depth is the stronger signal and a bound
  * at greater depth is the most the engine has said about the position.

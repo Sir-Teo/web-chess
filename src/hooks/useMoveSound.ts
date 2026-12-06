@@ -86,11 +86,9 @@ export function useMoveSound(enabled: boolean) {
   /**
    * Turning the sounds off gives the audio device back.
    *
-   * The context is built lazily on the first sound and was only ever closed
-   * on unmount, so switching move sounds off left a live `AudioContext`
-   * holding an output device for the rest of the session -- and a running one
-   * keeps its graph clocked whether or not anything is connected to it. The
-   * switch says the sounds are off; the machine should be able to tell.
+   * A live `AudioContext` holds an output device and keeps its graph clocked
+   * whether or not anything is connected to it, so switching sounds off
+   * closes it rather than leaving it until unmount.
    *
    * Re-enabling costs nothing extra: the play path already builds the context
    * on demand, which is how the first sound of a session gets one.

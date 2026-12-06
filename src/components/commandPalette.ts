@@ -2,13 +2,10 @@
  * The command palette's data half: what a command is, which ones a query
  * matches, and which order they come back in.
  *
- * Ported in shape from web-katrain's `utils/commandPalette.ts`, which scores
- * matches across weighted fields and remembers recently used commands. This is
- * the same idea sized for an app with twenty commands rather than a hundred:
- * every whitespace-separated term has to appear somewhere in the command's
- * text, and ranking prefers a label that starts with the query, then one that
- * contains it, then everything else — with recently used commands first when
- * nothing has been typed.
+ * Sized for an app with twenty commands: every whitespace-separated term has
+ * to appear somewhere in the command's text, and ranking prefers a label that
+ * starts with the query, then one that contains it, then everything else —
+ * with recently used commands first when nothing has been typed.
  *
  * The query goes through the same bounded tokeniser the library search uses, so
  * pasting a game into the palette cannot turn into thousands of terms scanned

@@ -42,11 +42,8 @@ export const MoveListTree = memo(function MoveListTree({ tree, onNavigate, allow
      *
      * `setNodeComment` normalises a whitespace-only note to no note at all,
      * which is right for storage -- a comment of three spaces should not reach
-     * the PGN -- and wrong for a controlled input. Typing a space into an empty
-     * note stored nothing, React re-rendered the field from the stored value,
-     * and the space vanished under the caret. Measured: " " came back "", while
-     * " good" came back " good", so only a note *beginning* with a space lost
-     * a character, which is a small bug and still a keystroke thrown away.
+     * the PGN -- and wrong for a controlled input, where a note beginning with
+     * a space would lose it under the caret.
      *
      * The draft follows the selected move rather than the stored comment, so
      * choosing another move loads its note and typing in this one is left
@@ -111,10 +108,8 @@ export const MoveListTree = memo(function MoveListTree({ tree, onNavigate, allow
 
     /**
      * A variation as one flowing line: its moves in order and, after any move
-     * that has alternatives of its own, those alternatives in brackets. The
-     * list used to walk only the first-child chain, so a variation inside a
-     * variation -- every annotated game has them -- was in the tree, in the
-     * exported PGN, and nowhere on screen.
+     * that has alternatives of its own, those alternatives in brackets, so a
+     * variation inside a variation shows on screen as it does in the PGN.
      *
      * Numbered the way a PGN is: the first move of a line always, every White
      * move, and a Black move that follows a bracket, because without the
@@ -402,8 +397,7 @@ type ChipProps = {
 
 function MoveChip({ node, isCurrent, onClick, compact, prefix }: ChipProps) {
     const q = node.quality
-    // A NAG is printed as the symbol it stands for. The list used to print
-    // "$1", which is the file format, and only in the tooltip.
+    // A NAG is printed as the symbol it stands for, not the file format's "$1".
     const glyph = moveGlyphFor(node)
     const positionGlyphs = positionGlyphsFor(node.nags)
     const displaySan = `${node.san}${glyph}`

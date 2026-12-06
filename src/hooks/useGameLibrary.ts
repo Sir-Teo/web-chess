@@ -140,16 +140,14 @@ export function useGameLibrary() {
     let omitted = 0
 
     for (const [index, pgn] of pgns.entries()) {
-      // Asked before the file is read rather than after: every game still had
-      // its whole move tree built before this loop found there was nowhere to
-      // put it, so opening a 14,000-game database cost a minute of frozen
-      // screen to keep 500 games. What is left is counted, not parsed.
+      // Asked before the game is parsed: a 14,000-game database would otherwise
+      // freeze the screen for a minute to keep 500. What is left is counted.
       if (additions.length >= room) { omitted = pgns.length - index; break }
       const text = pgn?.trim() ?? ''
       if (!text || text.length > MAX_LIBRARY_PGN_LENGTH) { unreadable++; continue }
       // Asked before parsing, not after it fails: a Chess960 game is refused by
-      // chess.js for its castling rights, and counting it as unreadable told a
-      // reader their own archive was damaged when it was this board's limit.
+      // chess.js for its castling rights, and counting it as unreadable would
+      // tell a reader their archive is damaged when the limit is this board's.
       const variant = pgnVariantName(text)
       if (variant) {
         variants[variant] = (variants[variant] ?? 0) + 1
@@ -195,9 +193,8 @@ export function useGameLibrary() {
       }
     }
 
-    // Merge rather than replace, renaming collisions and respecting the cap:
-    // handing the whole lot to `commit` used to drop the reader's own games
-    // off the end of it.
+    // Merge rather than replace, renaming collisions and respecting the cap,
+    // so a backup never pushes the reader's own games out of the library.
     const merge = mergeLibraryBackup(gamesRef.current, restored)
     const note = backupMergeNote(merge, backup.skippedEntries)
     if (!merge.added) {

@@ -43,10 +43,9 @@ export const ReviewMoveList = memo(function ReviewMoveList({ rows, nodes, curren
         const qualityLabel = REVIEW_LABELS[row.quality]
         const impactLabel = reviewImpactLabel(row.deltaCp)
         const confidenceLabel = reviewConfidenceLabel(row.confidence, row.evalDepth)
-        // Only from a search deep enough to grade the move. A row that is
-        // still Pending because its reading came from the 70ms import sweep
-        // was printing that sweep's choice as "Best e4" beside 1. d4 -- a
-        // recommendation from evidence the review itself refuses to grade on.
+        // Only from a search deep enough to grade the move. A row still
+        // Pending on the 70ms import sweep must not recommend a move from
+        // evidence the review itself refuses to grade on.
         const backedByReview = row.confidence === 'standard' || row.confidence === 'deep'
         const bestMoveHint = backedByReview && row.bestMove && row.bestMove !== row.uci
           ? `Best ${row.bestMoveSan ?? row.bestMove}`

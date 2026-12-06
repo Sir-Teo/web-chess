@@ -1,17 +1,10 @@
 /**
  * Whether a keydown is a plain shortcut this app should act on.
  *
- * The shortcuts here bind bare keys — arrows, Home, End, `f`, space — and did
- * not look at modifiers, so they fired on the browser's own chords too. `f`
- * with Command held flipped the board *and* called `preventDefault()`, which is
- * how Find is opened; there was no way to search the page. Command or Alt with
- * an arrow, which is Back in a browser and word-navigation on a Mac, stepped
- * through the game instead.
- *
- * web-katrain's shortcut registry models this properly — it records `ctrl`
- * (either Control or Command), `alt` and `shift` per binding and matches on all
- * of them. This is the same rule in the smallest form that fits an app with six
- * shortcuts: a plain shortcut is one with no modifier held.
+ * The shortcuts here bind bare keys — arrows, Home, End, `f`, space — so a
+ * plain shortcut is one with no modifier held. That leaves the browser's own
+ * chords alone: Command-F opens Find instead of flipping the board, and
+ * Command or Alt with an arrow is Back or word-navigation, not a game step.
  *
  * Shift is included. Nothing here binds a shifted key, and letting Shift
  * through would mean a capital `F` flips the board, which is not something the

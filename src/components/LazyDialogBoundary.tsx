@@ -11,10 +11,8 @@ type State = { failed: boolean }
  * app-level boundary in `main.tsx` and replaces the whole app — board, move
  * list, engine panel — because a dialog could not load.
  *
- * The case that makes this ordinary rather than exotic: a tab left open across
- * a deploy. The old chunk filenames are gone from the server, so the first
- * dialog opened after a release fails to fetch. web-katrain hit exactly that
- * and added the equivalent boundary; this is the same containment.
+ * This is ordinary, not exotic: a tab left open across a deploy requests chunk
+ * filenames the deploy removed, so its first dialog after a release fails.
  *
  * Notify the owner so it can release the modal's inert background and report
  * the failure. The owner keys this boundary by the open dialog: a failed chunk

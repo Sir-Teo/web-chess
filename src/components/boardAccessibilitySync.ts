@@ -16,15 +16,10 @@ export const BOARD_A11Y_SYNC_MAX_RETRIES = 60
  * the point of this being a function rather than a loop inside the effect.
  *
  * `<Chessboard>` is held back until its width has been measured, so on the
- * first paint there is no board to label. The sync ran immediately, on the next
- * frame and again after 360ms — and its effect's dependencies are the position,
- * the selection and the legal targets, none of which change again until the
- * reader does something. So when the board mounted after those three attempts,
- * every square stayed unlabelled until the first click: a screen reader found
- * sixty-four anonymous divs, which is the one state from which a reader cannot
- * produce the interaction that would fix it.
- *
- * Measured in the browser: 0 labelled elements on load, 96 after one click.
+ * first paint there is no board to label, and nothing the effect depends on
+ * changes again until the reader acts. The caller retries until this returns
+ * true: an unlabelled board is sixty-four anonymous divs to a screen reader,
+ * the one state from which it cannot produce the interaction that would fix it.
  */
 export function syncRenderedBoardAccessibility(
   chess: Chess,
@@ -51,10 +46,8 @@ export function syncRenderedBoardAccessibility(
      * blindfold, where they must not be.
      *
      * `title` is not an accessibility affordance; it is a box the browser
-     * draws under the pointer. So while the pieces are drawn transparent,
-     * hovering any square named the piece on it -- **measured** at
-     * `opacity: 0` with `title="e2, White pawn"` -- and the exercise was over
-     * for anyone with a mouse.
+     * draws under the pointer, so while the pieces are drawn transparent a
+     * whole label would name the piece under the mouse.
      *
      * The accessible name is deliberately left whole. A blindfold is a thing
      * the reader chooses, and enforcing it through the accessibility tree

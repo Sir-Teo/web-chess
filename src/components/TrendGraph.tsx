@@ -121,15 +121,12 @@ function trendGraphGeometry(
 }
 
 /**
- * The hairline and label that answer a pointer: what a reader gets by
- * pointing at the curve, which used to be nothing -- the graph answered a
- * click and a keyboard and ignored a hover.
+ * The hairline and label that answer a hover, as a click and the keyboard do.
  *
- * The hairline follows the pointer; the label does not. Pinned beside the
- * pointer it ran off whichever edge was nearer -- the rail is 260px wide and
- * the text is most of that -- and jumped as the pointer moved. Top-left of
- * the plot is always inside the drawing and always in the same place. The
- * stroke behind the text keeps it legible over the curve.
+ * The hairline follows the pointer; the label stays top-left. The rail is
+ * 260px wide and the text fills most of it, so a label pinned beside the
+ * pointer would run off an edge and jump as the pointer moved. The stroke
+ * behind the text keeps it legible over the curve.
  */
 function GraphReadout({ x, padLeft, padTop, height, padBottom, text }: {
   x: number
@@ -154,9 +151,8 @@ export const WinrateGraph = memo(function WinrateGraph({ points, positionLabels,
   const coverageId = useId()
   const available = useElementWidth(scrollRef, GRAPH_FALLBACK_WIDTH)
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
-  // The readout follows the pointer, and failing that the keyboard: a reader
-  // scrubbing with the arrow keys had the dashed cursor and a screen-reader
-  // value and nothing to read on screen.
+  // The readout follows the pointer, and failing that the keyboard, so a
+  // reader scrubbing with the arrow keys has something to read on screen.
   const [focused, setFocused] = useState(false)
   if (points.length === 0) {
     return (

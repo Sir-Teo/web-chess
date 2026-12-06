@@ -51,8 +51,7 @@ type Props = {
     /**
      * Whether anything saved here will outlive the tab. False when the browser
      * refuses both stores -- private mode, an enterprise policy, a full quota.
-     * The dialog used to say "Saved to the library." either way, which was a
-     * lie in exactly the case where the games were about to be lost.
+     * The dialog then says so instead of claiming the games are saved.
      */
     storageIsDurable: boolean
 }
@@ -139,15 +138,9 @@ export function LibraryDialog({
     const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE)
     const moreFocusRef = useRef<string | null>(null)
     /*
-     * The game this dialog has already put in the library, so one gesture
-     * cannot put it there three times.
-     *
-     * **Measured**: three clicks on Save in a single tick produced three
-     * entries, which the library dutifully disambiguated to "... (2)" and
-     * "... (3)" because that is what it does with a name collision. A double
-     * click on a button that looks like it did nothing is the most ordinary
-     * mis-click there is, and `Save` was disabled only when there was nothing
-     * to save.
+     * The game this dialog has already put in the library, so one gesture --
+     * a double click is the most ordinary mis-click there is -- cannot put it
+     * there again as "... (2)".
      *
      * A ref as well as state, because the three clicks arrive before React can
      * re-render and the `disabled` attribute is still stale when the second

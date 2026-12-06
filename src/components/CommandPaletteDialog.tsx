@@ -14,8 +14,7 @@ type Props = {
 }
 
 /**
- * One list, one input, and the arrow keys. Ported in spirit from web-katrain,
- * which has had a palette since long before this app did.
+ * One list, one input, and the arrow keys.
  *
  * A disabled command is shown rather than hidden, with the reason as its hint.
  * A reader looking for "Review game" should find out that it needs moves first,
@@ -121,10 +120,9 @@ export function CommandPaletteDialog({ open, commands, onClose }: Props) {
                     />
 
                     {/*
-                      * Announced politely, the way web-katrain's palette does
-                      * it. Without this a screen-reader user types and hears
-                      * nothing: the list narrowing, or emptying, is invisible
-                      * unless the count is spoken.
+                      * Announced politely. Without this a screen-reader user
+                      * types and hears nothing: the list narrowing, or
+                      * emptying, is invisible unless the count is spoken.
                       */}
                     <p className="command-palette-count" aria-live="polite" data-command-count>
                         {ranked.length === 0

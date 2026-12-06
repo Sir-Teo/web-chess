@@ -30,11 +30,9 @@ const LAST_MOVE = lastMoveSquareStyle()
  * The position under review, kept in sight on a phone.
  *
  * On a phone the panel sits under the board in one scrolling column, and the
- * review is a long panel: by the time a reader reached the costly moves and
- * pressed Next, the board it moved was 230px above the top of the screen, and
- * the December 2026 review found the phone showing a report about a position
- * nobody could see. This band rides at the top of the Review tab, sticky, with
- * the same position small and the move that led to it.
+ * review is long enough that the board Next moves is off screen. This band
+ * rides at the top of the Review tab, sticky, with the same position small and
+ * the move that led to it.
  *
  * It is a picture, not a second board: hidden from assistive technology, which
  * has the real board and the move list, and with nothing to press. The squares
