@@ -1,60 +1,32 @@
 /**
- * One service worker doing two jobs: cross-origin isolation, and offline.
+ * One service worker, two jobs: cross-origin isolation and offline.
  *
- * It adds COOP/COEP to its own responses so the page is cross-origin isolated
- * and `SharedArrayBuffer` — and with it multi-threaded Stockfish — is available
- * on a host that cannot send those headers, such as GitHub Pages.
+ * It adds COOP/COEP to its responses so `SharedArrayBuffer`, and with it
+ * multi-threaded Stockfish, works on hosts that cannot send those headers,
+ * such as GitHub Pages. Both jobs share one fetch handler because a second
+ * worker at this scope would replace this one and drop isolation. Cached
+ * responses must carry the headers too, so the augmented response is cached.
  *
- * It also caches for offline use. Both jobs live in this one fetch handler: a
- * second worker at the same scope would replace this one and silently drop
- * isolation, and every threaded engine profile with it.
- *
- * The half that is easy to get wrong: a response served from the cache has to
- * carry the isolation headers too. Cache the *augmented* response, never the
- * raw one, or the first offline load quietly loses isolation.
- *
- * Content-hashed Vite scripts and styles are served from cache when present:
- * a new build gets a new filename. Documents and the version-named engine files
- * still check the network first, falling back to the cache. This lets a new
- * release reach returning readers without revalidating every unchanged chunk.
- *
- * The fallback is on a timeout, not only on failure. A network that fails is
- * the easy case and was always handled -- measured at 37ms to a working board.
- * A network that *hangs* is the common one: hotel wifi, a captive portal, a
- * tunnel, one bar. `fetch` never rejects there, so a worker that waits for it
- * waits for ever. Measured before this: 45 seconds and still a blank page,
- * with a complete cache sitting unread.
- *
- * So a request that has something cached races the network against
- * {@link NETWORK_TIMEOUT_MS}, and the in-flight fetch is kept alive past the
- * response, so a reader served from the cache still refreshes it for next
- * time. A request with nothing cached waits, because waiting is the only
- * option it has.
+ * Content-hashed scripts and styles come from cache when present. Documents
+ * and engine files go to the network first and fall back to the cache. The
+ * fallback also fires on a timeout, because a hanging network never rejects:
+ * a cached request races the network against {@link NETWORK_TIMEOUT_MS}, and
+ * the fetch keeps running to refresh the cache for next time.
  */
 const CACHE_VERSION = 'web-chess-v1';
 const CACHE_NAME = `${CACHE_VERSION}:runtime`;
 const CACHE_PREFIX = 'web-chess-';
 
 /**
- * How long a reader waits for the network before a cached copy beats a blank
- * page. Only ever reached when there is something cached to fall back to.
- *
- * Being eager is safe here, which is not obvious. A deploy changes the hash in
- * every asset filename, so a new bundle is a cache *miss* -- and a miss waits
- * for the network however slow it is. Only the handful of unhashed files can
- * be served stale at all, and each of them refreshes the cache on the way
- * past, so the staleness lasts exactly one load.
+ * How long a request with a cached copy waits for the network. Safe to keep
+ * short: a new deploy's hashed files are cache misses, which always wait, and
+ * a stale unhashed file is refreshed on the way past.
  */
 const NETWORK_TIMEOUT_MS = 2500;
 
 /**
- * The timeout once the network has already failed a race.
- *
- * A page load is a chain of requests, and paying the full timeout on each in
- * turn is most of the wait: with one flat timeout, lie-fi took 8s to show a
- * board it could have drawn from cache immediately. One timeout is evidence
- * about the connection, not about the request, so the ones behind it give up
- * quickly.
+ * The timeout once the network has recently lost a race: one timeout says the
+ * connection is bad, so the rest of the page load should not wait as long.
  */
 const SLOW_NETWORK_TIMEOUT_MS = 400;
 
@@ -75,15 +47,9 @@ const NETWORK_FAILED = Symbol('network failed');
 /** The document to fall back to when a navigation cannot reach the network. */
 const APP_SHELL_URL = './index.html';
 /**
- * The list of every file under assets/ in the deployed build (the
- * build-file-list plugin in vite.config.ts writes it).
- *
- * Hashed chunks are cached for good -- an old tab must still be able to load
- * the lazy dialog it was built against after a deploy removes it from the
- * server -- so without pruning, every deploy added a full set of chunks to every
- * returning reader's cache and nothing ever left. The rule: keep the current
- * build's chunks and the previous build's, which covers a tab opened before the
- * latest deploy, and drop the rest.
+ * Every file under assets/ in the deployed build, written by vite.config.ts.
+ * The cache keeps the current and previous builds' chunks, so a tab opened
+ * before a deploy can still load its lazy dialogs, and drops older ones.
  */
 const BUILD_FILES_URL = './build-files.json';
 /** A cache entry, not a real file: the chunk lists of the last two builds seen. */
@@ -153,15 +119,9 @@ function withIsolationHeaders(response) {
 }
 
 /**
- * Whether a response may go in the cache.
- *
- * `response.ok` is not the test: it is true for 206 Partial Content, and
- * `cache.put()` throws on those — "Partial response (status code 206) is
- * unsupported". A browser issues Range requests for exactly the assets this app
- * is largest in, the 7MB engine `.wasm`, so caching on `.ok` alone meant a
- * rejected promise inside `waitUntil` on a perfectly normal request. Checked in
- * a browser: `new Response('', { status: 206 }).ok` is `true`, and putting one
- * rejects.
+ * Whether a response may go in the cache. Not `response.ok`: that is true for
+ * 206 Partial Content (Range requests for the engine `.wasm`), and
+ * `cache.put()` rejects those.
  */
 function isStorableResponse(response) {
   return response.status === 200;
@@ -182,10 +142,7 @@ function buildFileUrls(list) {
 
 /**
  * Drop cached chunks that belong to neither the deployed build nor the one
- * before it. Until the first deploy after this worker started recording, it
- * only records: it cannot know which of the older chunks an open tab still
- * needs. Any failure -- offline, no list on an older deploy, a
- * malformed file -- leaves the cache exactly as it was.
+ * before it. Any failure leaves the cache as it was.
  */
 async function pruneOldBuildAssets() {
   try {
@@ -226,11 +183,8 @@ async function pruneOldBuildAssets() {
 }
 
 /**
- * The engine binaries are named by Stockfish major version (stockfish-19-lite
- * .wasm), not by content hash, and live outside assets/, so the build list
- * does not cover them. When one
- * version is stored, the cached files of every other version are dead weight:
- * after the 18 -> 19 upgrade that was ~14 MB per returning reader.
+ * Engine binaries are named by Stockfish major version, not content hash, and
+ * live outside assets/. Once one version is cached, drop every other version.
  */
 async function pruneOtherEngineVersions(storedUrl) {
   const match = /\/engine\/stockfish-(\d+)-[^/]*$/.exec(new URL(storedUrl).pathname);
@@ -267,8 +221,8 @@ async function respond(event) {
     ? caches.open(CACHE_NAME).then((cache) => cache.match(cacheKey)).catch(() => undefined)
     : Promise.resolve(undefined);
 
-  // Only these filenames encode their content. Keep a previously loaded chunk
-  // available to an old tab even after a deploy removes it from the server.
+  // Only these filenames encode their content. A cached chunk stays available
+  // to an open tab after a deploy removes it from the server.
   if (isImmutableBuildAsset(request, url)) {
     const cached = await cachedResponse;
     if (cached) return withIsolationHeaders(cached);

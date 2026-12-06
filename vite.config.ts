@@ -31,17 +31,13 @@ export default defineConfig({
     'import.meta.env.VITE_WEB_CHESS_BUILD': JSON.stringify(buildId()),
   },
   plugins: [react(), {
-    // See `deferStylesheets`: the boot skeleton could not paint until the whole
-    // stylesheet had landed, which was 2724ms behind a 3G connection.
+    // Lets the boot skeleton paint before the stylesheet lands.
     name: 'defer-stylesheet',
     transformIndexHtml: (html: string) => deferStylesheets(html),
   }, {
-    // Every file of this build under assets/, which public/sw.js reads to
-    // evict the cached chunks of builds two or more deploys old. Not Vite's
-    // build.manifest: that leaves out the bundled review worker, which the
-    // service worker would then have evicted on every visit. Written after
-    // the bundle, when the worker's file is part of it, and at the root, where
-    // a static host serves it (Vite's default .vite/ may not be).
+    // Every file under assets/, which public/sw.js reads to evict chunks from
+    // older deploys. Vite's build.manifest omits the bundled review worker, and
+    // its .vite/ folder may not be served, so the list is written at the root.
     name: 'build-file-list',
     apply: 'build',
     async writeBundle(options, bundle) {
@@ -53,17 +49,10 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        // The libraries in their own chunks, so a deploy that changes only
-        // this app's code leaves them where the browser already has them.
-        // Everything was one 560 kB chunk with a hash that changed on every
-        // deploy; the service worker is network-first, so every deploy was a
-        // full re-download of React and the board for every returning
-        // reader. These change only when a dependency is upgraded.
-        //
-        // By path rather than by the object form: that form names package
-        // entry points, and the app reaches React through react/jsx-runtime
-        // and react-dom/client, which are not those -- it produced an empty
-        // "react" chunk and left everything where it was.
+        // Libraries in their own chunks, so a deploy that changes only app
+        // code leaves them cached. Matched by path: the object form names
+        // package entry points, and React is reached through
+        // react/jsx-runtime and react-dom/client.
         manualChunks(id: string) {
           if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react'
           if (/\/node_modules\/(chess\.js|react-chessboard|@dnd-kit)\//.test(id)) return 'chess'
@@ -73,10 +62,8 @@ export default defineConfig({
     },
   },
   test: {
-    // Vitest stubs CSS imports to nothing by default, which also empties
-    // `?raw`. `reviewPalette.test.ts` reads the real `--quality-*` values out
-    // of index.css, and a test that silently reads an empty string is worse
-    // than no test at all.
+    // Vitest stubs CSS imports by default, which also empties `?raw`;
+    // `reviewPalette.test.ts` reads real `--quality-*` values from index.css.
     css: true,
   },
   server: {
