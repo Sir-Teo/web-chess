@@ -5329,6 +5329,84 @@ async function checkImportAndReviewIsOnePress(browser) {
 }
 
 /**
+ * Coach view's Brilliant, Great and Miss, and the published method beside
+ * them. The fake engine is scripted move by move through the Opera game, past
+ * the opening table so Book cannot stand in for Best: 10...cxb5 is a blunder
+ * and 11.Bxb5+, the engine's move, punishes it (Great); 12...Rd8 is a mistake
+ * and 13.Rxd7 lets much of it go (Miss); 16.Qb8+ is the engine's move and
+ * leaves the queen to a knight (Brilliant). Pro view shows none of them, and
+ * the method's numbers are the ones the grading uses.
+ */
+async function checkCoachNotes(browser) {
+  const { Chess } = require('chess.js')
+  const pgn = '1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0'
+  const source = new Chess(); source.loadPgn(pgn)
+  const played = source.history({ verbose: true })
+  // White's evaluation before each position, and the engine's move where it
+  // is not the one played; everything else is the move played.
+  const whiteEval = index => index <= 19 ? 30 : index <= 23 ? 300 : index === 24 ? 900 : 500
+  const otherBest = { 19: 'e7b4', 23: 'e7b4', 24: 'b5d7' }
+  const game = new Chess(), readings = { byFen: {}, byMoves: {} }, moves = []
+  for (let index = 0; index <= played.length; index += 1) {
+    const white = index % 2 === 0
+    const reading = index === played.length
+      ? { cp: -2000, move: '0000', depths: [16, 22] }
+      : { cp: white ? whiteEval(index) : -whiteEval(index), move: otherBest[index] || played[index].lan, depths: [16, 22] }
+    readings.byFen[game.fen()] = reading; readings.byMoves[moves.join(' ')] = reading
+    if (index < played.length) { game.move(played[index].san); moves.push(played[index].lan) }
+  }
+  for (const view of ['beginner', 'pro']) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript('practice-ownership'))
+      await page.addInitScript(({ view, readings }) => {
+        window.__practiceReadings = readings
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', analysisExperience: view, autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1 }))
+      }, { view, readings })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
+      await page.locator('.pgn-dialog textarea').fill(pgn)
+      await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      await page.waitForFunction(
+        () => /Evaluated(\d+)\/\1\b/.test((document.querySelector('.accuracy-summary')?.textContent || '').replace(/\s+/g, '')),
+        null, { timeout: 30000 })
+      await page.waitForTimeout(300)
+      const noted = await page.evaluate(() => [...document.querySelectorAll('.review-move-row')]
+        .filter(row => row.querySelector('.coach-note'))
+        .map(row => `${row.querySelector('strong').textContent} ${row.querySelector('.coach-note').textContent}`))
+      const summary = await page.locator('[data-testid="review-coach-notes"]').count()
+        ? (await page.getByTestId('review-coach-notes').innerText()).replace(/\s+/g, ' ') : null
+      if (view === 'pro') {
+        assert(noted.length === 0 && summary === null, `Pro view showed coach notes: ${JSON.stringify({ noted, summary })}`)
+      } else {
+        assert(JSON.stringify(noted) === JSON.stringify(['Bxb5+ Great', 'Rxd7 Miss', 'Qb8+ Brilliant']),
+          `the coach notes are not on the scripted moves: ${JSON.stringify(noted)}`)
+        assert(/brilliant 1/i.test(summary) && /great 1/i.test(summary) && /miss 1/i.test(summary), `the coach notes summary is wrong: ${summary}`)
+        const label = await page.locator('.review-move-row', { hasText: 'Qb8+' }).getAttribute('aria-label')
+        assert(/Brilliant/.test(label), `the Brilliant note is not in the row's name: ${label}`)
+        // Black played none of them: the counts follow the side filter.
+        await page.locator('.review-filter-row').getByRole('button', { name: 'Black', exact: true }).click()
+        assert(await page.getByTestId('review-coach-notes').count() === 0, 'Black-only counts still show White\'s notes')
+        await page.locator('.review-filter-row').getByRole('button', { name: 'Both', exact: true }).click()
+      }
+      const method = page.getByTestId('grading-method')
+      await method.locator('summary').click()
+      const text = (await method.innerText()).replace(/\s+/g, ' ')
+      for (const rung of ['Excellent Gives up at most 20 centipawns or 1.8%', 'Good Gives up at most 70 centipawns or 6.4%',
+        'Inaccuracy Gives up at most 140 centipawns or 12.6%', 'Mistake Gives up at most 260 centipawns or 22.3%', 'Brilliant', 'Great', 'Miss']) {
+        assert(text.includes(rung), `the published method is missing "${rung}": ${text}`)
+      }
+      assert(errors.length === 0, `coach notes errors: ${errors.join('; ')}`)
+      console.log(`  coach notes (${view}): ${view === 'pro' ? 'none in Pro view' : 'Great after a blunder, Miss after a mistake, Brilliant for the queen offer, counted by side'}; the method shows the thresholds in use`)
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
  * Engine Lab's "Copy diagnostics" is the only report that reaches the
  * maintainer, since the app sends nothing. It must name the build and the
  * engine the browser ended up with, carry nothing past the page's path (the
@@ -24388,6 +24466,7 @@ async function main() {
       'import-and-review': checkImportAndReviewIsOnePress,
       'pinned-review': checkPinnedReviewBoardOnPhones,
       diagnostics: checkCopyDiagnostics,
+      'coach-notes': checkCoachNotes,
       'archive-link': checkArchiveLinksFillTheImport,
       learner: checkLearnerLevelIsWeakerThanBeginner,
       'nudge': checkBlunderIsPointedOut,
@@ -25190,6 +25269,7 @@ async function main() {
     await checkImportAndReviewIsOnePress(browser)
     await checkPinnedReviewBoardOnPhones(browser)
     await checkCopyDiagnostics(browser)
+    await checkCoachNotes(browser)
     await checkArchiveLinksFillTheImport(browser)
     await checkLearnerLevelIsWeakerThanBeginner(browser)
     await checkPracticeOwnsTheBoard(browser)

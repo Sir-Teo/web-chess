@@ -314,6 +314,18 @@ const WIN_PERCENT_LOSS_THRESHOLDS = {
   mistake: winPercentFromCp(0) - winPercentFromCp(-CP_LOSS_THRESHOLDS.mistake),
 } as const
 
+/**
+ * The ladder as the app publishes it in "How moves are graded": the most a
+ * move may give up and keep each grade, in both readings. Read from the
+ * thresholds themselves so the published method cannot drift from the code.
+ */
+export const GRADING_LADDER: ReadonlyArray<{ label: Exclude<GradedLabel, 'blunder'>; maxCpLoss: number; maxWinPercentLoss: number }> =
+  (['excellent', 'good', 'inaccuracy', 'mistake'] as const).map(label => ({
+    label,
+    maxCpLoss: CP_LOSS_THRESHOLDS[label],
+    maxWinPercentLoss: WIN_PERCENT_LOSS_THRESHOLDS[label],
+  }))
+
 const LABEL_SEVERITY: Record<GradedLabel, number> = {
   excellent: 0,
   good: 1,

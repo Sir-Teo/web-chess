@@ -1,0 +1,50 @@
+/* See GradingMethod: the published method, folded under the review's counts. */
+.grading-method {
+  margin: 0.5rem 0;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.grading-method summary {
+  cursor: pointer;
+  min-height: 2rem;
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.grading-method p {
+  margin: 0.4rem 0;
+  line-height: 1.45;
+}
+
+.grading-ladder {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.4rem 0;
+}
+
+.grading-ladder > div {
+  display: grid;
+  grid-template-columns: minmax(5.5rem, auto) 1fr;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.grading-ladder dt {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.grading-ladder dd {
+  margin: 0;
+  line-height: 1.4;
+}
+
+@media (max-width: 420px) {
+  .grading-ladder > div {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+}

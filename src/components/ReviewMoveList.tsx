@@ -5,6 +5,7 @@ import { REVIEW_LABELS, reviewConfidenceLabel } from '../engine/reviewLabels'
 import { reviewImpactLabel } from '../engine/reviewImpact'
 import { describeClockTime, formatClockTime } from '../engine/chessClock'
 import { scrollWithinContainer } from './scrollWithinContainer'
+import { COACH_NOTE_LABELS, type CoachNote } from '../engine/coachNotes'
 
 type ReviewMoveListProps = {
   rows: ReviewRow[]
@@ -12,10 +13,12 @@ type ReviewMoveListProps = {
   currentNodeId: string
   showEngineDetail: boolean
   hideBestMoves?: boolean
+  /** Coach view's Brilliant, Great and Miss, by ply; absent in Pro view. */
+  coachNotes?: ReadonlyMap<number, CoachNote> | null
   onSelectNode: (node: GameNode) => void
 }
 
-export const ReviewMoveList = memo(function ReviewMoveList({ rows, nodes, currentNodeId, showEngineDetail, hideBestMoves = false, onSelectNode }: ReviewMoveListProps) {
+export const ReviewMoveList = memo(function ReviewMoveList({ rows, nodes, currentNodeId, showEngineDetail, hideBestMoves = false, coachNotes = null, onSelectNode }: ReviewMoveListProps) {
   const listRef = useRef<HTMLOListElement>(null)
   const visibleNodeIds = rows.map(row => nodes[row.ply]?.id ?? `ply-${row.ply}`).join('|')
   useEffect(() => {
@@ -53,8 +56,10 @@ export const ReviewMoveList = memo(function ReviewMoveList({ rows, nodes, curren
         // it. Half the blunders in a real game are explained by this number and
         // by nothing in the evaluation.
         const clockLabel = typeof node?.clockMs === 'number' ? formatClockTime(node.clockMs) : null
+        const coachNote = coachNotes?.get(row.ply)
         const ariaDetails = [
           qualityLabel,
+          coachNote ? COACH_NOTE_LABELS[coachNote] : null,
           impactLabel,
           confidenceLabel,
           visibleBestMoveHint,
@@ -84,7 +89,10 @@ export const ReviewMoveList = memo(function ReviewMoveList({ rows, nodes, curren
                   {confidenceLabel}
                 </span>
               )}
-              <span className="move-quality">{qualityLabel}</span>
+              <span className="move-quality">
+                {qualityLabel}
+                {coachNote && <span className={`coach-note coach-note-${coachNote}`}>{COACH_NOTE_LABELS[coachNote]}</span>}
+              </span>
             </button>
           </li>
         )

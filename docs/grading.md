@@ -1,0 +1,75 @@
+# How Web Chess grades moves
+
+This is the method the review uses, published so that any grade can be checked
+by hand. The app shows the same rules under the review's counts, in **How
+moves are graded**, with the numbers read from the code that applies them
+(`GRADING_LADDER` in `src/engine/analysis.ts` and the constants in
+`src/engine/coachNotes.ts`).
+
+## A grade compares one move with the engine's best move
+
+Each move is compared with the engine's best move from the same position, in
+two readings:
+
+- **Centipawns**: how much of the evaluation the move gave up.
+- **Winning chances**: the same loss on Lichess's published curve
+  (`50 + 50 · (2 / (1 + e^(−0.00368208 · cp)) − 1)`, capped at ±2000 cp).
+
+The milder of the two readings sets the grade. At equality they agree; in a
+position that is already decided, the winning-chances reading takes over, so a
+slip at +9 is not called a blunder.
+
+| Grade | Rule |
+|---|---|
+| Book | A sound move (Best, Excellent or Good) while the position is still in the opening table. A fault is never hidden behind Book. |
+| Best | The engine's own move. Nothing else is called Best. |
+| Excellent | Gives up at most 20 centipawns or 1.8% winning chances. |
+| Good | At most 70 centipawns or 6.4%. |
+| Inaccuracy | At most 140 centipawns or 12.6%. |
+| Mistake | At most 260 centipawns or 22.3%. |
+| Blunder | More than that. |
+| Pending | Not yet searched to depth 10. The 70 ms pass that runs when a game is imported fills the graph but never grades a move. |
+
+The winning-chances thresholds are the centipawn thresholds measured from a
+level position on the curve above, so the two ladders are one ladder.
+
+## Accuracy weights sharp moments and does not let one disaster vanish
+
+Each move scores from 0 to 100 by the winning chances it gave up, with
+Lichess's formula: `103.1668 · e^(−0.04354 · loss) − 3.1669`, plus the one
+point Lichess adds as an "uncertainty bonus", clamped to 0–100.
+The game's figure is Lichess's published aggregate:
+
+1. Weight each move by how volatile the game was around it: the standard
+   deviation of winning chances over a window of nearby positions.
+2. Average that weighted mean with the *harmonic* mean of the per-move scores,
+   each floored at 1, so that one blunder is not diluted by fifty quiet moves.
+
+The shape is Lichess's; the figures have not been checked against Lichess's
+output move by move. See `src/engine/accuracyAggregate.ts` for the details.
+
+## Coach notes appear in Coach view only and change no count
+
+Readers arriving from Chess.com expect Brilliant, Great and Miss. Chess.com
+does not publish how it assigns them. Web Chess assigns its own by the rules
+below, shows them **beside** the grade in Coach view only, and never changes a
+grade, a count or the accuracy because of them. Pro view shows none.
+
+| Note | Rule |
+|---|---|
+| Brilliant | The engine's own move (graded Best) that offers at least 2 points of material, net of anything the move itself took, with the mover still at 50% winning chances or better afterwards. Points: pawn 1, knight and bishop 3, rook 5, queen 9. The offer is counted one capture deep: the opponent's best single capture, less the capturing piece if the mover can take back on that square. |
+| Great | The engine's own move, straight after the opponent's mistake or blunder: the reply that punishes it. |
+| Miss | An inaccuracy or worse, straight after the opponent's mistake or blunder: the chance was let go. |
+
+Every note needs a full review search behind both moves it reads.
+
+### What the simple rules miss
+
+- A sacrifice that only shows two captures deep, such as a knight for two
+  pawns where the recapture is itself a capture, offers one point by this
+  count, so it is not Brilliant. Morphy's 10.Nxb5 in the Opera game is one;
+  16.Qb8+ in the same game is Brilliant.
+- Great does not yet include "the only good move", which needs a second engine
+  line for every position.
+- A Miss is judged against the grade alone; it does not ask whether the chance
+  was easy to see.

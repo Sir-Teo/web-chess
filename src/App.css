@@ -3567,6 +3567,44 @@ button.pv-move:focus-visible {
   gap: 0.28rem;
 }
 
+/* Coach view's notes, beside a grade and as a line of counts. The colour is
+   a border on a faint tint and the words stay in the body colour, so both
+   themes read them at full contrast; the word, not the hue, carries it. */
+.coach-note {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border: 1px solid var(--coach-note-color);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--coach-note-color) 14%, transparent);
+  color: var(--text-primary);
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.5;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.coach-note-brilliant { --coach-note-color: #06b6d4; }
+.coach-note-great { --coach-note-color: #6366f1; }
+.coach-note-miss { --coach-note-color: #e11d48; }
+
+.review-move-row .move-quality:has(.coach-note) {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.15rem;
+}
+
+.review-coach-notes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0.4rem 0 0;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
 /* Reads as the caption to the chips above it, because that is what it is. */
 .review-chip-notes {
   margin: 0.3rem 0 0;

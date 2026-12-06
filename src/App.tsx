@@ -5,6 +5,8 @@ import type { PieceDropHandlerArgs } from 'react-chessboard'
 import { BoardCanvas } from './components/BoardCanvas'
 import { PinnedReviewBoard } from './components/PinnedReviewBoard'
 import { formatDiagnostics, serviceWorkerState, storageState } from './engine/diagnostics'
+import { COACH_NOTE_LABELS, coachNotes as readCoachNotes, countCoachNotes, type CoachNote } from './engine/coachNotes'
+import { GradingMethod } from './components/GradingMethod'
 import { EngineDetails } from './components/EngineDetails'
 import { EngineConsoleOutput } from './components/EngineConsoleOutput'
 import { keepFocusedControlVisible, revealInViewport } from './components/keepFocusedControlVisible'
@@ -3650,6 +3652,22 @@ function App() {
   )
   reviewRowsRef.current = reportedReviewRows
   const reviewSummary = useMemo(() => summarizeReview(reportedReviewRows), [reportedReviewRows])
+  // Coach view's notes, read from the whole line so that a filter hiding the
+  // opponent's moves cannot hide the mistake a Great or a Miss answers. Pro
+  // view has none: the grades there stay neutral.
+  const reviewCoachNotes = useMemo(
+    () => analysisExperience === 'beginner' ? readCoachNotes(reviewRows, ply => reviewLineNodes[ply]?.fen) : null,
+    [analysisExperience, reviewLineNodes, reviewRows],
+  )
+  const reportedCoachNoteCounts = useMemo(() => {
+    if (!reviewCoachNotes) return null
+    const shown = new Map<number, CoachNote>()
+    for (const row of reportedReviewRows) {
+      const note = reviewCoachNotes.get(row.ply)
+      if (note) shown.set(row.ply, note)
+    }
+    return countCoachNotes(shown)
+  }, [reportedReviewRows, reviewCoachNotes])
   const reviewAccuracy = useMemo(() => summarizeAccuracy(reportedReviewRows), [reportedReviewRows])
   // A review records the identity of the worker, which must have finished booting.
   const reviewGameDisabledReason = reviewLineNodes.length <= 1
@@ -10023,6 +10041,17 @@ function App() {
                       <span className="chip-blunder">Blunder {reviewSummary.blunder}</span>
                       <span className="chip-pending">Pending {reviewSummary.pending}</span>
                     </div>
+                    {reportedCoachNoteCounts && Object.values(reportedCoachNoteCounts).some(count => count > 0) && (
+                      <p className="review-coach-notes" data-testid="review-coach-notes">
+                        <span>Coach notes</span>
+                        {(Object.keys(COACH_NOTE_LABELS) as CoachNote[]).filter(note => reportedCoachNoteCounts[note] > 0).map(note => (
+                          <span key={note} className={`coach-note coach-note-${note}`}>
+                            {COACH_NOTE_LABELS[note]} {reportedCoachNoteCounts[note]}
+                          </span>
+                        ))}
+                      </p>
+                    )}
+                    <GradingMethod />
                     {/* The counts above say how many faults there are; this is
                         how a reader visits them. Critical Moments ranks the
                         five costliest, and everything past the fifth used to
@@ -10106,6 +10135,7 @@ function App() {
                         currentNodeId={gameTree.current.id}
                         showEngineDetail={analysisExperience === 'pro'}
                         hideBestMoves={reviewPracticeAwaitingAnswer}
+                        coachNotes={reviewCoachNotes}
                         onSelectNode={navigateReviewNode}
                       />
                     ) : (
