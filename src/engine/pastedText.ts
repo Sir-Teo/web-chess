@@ -48,8 +48,7 @@ export function looksLikeFen(text: string): boolean {
  *
  * The commonest paste of all after the game itself: a Lichess or chess.com
  * share link is one click, and the moves are several. Neither box can do
- * anything with a URL, and both used to blame the reader's move numbers for
- * it.
+ * anything with a URL.
  *
  * Any single-line http(s) URL counts. Narrowing it to the two hosts would be
  * worse: a link to any other board is still a link and still not a game, and

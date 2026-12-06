@@ -3,12 +3,10 @@ import { Chess } from 'chess.js'
 /**
  * Why a game is over, in the words the board strip and the game-over card use.
  *
- * Two things were missing before this existed. The strip said "Draw" for three
- * endings that are not the same ending — a beginner whose winning endgame
- * evaporated was told only that it had — and the PGN `Result` tag was set from
- * the clock alone, so a game that ended by checkmate exported as `*`. That
- * second one travels: the library, the auto-save and the review's narrative
- * tags all read `Result`, and every other program reads `*` as "unfinished".
+ * Each drawn ending is named, because "Draw" alone does not tell a beginner why
+ * their winning endgame evaporated. The PGN `Result` tag comes from here, not
+ * the clock alone: the library, the auto-save and the review's narrative tags
+ * all read it, and every other program reads `*` as "unfinished".
  */
 
 export type GameEndResult = '1-0' | '0-1' | '1/2-1/2'
@@ -62,7 +60,7 @@ function describeEnd(game: Chess, repeated: boolean): GameEnd | null {
 
   // A draw chess.js recognises but does not break down. Nothing reaches this
   // today; it is here so a future rule cannot make the strip say "White to
-  // move" under a finished game, which is the bug this whole label exists for.
+  // move" under a finished game.
   if (game.isDraw()) return { label: 'Draw', result: '1/2-1/2' }
 
   return null

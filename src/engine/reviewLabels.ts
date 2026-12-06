@@ -2,8 +2,8 @@
  * The words a review puts on a move, and on the confidence behind it.
  *
  * Shared because three places render them: the move list, the critical moments
- * and the pill above the board. Two of those are components of their own now,
- * so the table cannot live inside either.
+ * and the pill above the board. Two of those are components of their own, so
+ * the table cannot live inside either.
  */
 import type { ReviewLabel } from './analysis'
 

@@ -6,9 +6,8 @@
  * anything that sits beside or above it has to be subtracted here, and the
  * figures below have to match the stylesheet — see the constants they name.
  *
- * All of it is rem-based, so it grows with the reader's text size. That is the
- * point: at 150% text the old fixed pixel allowances were outgrown by the bars
- * they were guessing at, and the board ran under the bottom one.
+ * All of it is rem-based, so it grows with the reader's text size; fixed pixel
+ * allowances are outgrown at 150% text and the board runs under the bottom bar.
  */
 
 /**

@@ -225,8 +225,7 @@ export type ParsedSetOption = { name: string; value?: string }
  * The app records every option it sends so it can avoid re-sending one the
  * engine already has (see {@link changedSetOptions} for why that matters). A
  * command typed into the console reaches the same engine, so it has to reach
- * the same record -- and it used to be dropped on the floor, which left the
- * record describing an engine that no longer matched it.
+ * the same record, or the record would describe an engine it no longer matches.
  *
  * Names may contain spaces ("Skill Level", "Move Overhead"), so the name is
  * everything up to the `value` keyword. A button has no `value` and comes back

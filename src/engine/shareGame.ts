@@ -45,8 +45,7 @@ export type SharedGame = {
   carried?: number
   /**
    * The position the sender was looking at, in plies from the start: 0 is the
-   * starting position. Absent means the end of the game, which is also what a
-   * link made before this existed opens at.
+   * starting position. Absent means the end of the game.
    */
   ply?: number
 }
@@ -146,8 +145,8 @@ export function replaySharedGame(shared: SharedGame): ReplayedSharedMove[] {
 
 /**
  * A link to the whole game, open at `ply` when the sender was somewhere in
- * the middle of it: "look at this move" sent from move 12 of 40 used to land
- * the reader on move 40. Left off at the end, where it would say nothing.
+ * the middle of it, so "look at this move" lands on that move. Left off at the
+ * end, where it would say nothing.
  */
 export function buildGameShareUrl(rootFen: string, moves: string[], href: string, ply?: number): string {
   const url = new URL(href)

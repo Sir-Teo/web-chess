@@ -160,10 +160,8 @@ type CoachLineInput = {
  *
  * The last of the three is the one this exists for. A position the review or
  * the import sweep has already searched keeps its **best move** in the
- * evaluation map and not the line it came from -- so navigating back to one
- * left the card saying four things at once: best move Kf3, depth 22, "Start
- * analysis to get a candidate line", and an insight telling the reader to use
- * the line that was not drawn. Measured on a reviewed game, not imagined.
+ * evaluation map and not the line it came from, so without this the card
+ * would name a best move and a depth with no line to go with them.
  *
  * One known move is a one-move line, and a one-move line is exactly what is
  * known -- so it is drawn as one, clickable and previewable like any other.

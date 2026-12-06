@@ -8,24 +8,10 @@ const TASK_TIMEOUT_MS = 120_000
 /**
  * One worker for the session, not one per operation.
  *
- * This used to build a module worker per task and `terminate()` it on the way
- * out, which reads as tidy and is the reason review backups were broken in
- * Safari. **Measured** in WebKit against the built app: the first import
- * succeeds, the second fails before the worker ever runs -- "Cannot load
- * .../reviewBackupWorker-*.js due to access control checks" on the console and
- * "The review backup worker could not run" on screen -- and a third succeeds
- * again. So it is a race between a terminate and the next construction of the
- * same module URL, not a header: serving the script with
- * `Cross-Origin-Resource-Policy: same-origin` under the app's existing
- * `require-corp` changed nothing, and the second attempt still failed while
- * the third still passed.
- *
- * It only reached a *first* visit, which is the reason the suite could see it
- * at all: the COOP/COEP service worker re-serves the script once it is
- * controlling the page. That makes it a bug for exactly the reader who has
- * never been here before and imports two files in a row.
- *
- * Keeping one worker removes the second construction, and with it a module
+ * In Safari, terminating a module worker and constructing the same module URL
+ * again races: on a first visit, before the COOP/COEP service worker controls
+ * the page, the next construction can fail "due to access control checks".
+ * Keeping one worker avoids the second construction, and with it a module
  * fetch, parse and compile per backup operation. Requests carry an id so a
  * shared worker can still answer them one at a time without the replies
  * crossing.

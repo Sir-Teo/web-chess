@@ -90,24 +90,13 @@ export function planReviewPool(input: {
     : Math.min(8, Math.floor(cores * 0.75))
 
   // One engine per usable thread, then any threads left over go to each engine.
-  //
-  // This used to be one engine per *pair* of threads, so each engine kept at
-  // least two. On a four-core desktop that left floor(3 / 2) = 1 engine: the
-  // whole review on a single three-thread search, while the same machine
-  // without isolation ran two single-thread engines side by side. Measured on
-  // a 4-vCPU desktop, Opera Game, depth 16, December 2026: 18.2s and 28.4s
-  // isolated against 6.1s and 6.5s unisolated; with this sizing the isolated
-  // build took 5.9s, 5.7s and 6.1s where it had taken 47.8s, 15.7s and 44.8s
-  // on the same harness. Review positions are
-  // independent, so parallel engines beat parallel threads in one search,
-  // whose Lazy SMP helpers mostly re-search the same tree and leave a long tail
-  // on the hardest positions. Machines with eight threads to spend are
-  // unchanged: four engines on two threads each, still capped by
-  // MAX_POOL_WORKERS.
+  // Review positions are independent, so parallel engines beat parallel
+  // threads in one search, whose Lazy SMP helpers mostly re-search the same
+  // tree and leave a long tail on the hardest positions.
   const byThreads = threads
   const byCores = Math.floor(cores / 2)
-  // A 32 MB budget can sustain two 16 MB tables. Choosing four workers first
-  // and rejecting their 8 MB tables used to disable all parallelism here.
+  // Capped by how many usable tables the budget holds, so a 32 MB budget runs
+  // two workers on 16 MB rather than none.
   const byHash = Math.floor(input.hashMb / MIN_HASH_MB_PER_WORKER)
   const workers = Math.max(1, Math.min(maxWorkers, byThreads, byCores, byHash))
   if (workers < 2) return single

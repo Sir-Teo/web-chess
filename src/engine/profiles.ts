@@ -94,9 +94,8 @@ export function detectEngineCapabilities(): EngineCapabilities {
  * A starting hash size the device can afford. Only ever a default — a stored
  * preference wins, and the Advanced slider still spans the full 16-512 MB.
  *
- * A fixed 64 MB was being handed to every device, phones included, on top of
- * the engine's own WASM memory. Sized by tier the way web-xiangqi's
- * analysisProfile does it, leaving capable desktops exactly where they were.
+ * Sized by device tier, because the hash sits on top of the engine's own WASM
+ * memory; only capable desktops get 64 MB.
  */
 export function recommendedHashMb(capabilities: EngineCapabilities): number {
   const memoryGb = capabilities.deviceMemoryGb

@@ -1,39 +1,25 @@
 /**
  * Turning a game's per-move accuracies into one number for the scoreboard.
  *
- * All three sibling apps take the plain mean of per-move accuracy. Lichess,
- * whose per-move curve two of them already use, says in the same document that
- * the mean is the wrong aggregate and does not use it: a single blunder in an
- * otherwise even game is diluted by fifty quiet moves, and fifty quiet moves in
- * a decided game are scored as though the player had to find them.
- *
- * web-katrain reached the same conclusion independently and from a different
- * direction — it weights each move by how hard the position was, using the
- * policy priors, before mapping the weighted loss to a percentage. Two designs
- * arriving at "weight the moves" is the argument for doing it here.
- *
- * The method below is Lichess's published shape:
+ * The plain mean is the wrong aggregate: a single blunder in an otherwise even
+ * game is diluted by fifty quiet moves, and fifty quiet moves in a decided game
+ * are scored as though the player had to find them. This follows Lichess's
+ * published method instead:
  *
  *  - Weight each move by how volatile the game was around it, measured as the
  *    standard deviation of winning chances over a window of nearby positions.
  *    A move played while the evaluation is swinging counts for more than one
  *    played in a dead-drawn rook ending.
  *  - Average that weighted mean with the *harmonic* mean of the per-move
- *    accuracies, which is what stops a single catastrophe being averaged away
- *    by fifty quiet moves.
+ *    accuracies, which is what stops a single catastrophe being averaged away.
+ *    Each accuracy is floored at one before its reciprocal is taken, as
+ *    `Maths.harmonicMean` in lichess-org/scalalib does.
  *
- * The harmonic half used to be left out, because the reciprocal of a move
- * scoring near zero drags the whole game towards zero and the floor Lichess
- * must apply was not known here. It is `Math.max(1, v)`, in
- * `Maths.harmonicMean` in lichess-org/scalalib -- each accuracy is floored at
- * one point before its reciprocal is taken. That is now what this does.
- *
- * The floor does not make the harmonic mean gentle, and it is not meant to.
- * Three moves scoring 90, 90 and 0 still aggregate to about 31, which is what
- * made the omission look right on a six-move fixture. On a game of ordinary
- * length it behaves: 39 moves at 95 and one at 9.5 -- a blunder that throws
- * half the winning chances away -- comes out at 85, where the plain mean says
- * 93. Short games read harshly under this method on Lichess too.
+ * The floor does not make the harmonic mean gentle, and it is not meant to:
+ * 90, 90 and 0 aggregate to about 31, and short games read harshly on Lichess
+ * too. On a game of ordinary length it behaves: 39 moves at 95 and one at 9.5
+ * -- a blunder that throws half the winning chances away -- comes out at 85,
+ * where the plain mean says 93.
  *
  * The constants are Lichess's; the standard-deviation convention (population,
  * not sample) is ours, and nothing here has been checked against their output

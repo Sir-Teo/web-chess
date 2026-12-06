@@ -149,13 +149,9 @@ async function fetchChessComGames(
   if (!listResponse.ok) throw new Error(archiveErrorMessage('chesscom', listResponse.status, username))
 
   /*
-   * The list of months, or a sentence saying it was not one.
-   *
-   * Every other failure on this path is answered in words; this parse was
-   * bare, so a body that is not JSON spoke in the parser's voice. **Measured**
-   * by answering the archives endpoint with `{broken`: the dialog read
-   * "Expected property name or '}' in JSON at position 1". A captive portal
-   * answering with its login page is the way that happens for real.
+   * The list of months, or a sentence saying it was not one: a body that is
+   * not JSON -- a captive portal's login page, say -- must not reach the
+   * reader in the parser's voice.
    */
   let listed: unknown
   try {

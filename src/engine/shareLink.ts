@@ -28,9 +28,8 @@ export function parseFenShareHash(hash: string): string | null {
  * something here and it did not work", and those want different answers: the
  * first is an ordinary visit, the second is a reader who followed a link
  * somebody sent them and needs telling why the board is not what they were
- * promised. Measured by opening the app on a truncated `#fen=` -- the sort a
- * chat app makes of a long link -- it dropped to the starting position in Play
- * mode and said nothing at all.
+ * promised, such as a truncated `#fen=` -- the sort a chat app makes of a long
+ * link.
  *
  * The key alone, because whether the value is any good is the parsers' job.
  */

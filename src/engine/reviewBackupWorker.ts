@@ -9,13 +9,9 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     if (event.data.action === 'export') result = createReviewBackup(await snapshotSavedReviews())
     else if (event.data.action === 'import') {
       if (event.data.file.size > MAX_REVIEW_BACKUP_BYTES) throw new Error('This file exceeds the review-backup size limit.')
-      // Two failures, two sentences. Reading the file and decoding it used to
-      // share a `try`, so a file that had been moved, renamed, unplugged or
-      // revoked since the reader chose it -- `arrayBuffer()` rejecting with
-      // NotReadableError -- was reported as "could not be read as UTF-8
-      // JSON", which tells them their backup is corrupt when it is fine.
-      // Measured in WebKit, where a file whose backing store is unavailable
-      // produced exactly that sentence about a perfectly valid backup.
+      // Two failures, two sentences: a file moved, renamed, unplugged or
+      // revoked since the reader chose it makes `arrayBuffer()` reject, and
+      // must not be reported as a corrupt backup.
       let bytes
       try { bytes = await event.data.file.arrayBuffer() }
       catch { throw new Error('That file could not be read. It may have been moved, renamed or removed since you chose it.') }

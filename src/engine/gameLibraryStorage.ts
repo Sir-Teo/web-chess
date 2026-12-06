@@ -3,9 +3,8 @@
  * it does not, and memory when neither works — so the library still functions
  * for one session in a locked-down or private context rather than throwing.
  *
- * Follows the arrangement in web-katrain's library.ts: one writer, normalized
- * on the way in and on the way out, and a flag so a failed read does not keep
- * retrying IndexedDB for the rest of the session.
+ * One writer, normalized on the way in and on the way out, and a flag so a
+ * failed read does not keep retrying IndexedDB for the rest of the session.
  */
 
 import { MAX_LIBRARY_GAMES, type LibraryGame, normalizeLibraryGames } from './gameLibrary'
@@ -236,12 +235,9 @@ export function resetLibraryStorageState(): void {
 /**
  * Whether anything saved here can outlive the tab.
  *
- * The library used to say "Saved to the library." whatever happened, and with
- * both stores blocked -- Safari in private mode, an enterprise policy, a
- * browser set to refuse site data -- that was a lie: the games lived in
- * `memoryGames` until the tab closed and then went, with no warning at any
- * point. Confidently wrong about someone's data is the worst thing this app
- * can be.
+ * With both stores blocked -- Safari in private mode, an enterprise policy, a
+ * browser set to refuse site data -- games live in `memoryGames` until the tab
+ * closes, and the reader has to be told rather than shown "Saved".
  *
  * Asked rather than watched, so the warning is there before the first save
  * instead of after it. `localStorage` in particular can exist and still refuse

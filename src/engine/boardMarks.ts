@@ -78,11 +78,10 @@ export function hasSquareMarks(marks: SquareMarks): boolean {
 /**
  * The move that was played, on the two squares it used.
  *
- * The board had no such thing. The only answer to "what was just played" was
- * the amber arrow, drawn only while board arrows are on, so turning them off
- * left a board with no memory of its own last move -- including under the
- * blindfold, whose copy promises that the last move stays. Every other board
- * marks the two squares, and marks them whether or not anything else is drawn.
+ * The amber arrow is drawn only while board arrows are on, so the board needs
+ * its own memory of the last move -- including under the blindfold, whose copy
+ * promises that the last move stays. Every other board marks the two squares,
+ * and marks them whether or not anything else is drawn.
  *
  * Amber is forced by the board's own language, and it is also the hardest
  * colour to spend here: the default scheme's squares are a cream and a brown,

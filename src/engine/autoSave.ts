@@ -6,8 +6,7 @@ import type { ClockSide, TimeControl } from './chessClock'
  * not throw away an analysis. Distinct from the library: one slot, overwritten
  * constantly, and the reader never asked for it.
  *
- * Ported from web-katrain's autoSave.ts, including the injected storage that
- * keeps it testable without a browser.
+ * Storage is injected so it can be tested without a browser.
  */
 
 export const AUTO_SAVED_GAME_KEY = 'webchess:auto-saved-game:v1'
@@ -18,8 +17,7 @@ export const AUTO_SAVE_MAX_BYTES = 2 * 1024 * 1024
  *
  * Banks only, never a running side: the reader was not thinking while the page
  * was shut, so a restored clock is a stopped one and resuming is a decision.
- * Without this a reload was a free escape from a lost position — the clock came
- * back empty and the game went on untimed.
+ * Without it a reload would be a free escape from a lost position.
  */
 export type AutoSavedClock = {
   control: TimeControl
@@ -73,9 +71,8 @@ export type AutoSavedGame = {
  * A plain debounce fires only once its input goes quiet, and the evaluation
  * map the auto-save watches never does while the engine is searching: a
  * reading with more nodes at the same depth counts as an improvement, so every
- * 100ms flush is a new map. Measured in `analysis.test.ts`: 100 changes across
- * 100 flushes. A 700ms debounce over that input never elapses, which meant a
- * game review or an infinite search could run for minutes with nothing written.
+ * 100ms flush is a new map. A debounce alone would never elapse, and a game
+ * review or an infinite search could run for minutes with nothing written.
  */
 export const AUTO_SAVE_MAX_WAIT_MS = 5_000
 

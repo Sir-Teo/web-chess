@@ -174,21 +174,10 @@ export const DEFAULT_PERSISTED_SETTINGS: PersistedAppSettings = {
 /**
  * The settings a browser that has never been here gets.
  *
- * Not `DEFAULT_PERSISTED_SETTINGS` itself, because one of its fields is not a
- * constant: Hash has to be sized to the device. `recommendedHashMb` exists
- * precisely so a phone is not handed 64 MB of transposition table on top of
- * the engine's own WASM heap -- and every path into this module used it except
- * the one that matters most. A corrupt stored value fell back to it, and
- * "Reset saved workspace" used it, but a *first visit* took the flat 64 from
- * the constant. That is the one visit with no reader preference to respect, so
- * it is the one where the device's own limits are all there is to go on.
- *
- * `multiPv` was added later and repeated the bug exactly: `defaultMultiPv`
- * reached the corrupt-value fallback and nothing else, so a phone's *first*
- * visit -- the whole population `recommendedMultiPv` was measured for -- still
- * took the flat 2 and paid two to four and a half times the work for a second
- * board arrow. Both device-aware defaults belong here, together, so the next
- * one added is harder to leave out.
+ * Not `DEFAULT_PERSISTED_SETTINGS` itself, because Hash and MultiPV are sized
+ * to the device. A first visit has no reader preference to respect, so the
+ * device's own limits are all there is to go on. Both device-aware defaults
+ * live here, together, so the next one added is harder to leave out.
  */
 export function defaultPersistedSettings(): PersistedAppSettings {
   return { ...DEFAULT_PERSISTED_SETTINGS, hashMb: defaultHashMb(), multiPv: defaultMultiPv() }
@@ -392,18 +381,12 @@ export function loadPersistedSettings(): PersistedAppSettings {
 }
 
 /**
- * Whether the settings were actually kept.
+ * Whether the settings were actually kept, so the caller can say so: a browser
+ * that refuses storage otherwise reverts every setting on the next visit with
+ * nothing said.
  *
- * The failure used to be swallowed here, and a browser that refuses storage
- * then reverted every setting on the next visit with nothing said. **Measured**
- * with `setItem` throwing: choosing the Forest board repaints the squares, the
- * reload comes back on Classic, and the settings sheet says nothing anywhere.
- * The library already treats the same condition as worth a sentence -- "This
- * browser is not letting the page store data, so saved games last only until
- * this tab closes" -- and settings are no less surprising to lose.
- *
- * Still not thrown: a setting that cannot be stored has still been applied, and
- * the session is worth having. The caller decides what to say about it.
+ * Not thrown: a setting that cannot be stored has still been applied, and the
+ * session is worth having.
  */
 export function persistSettings(settings: PersistedAppSettings): boolean {
   if (typeof window === 'undefined') return false

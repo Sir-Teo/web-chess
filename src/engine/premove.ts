@@ -5,8 +5,8 @@ import { Chess, type Move, type Square } from 'chess.js'
  *
  * The point is bullet and blitz: the reply to a forced recapture is known
  * before the opponent has played, and waiting for them costs the seconds the
- * game is decided by. Now that Play mode has a clock, this is the other half of
- * being able to play a fast game here at all.
+ * game is decided by. With Play mode's clock, this is what makes a fast game
+ * playable here at all.
  *
  * A premove cannot be checked for legality when it is made — the position it
  * will be played into does not exist yet. So the rule is deliberately loose on

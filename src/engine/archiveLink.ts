@@ -4,10 +4,10 @@ import { normalizeArchiveUsername, type ArchiveSource } from './gameArchives'
  * A bookmarkable way in: `#lichess=NAME` or `#chesscom=NAME` opens the import
  * dialog with that player's recent games one press away. `#username=NAME`
  * works too, with `&site=lichess` or `&site=chesscom` (Lichess when absent),
- * which is the shape the December 2026 review proposed and Chessigma uses.
+ * which is the shape Chessigma uses.
  *
  * It fills the form; it does not fetch. Fetching is a request to another site
- * and has always waited for the reader to press Fetch (see
+ * and waits for the reader to press Fetch (see
  * `readArchivePreferences`): a link anyone can send must not make the
  * reader's browser call Lichess or Chess.com before they have asked it to.
  */

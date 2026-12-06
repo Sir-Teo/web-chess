@@ -175,10 +175,8 @@ function authHeaders(authToken: string | undefined): HeadersInit {
  *
  * The Masters database has no speeds and no ratings and the URL leaves both
  * off, so two Masters requests differing only there are the same request on
- * the wire. Keying them apart sent a second request to a rate-limited service
- * for an answer already in hand. A key finer than its request is the quieter
- * half of the usual cache bug -- it costs a fetch rather than serving a wrong
- * answer -- and the two functions have to be read together either way.
+ * the wire and share a key, rather than asking a rate-limited service twice
+ * for one answer. The two functions have to be read together.
  */
 function requestCacheKey(request: OpeningExplorerRequest): string {
   const fen = normalizeOpeningExplorerFenKey(request.fen)

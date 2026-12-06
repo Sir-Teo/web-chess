@@ -239,17 +239,11 @@ export type PlayEngineReport = {
 /**
  * What the Play Focus card says about the opponent.
  *
- * It used to interpolate the status word straight into a sentence --
- * "`${name}` play engine is `${status}` at `${difficulty}` difficulty" -- which
- * reads correctly for exactly two of the six values it can hold. The other four
- * produced "is stopping at Intermediate difficulty", "is loading at ...", and,
- * when the opponent's worker had failed to boot, **"is error at Intermediate
- * difficulty"**: a broken sentence that was also the only sign anywhere in the
- * app that there was nobody to play against.
- *
- * The failure case gets the treatment `engineBootFailureMessage` gives the
- * analysis side: say what happened, and say what still works, because most of
- * the app does.
+ * A sentence per status, since interpolating the status word into one sentence
+ * reads correctly for only two of the six values. A failed boot is the only
+ * sign there is nobody to play against, so it gets the treatment
+ * `engineBootFailureMessage` gives the analysis side: say what happened, and
+ * say what still works, because most of the app does.
  */
 export function describePlayEngine({
   profileName,

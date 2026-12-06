@@ -1,13 +1,10 @@
 /**
  * Which phase of the game a move belongs to.
  *
- * web-katrain splits phases by move number alone, with a table per board size:
- * on 19x19 the opening is the first 50 moves. That works for Go, where the
- * board fills at a predictable rate. It does not carry over to chess, where a
- * queen trade on move 8 and a 90-move rook ending are both "the middle" by
- * move count. So the split is made on material instead, which is what the game
- * itself is about, with a move-number cap only to stop a quiet symmetrical
- * opening from being called an opening forever.
+ * Split on material rather than move number, because a queen trade on move 8
+ * and a 90-move rook ending are both "the middle" by move count. A move-number
+ * cap only stops a quiet symmetrical opening from being called an opening
+ * forever.
  *
  * The phase names match katrain's so the two reports read the same way.
  */

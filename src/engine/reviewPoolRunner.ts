@@ -64,13 +64,9 @@ function createEngine(profile: EngineProfile): Engine {
 
   /**
    * A dead engine has to reach the waiters, not just the next caller to ask.
-   *
-   * `failure` used to be recorded and left there. Nothing matches the
-   * predicate after that, so a worker that died with a wait outstanding sat
-   * until that wait's own timeout -- 20s for a boot, 60s for a `bestmove` --
-   * before the block rejected and `App` could fall back to the shared engine.
-   * A pool that stalls for a minute before giving up is slower than the single
-   * engine it replaced, which is the entire point of it.
+   * Nothing matches a predicate after a failure, so an outstanding wait would
+   * otherwise sit until its own timeout -- up to 60s -- before `App` could fall
+   * back to the shared engine.
    */
   const failWaiters = (error: Error) => {
     for (const waiter of waiters.splice(0)) waiter.fail(error)

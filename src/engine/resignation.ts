@@ -3,14 +3,11 @@ import type { PlayColor, PlayGameMode } from './playMode'
 /**
  * Conceding a game.
  *
- * The one ending a chess app has to provide that the board cannot show. Until
- * this existed there was no way to give up: a lost game had to be played out
- * to mate, abandoned with New Game -- which throws it away -- or left for the
- * clock, which takes as long as the clock has left.
- *
- * Abandoning also cost the review. The end-of-game card, and the offer to look
- * at what went wrong, appear when a game *ends*, so the games a beginner most
- * wants explained were the ones that never reached it.
+ * The one ending a chess app has to provide that the board cannot show.
+ * Without it a lost game has to be played out to mate, left for the clock, or
+ * abandoned with New Game -- which throws it away along with its review, since
+ * the end-of-game card and the offer to look at what went wrong appear only
+ * when a game *ends*.
  *
  * A resignation is invisible in the position, exactly like a flag, so it is
  * modelled the same way: a side, held beside the board rather than in it, that

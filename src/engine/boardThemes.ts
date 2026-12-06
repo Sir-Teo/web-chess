@@ -58,10 +58,8 @@ export const DEFAULT_BOARD_THEME_ID = 'classic'
  * contrast story only for an *empty* square. Every coordinate on a starting
  * board is on a square with a piece on it: the file letters run along the rank
  * nearest the reader, under the back rank, and the rank digits up the file
- * beside it. Measured in the pane at 375px, where a square is 43px and the
- * coordinate 11px, the `c` under the c1 bishop was unreadable and `b`, `f` and
- * `g` sat on the knights' outlines — dark ink on a piece's black outline, which
- * is a ratio near 1 whatever the square underneath measures.
+ * beside it. On a phone-sized board a coordinate can sit on a piece's black
+ * outline, which is a ratio near 1 whatever the square underneath measures.
  *
  * A one-pixel ring of the square's own colour, painted behind the glyph by
  * `text-shadow`, separates it from whatever it lands on without moving the
@@ -119,28 +117,11 @@ export const BOARD_MOVE_HINT_MIN_CONTRAST = 3
 /**
  * How solid a move hint is drawn.
  *
- * The hints used to be one hardcoded pair for all five schemes — a 25% black
- * dot for a quiet move and a half-opacity orange disc for a capture. Measured
- * against the squares they are drawn on, the dot came out between 1.6:1 and
- * 1.8:1 and the capture disc between 1.01:1 and 1.16:1 on the dark squares, so
- * neither cleared the bar on any scheme. Same defect the coordinates had, and
- * for the same reason — one value picked by eye against one board — one layer
- * further down, where the contrast sweep cannot see it because a square has no
- * text in it to measure.
- *
- * What that ratio does *not* mean, and it is worth writing down because the
- * number invites the wrong conclusion: the orange disc was not invisible. It
- * failed a luminance criterion while carrying its difference in hue, and
- * `colorVision.distanceAsSeen` puts it 24 to 57 ΔE from its square even
- * simulated for protanopia — plainly visible, to everyone. The quiet dot is the
- * one that was genuinely faint, at 13.5 to 16.9 ΔE.
- *
- * So the case for changing them is not that they could not be seen. It is that
- * a hint should not depend on hue to be seen at all, that the orange was close
- * to the amber this board already spends on "the move that was played", and
- * that five schemes sharing two values picked against one of them is how the
- * coordinates went wrong. The pair below clears 3:1 on every scheme *and* sits
- * 33 to 36 ΔE from its square.
+ * A hint must clear 3:1 against its square on every scheme without depending on
+ * hue, and must not be confused with the amber this board spends on "the move
+ * that was played". One value picked by eye against one board does not hold
+ * across five schemes, and the contrast sweep cannot catch it because a square
+ * has no text in it to measure.
  *
  * The hint reuses the scheme's own `ink` rather than adding a sixth pair of
  * hand-picked colours: it is the one colour per scheme already proven to clear

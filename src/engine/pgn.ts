@@ -19,8 +19,8 @@ const PGN_RESULT_TAG_PATTERN = /^\[Result\s+"(?:[^"\\]|\\.)*"\]$/i
 const PGN_HEADER_TAG_PATTERN = /^\[\s*[A-Za-z0-9_]+\s+"(?:[^"\\]|\\.)*"\s*\]$/
 /**
  * Any `[%name ...]` command inside a comment. The PGN standard reserves this
- * shape for machine annotations, so none of them is prose: `[%clk]` from a
- * Lichess export used to be shown to the reader as though they had typed it.
+ * shape for machine annotations, so none of them is prose to show the reader
+ * -- `[%clk]` from a Lichess export, for one.
  */
 const PGN_COMMAND_PATTERN = /\[%[A-Za-z]+\s+[^\]]*\]/g
 /** This app's own: the engine's best move for the position being annotated. */
@@ -32,14 +32,10 @@ export const PGN_LOOKS_LIKE_FEN_ERROR = 'That is a FEN — one position, not a g
 export const PGN_LOOKS_LIKE_URL_ERROR = 'That is a link to a game, not the game. Open it and copy the moves, or fetch your own games by username above.'
 
 /**
- * The move a game broke on, carried in the thrown message.
- *
- * Every other reason a paste is refused says what is wrong with it and what to
- * do instead. A move the parser cannot play said only "Failed to parse PGN.
- * Check the move text, headers, and move numbers" -- three things to check and
- * no clue which. The parser has always known the answer; it just could not get
- * it out, because the messages a reader is allowed to see are matched exactly
- * against a fixed set and this one is different every time.
+ * The move a game broke on, carried in the thrown message, so the reader is
+ * told which move rather than given three things to check. A prefix, because
+ * the messages a reader is allowed to see are matched exactly against a fixed
+ * set and this one is different every time.
  */
 export const PGN_INVALID_MOVE_ERROR_PREFIX = 'Invalid move in PGN: '
 
@@ -54,8 +50,8 @@ export const PGN_INVALID_MOVE_ERROR_PREFIX = 'Invalid move in PGN: '
  * has nothing to name, so it keeps the general message.
  *
  * Matching a dependency's wording is brittle on purpose: if it ever changes,
- * this stops matching and the message falls back to the one that was shown
- * before, which is the behaviour being improved on rather than something worse.
+ * this stops matching and the reader gets the general message, which is less
+ * helpful but not wrong.
  */
 const CHESS_JS_INVALID_MOVE_PREFIX = 'Invalid move: '
 
@@ -168,8 +164,7 @@ export function stripPgnByteOrderMark(pgnText: string): string {
  * Split a PGN file into its games.
  *
  * A database file is the normal way to get games out of Lichess or
- * chess.com, and the importer used to refuse the whole thing and tell the
- * reader to split it themselves. This does that for them.
+ * chess.com, so the reader is not asked to split it themselves.
  *
  * Use the same scan as multi-game detection: quoted headers and both comment
  * forms keep their own punctuation, and a brace comment never nests. Slice
@@ -338,16 +333,10 @@ const MOVE_TOKEN_SOURCE =
  * on the next export.
  *
  * They must not come back in as a human comment. `commentForNode` re-derives
- * them from the evaluation map every time, and it also carries the preserved
- * comment through -- so a fragment that survived an import was appended to
- * again, and the annotation grew by one copy on every export/import cycle.
- *
- * That cycle is not rare: the auto-save writes a PGN and restoring reads it
- * back, so every reload compounded it. Measured before the fix, over four
- * rounds, one move's comment held "Best d4" 1, 2, 3 then 4 times. Games are
- * capped at 2 MB in the auto-save slot, and an oversized snapshot is dropped
- * rather than truncated -- so this ended at "the game I was analysing stopped
- * being offered back".
+ * them from the evaluation map every time and also carries the preserved
+ * comment through, so a fragment kept on import would gain a copy on every
+ * export/import cycle -- and the auto-save runs one on every reload, until the
+ * snapshot outgrows its slot and is dropped.
  *
  * The cost is that a human note reading exactly "Blunder", or exactly
  * "Best Nf3", is dropped on import. Those are this app's own words for its own
@@ -407,9 +396,8 @@ function normalizePgnNags(nags: unknown): string[] | undefined {
  * A White move always carries its number. A Black move carries one only
  * where `numberBlack` says the reader would otherwise lose the thread -- at
  * the start of a line, and after a comment or a variation -- because
- * "1. e4 e5" is how a game is written, and "1. e4 1... e5" is how this app
- * used to write every game, a third of the width spent on numbers nothing
- * needed.
+ * "1. e4 e5" is how a game is written, and "1. e4 1... e5" spends a third of
+ * the width on numbers nothing needs.
  */
 function moveTextForNode(
     node: GameNode,
@@ -471,11 +459,9 @@ function evalAnnotation(fen: string, evaluation: EvalSnapshot | undefined): stri
 /**
  * The comment that goes before the first move.
  *
- * The root position's evaluation is the one a move list cannot do without and
- * the one export used to drop: comments are written per *move* node, and the
- * root is not one. So a saved game came back with its first move ungradable --
- * `buildReviewRows` needs the reading before a move as much as the one after
- * it, and there was nothing before move one.
+ * The root position's evaluation needs a home of its own: comments are written
+ * per *move* node, and the root is not one, yet `buildReviewRows` needs the
+ * reading before move one to grade it.
  */
 function rootCommentForExport(
     root: GameNode | undefined,

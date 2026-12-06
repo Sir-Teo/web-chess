@@ -85,9 +85,7 @@ function hasUnboundedSearch(parsed: GoParameters): boolean {
     || ![...FINITE_GO_LIMITS].some(keyword => (parsed.limits.get(keyword) ?? 0n) > 0n)
 }
 
-// Carries the reason, because this is where a reader meets the limit. The
-// Runtime card used to state it permanently, in warning colours, at everyone
-// who never runs one of these.
+// Carries the reason, because this is where a reader meets the limit.
 const HEAVY_COMMAND_MESSAGE =
   'Enable expert mode to run perft and unbounded go — they are locked because they can stall the UI.'
 const SEARCHMOVES_ORDER_MESSAGE =

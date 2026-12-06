@@ -2,9 +2,7 @@
  * Short labels describing the shape of a game — "Comeback", "Wire-to-wire" —
  * derived from the winrate series a review already builds.
  *
- * Ported from web-katrain's narrativeTags.ts. Two differences: chess has no
- * point margin, so the blowout/close tags do not carry over, and the series
- * here is White win percentage on 0-100 rather than 0-1.
+ * The series is White win percentage, 0-100.
  */
 
 import type { WinratePoint } from './analysis'
@@ -115,8 +113,7 @@ export function narrativeTags(points: WinratePoint[], result?: string | null): N
   }
 
   // A decisive game that never opened up. Without this most real games earn no
-  // tag at all: katrain fills that space with point-margin tags, which chess
-  // has no equivalent of.
+  // tag at all, since chess has no point margin to tag.
   if (!tags.length) {
     const widest = Math.max(Math.abs(maxWhite - 50), Math.abs(50 - minWhite))
     if (widest <= TIGHT_BAND) {

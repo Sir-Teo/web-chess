@@ -5,25 +5,17 @@ import { EN_PASSANT_REQUIREMENTS } from './enPassantRights'
 
 export const FEN_PARSE_ERROR = 'Failed to parse FEN. Check piece placement, side to move, castling rights, and counters.'
 /**
- * The one sentence three different faults used to share.
- *
- * Kept because the pass-through above falls back to it for any chess.js reason
- * mentioning a king, where this file cannot tell which fault it was. Every
- * position this file checks itself gets one of the three below instead.
+ * The fallback for any chess.js reason mentioning a king, where this file
+ * cannot tell which fault it was. Every position this file checks itself gets
+ * one of the more precise sentences below instead.
  */
 export const FEN_KING_PLACEMENT_ERROR = 'Invalid FEN: kings cannot be adjacent or missing.'
 
 /**
- * Which king fault a position has, in the reader's words.
- *
- * `hasLegalKingPlacement` already knew the difference and threw it away.
- * **Measured** by building positions on the setup board a square at a time: an
- * empty board, a board with one king, and two kings side by side each answered
- * "Invalid FEN: kings cannot be adjacent or missing" -- two faults named in one
- * sentence, neither of them the one in front of the reader, and nothing to say
- * which. This file already says as much about chess.js's own messages: naming
- * several fields and leaving the reader to work out which is the thing worth
- * not doing.
+ * Which king fault a position has, in the reader's words: an empty board, a
+ * board with one king, and two kings side by side each get their own sentence,
+ * rather than one naming several faults and leaving the reader to work out
+ * which.
  */
 export const FEN_NO_KINGS_ERROR = 'Invalid FEN: neither side has a king, and a position needs both.'
 export const FEN_NO_WHITE_KING_ERROR = 'Invalid FEN: White has no king.'
@@ -85,23 +77,21 @@ function findKingSquares(fen: string): { black: BoardSquare | null; white: Board
  * chess.js already says which field is wrong, in the same shape as the two
  * messages this file writes itself -- "Invalid FEN: side-to-move is invalid",
  * "Invalid FEN: some pawns are on the edge rows", "Invalid FEN: castling
- * availability is invalid". All of it was being thrown away for
- * `FEN_PARSE_ERROR`, which names four fields and leaves the reader to work out
- * which one. Only `/king/i` survived, because that is the one case this file
- * has a better sentence for.
+ * availability is invalid" -- which beats `FEN_PARSE_ERROR` naming four fields
+ * and leaving the reader to work out which one. King faults get this file's own
+ * sentences instead.
  *
  * Passed through rather than translated: inventing a phrasing for each of the
  * nine would be a table to keep in step with a dependency, and these are
  * already written for readers. If a future version stops using the prefix, this
- * falls back to the message that was shown before rather than to something
- * worse.
+ * falls back to the general message.
  *
  * One of them is not passed through. "Must contain six space-delimited fields"
  * is what chess.js says about text that is not a FEN at all -- prose, a
  * sentence, half a paste -- and telling someone who typed "not a fen at all"
  * about space-delimited fields is worse than the general message, which at
  * least lists what a FEN is made of. That case is the reason the general
- * message exists, and a test written before this one pins it.
+ * message exists, and a test pins it.
  */
 const FEN_WRONG_SHAPE_ENTIRELY = /six space-delimited fields/i
 
@@ -111,12 +101,8 @@ function fenSyntaxUserError(reason: string | undefined, fen: string): string {
   // and answering "neither side has a king" to a pasted sentence is the same
   // mistake as answering "six space-delimited fields" to it.
   if (FEN_WRONG_SHAPE_ENTIRELY.test(reason)) return FEN_PARSE_ERROR
-  // Then this file's own checker, because it is the one that tells all three
-  // king faults apart -- and because the catch-all that used to live here threw
-  // away a precision chess.js already had. Measured: chess.js answers a kingless
-  // board "Invalid FEN: missing white king" and a one-king board "missing black
-  // king", and both were being replaced by "kings cannot be adjacent or
-  // missing", which is the exact swap the rest of this function exists to undo.
+  // Then this file's own checker, because it is the one that tells the king
+  // faults apart; the generic king sentence is only for what it does not cover.
   const kingFault = kingPlacementError(fen)
   if (kingFault) return kingFault
   if (/king/i.test(reason)) return FEN_KING_PLACEMENT_ERROR
@@ -137,12 +123,9 @@ export function hasLegalKingPlacement(fen: string): boolean {
  * reaches it. It is the easiest illegal FEN to type by accident, because it
  * takes only the wrong letter in the side-to-move field.
  *
- * Worth refusing rather than loading, because what the app does with one is
- * worse than a refusal. Measured on `4k3/8/8/8/8/8/8/r3K3 b - - 0 1`: the board
- * takes it and reads "Black to move", the local engine returns no line and no
- * evaluation at all, and the panel reports "Tablebase: Lichess tablebase
- * request failed (400)" -- blaming the network for a position that cannot
- * exist. `chess.js` does not check this and neither did we.
+ * Worth refusing rather than loading: `chess.js` does not check it, the local
+ * engine returns no line for it, and the tablebase request fails, so the panel
+ * would blame the network for a position that cannot exist.
  *
  * Asked by flipping the side to move and reading `isCheck`, which is the same
  * question from the other side. The en-passant square goes with the flip: it

@@ -2,9 +2,8 @@
  * What to tell a reader when the engine will not start.
  *
  * The worker reports the browser's own words -- "Uncaught TypeError: Failed to
- * fetch", or an `importScripts` failure quoting a URL -- and those were shown
- * as they came. They name a cause a browser understands and nothing a reader
- * can do about it, which is the same complaint `lichessUnreachableMessage`
+ * fetch", or an `importScripts` failure quoting a URL -- which name a cause a
+ * browser understands and nothing a reader can do about it, which is the same complaint `lichessUnreachableMessage`
  * answers for the network panels.
  *
  * The raw line is not lost: it is already in the Engine Lab console, which is

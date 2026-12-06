@@ -40,9 +40,8 @@ export function topArrowColor(centipawnLoss: number): string {
   const g = Math.round(WORST.g + (BEST.g - WORST.g) * t)
   const b = Math.round(WORST.b + (BEST.b - WORST.b) * t)
   // Still fainter as it gets worse, so the best move reads first even in
-  // monochrome -- but over a narrower range now that the worse end is dark
-  // enough to recede on its own. At 0.5 a bad move faded into the square
-  // instead of behind the good one.
+  // monochrome -- but over a narrow range, since the worse end is dark enough
+  // to recede on its own and a lower floor fades a bad move into the square.
   const alpha = (0.7 + 0.25 * t).toFixed(2)
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }

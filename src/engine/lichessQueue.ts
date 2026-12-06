@@ -40,9 +40,8 @@ function waitForBackoff(signal: AbortSignal | null | undefined): Promise<void> |
  * unparseable or already past falls back to the fixed cooldown, and everything
  * is capped so a confused or hostile header cannot park the queue for an hour.
  *
- * Ported from web-katrain's `ogsQueue.ts`. Waiting a flat minute matches
- * Lichess's published advice, but it ignores the server saying it wants longer
- * — and retrying early is what turns a throttle into a ban.
+ * A flat minute matches Lichess's published advice but ignores a server asking
+ * for longer, and retrying early is what turns a throttle into a ban.
  */
 export function parseRetryAfterMs(headerValue: string | null, nowMs: number): number {
   if (!headerValue) return LICHESS_RATE_LIMIT_COOLDOWN_MS
@@ -73,19 +72,16 @@ function recordRateLimit(response: Response) {
 
 /**
  * How long the shared backoff still has to run, for copy that would otherwise
- * have to guess. Mirrors web-katrain's `getOgsBackoffRemainingMs`.
+ * have to guess.
  */
 export function getLichessBackoffRemainingMs(now = Date.now()): number {
   return Math.max(0, lichessBackoffUntilMs - now)
 }
 
 /**
- * The message shown when Lichess throttles us.
- *
- * Every caller had its own copy of "try again in a minute", which stopped being
- * true when the backoff started honouring `Retry-After` and could run to two
- * minutes. One sentence, asked of the queue, so the next endpoint added here
- * cannot quote a number that has moved.
+ * The message shown when Lichess throttles us. One sentence, asked of the
+ * queue, because `Retry-After` can stretch the wait past a minute and no caller
+ * should quote a fixed number.
  */
 export function lichessRateLimitMessage(what: string, now = Date.now()): string {
   const seconds = Math.ceil(getLichessBackoffRemainingMs(now) / 1000)
@@ -97,17 +93,10 @@ export function lichessRateLimitMessage(what: string, now = Date.now()): string 
 /**
  * A JSON body, or a sentence saying it was not one.
  *
- * Every caller here answers an HTTP failure with a written sentence and then
- * called `response.json()` bare, so the one failure it did not cover spoke in
- * the parser's voice. **Measured** by answering the Opening Explorer with
- * `{not json`: the card read "Expected property name or '}' in JSON at
- * position 1 (line 1 column 2)", beside neighbours reading "rate limit
- * reached; try again in about 60s."
- *
- * Not a hypothetical body, either. The realistic source of a 200 that is not
- * JSON is a captive portal -- hotel or airport wifi answering an API request
- * with its own login page -- and that reader is told about a token at position
- * 1 of something they never asked for.
+ * Every caller answers an HTTP failure with a written sentence, so a body that
+ * is not JSON must not reach the reader in the parser's voice. The realistic
+ * source of a 200 that is not JSON is a captive portal -- hotel or airport
+ * wifi answering an API request with its own login page.
  *
  * The status is worth keeping in the sentence: it is what tells a 200 full of
  * HTML apart from an empty body, and it is the one detail the reader can pass
@@ -152,13 +141,9 @@ export function lichessUnreachableMessage(what: string): string {
  *
  * This matters more than a timeout usually does, because the queue is serial:
  * every request chains off the one before, so a request that never settles
- * never lets the next one start. **Measured** against a host that accepts the
- * connection and then says nothing: one hanging `/api/cloud-eval` at 3.5s, and
- * after it, navigating four plies asked for nothing and pressing Fetch sent no
- * request at all -- the button sat at "Fetching…" while its request waited
- * behind a cloud evaluation that would never arrive. Cloud scores, the opening
- * explorer, the tablebase and the archive fetch all come through here, so one
- * silent socket stopped every one of them until the page was reloaded.
+ * never lets the next one start. Cloud scores, the opening explorer, the
+ * tablebase and the archive fetch all come through here, so one silent socket
+ * would stop every one of them until the page was reloaded.
  *
  * Shorter than the archive's own twenty seconds, and deliberately: these are
  * small JSON reads that a working host answers in well under a second, and

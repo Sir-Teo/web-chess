@@ -2,13 +2,9 @@ import { withoutAppPlaceholder } from './pgnPlaceholders'
 import { formatLocalDate } from './localDate'
 
 /**
- * The name a downloaded game is saved under.
- *
- * Every download was `web-chess-<today>.pgn`, whatever it held: Carlsen v
- * Nepomniachtchi from 2021 saved as `web-chess-2026-09-27.pgn`, and the second
- * game saved that day became `(1)`. The file is named for the game instead --
- * its players, or its event, or its opening -- and dated by the game when the
- * PGN says when it was played.
+ * The name a downloaded game is saved under: named for the game -- its
+ * players, or its event, or its opening -- and dated by the game when the PGN
+ * says when it was played, so two downloads in a day do not collide.
  */
 export function pgnDownloadFilename(
   headers: Record<string, string | undefined>,

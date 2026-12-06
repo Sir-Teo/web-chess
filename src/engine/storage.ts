@@ -1,13 +1,10 @@
 /**
  * One place where browser storage is allowed to fail.
  *
- * Ported from web-katrain's `utils/storage.ts`. Every reader here previously
- * carried its own `try`/`catch`, which works but has to be remembered: a new
- * reader that forgets one throws at startup, and private mode, a blocked-cookie
- * setting or a quota error are all ordinary conditions rather than edge cases.
- *
- * Guarding once at the boundary is the same shape as `reportedCentipawnLoss` on
- * the analysis side — downstream code stops needing to know the hazard exists.
+ * Private mode, a blocked-cookie setting or a quota error are ordinary
+ * conditions rather than edge cases, and a reader that forgets its own
+ * `try`/`catch` throws at startup. Guarding once at the boundary means
+ * downstream code stops needing to know the hazard exists.
  */
 
 export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>

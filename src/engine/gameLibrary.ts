@@ -187,8 +187,7 @@ export function countPgnMoves(pgn: string): number {
 /**
  * The row's players, or null when there are none to name. This app's own
  * "Player 1" and "Player 2" are not players: every unnamed game it saves
- * carries them, and a library of pass-and-play games read "Player 1 — Player
- * 2" on every row.
+ * carries them.
  */
 export function libraryPlayers(metadata: Pick<LibraryGameMetadata, 'white' | 'black'>, separator: string, unknown: string): string | null {
   const white = withoutAppPlaceholder('White', metadata.white)
@@ -198,9 +197,7 @@ export function libraryPlayers(metadata: Pick<LibraryGameMetadata, 'white' | 'bl
 
 /**
  * `openingName`, when the caller knows it, names a game that names nothing
- * else: a pass-and-play game used to be offered "Game · 2026.09.26", over a
- * row that already says 2026.09.26, and every one from the same day took the
- * same name and a number.
+ * else, rather than "Game" and a date the row already shows.
  */
 export function suggestGameName(pgn: string, openingName?: string): string {
   const metadata = extractLibraryMetadata(pgn)
@@ -311,12 +308,9 @@ export type LibraryBackupMerge = {
  * Merge a restored backup into the library, keeping what is already there.
  *
  * The cap has to be applied *here*, deliberately, rather than left to
- * `normalizeLibraryGames`. That function stops at {@link MAX_LIBRARY_GAMES}
- * and drops the rest, and the import used to hand it the additions first --
- * so importing a 300-game backup into a 400-game library kept all 300 new
- * games and threw away 200 of the reader's own, silently, and reported
- * success. Saving a game has always refused when the library is full; this is
- * the same rule for the other way in.
+ * `normalizeLibraryGames`, which stops at {@link MAX_LIBRARY_GAMES} and drops
+ * the rest -- silently, and possibly the reader's own games. Saving a game
+ * refuses when the library is full; this is the same rule for the other way in.
  *
  * Existing games keep their places and the backup fills whatever room is
  * left, in the order the file lists them, so what is dropped is the tail of
@@ -479,9 +473,9 @@ export function getLibraryStats(games: LibraryGame[]): { count: number; moves: n
 /**
  * The whole library as one PGN database.
  *
- * The backup is JSON, which only this app reads. Games can now come *in* as a
- * PGN database, and they should be able to leave as one too -- that file opens
- * in Lichess, chess.com, SCID, ChessBase and everything else.
+ * The backup is JSON, which only this app reads. Games can come *in* as a PGN
+ * database, so they can leave as one too -- a file that opens in Lichess,
+ * chess.com, SCID, ChessBase and everything else.
  *
  * Games are separated by a blank line, which is what the standard asks for and
  * what `splitPgnGames` reads back. Missing termination markers are supplied

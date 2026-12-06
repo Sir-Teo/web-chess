@@ -65,23 +65,11 @@ try {
 /**
  * Boot a profile's worker through the bootstrap above.
  *
- * Every profile goes through it, and the one that used to be exempt is the
- * reason this comment exists. `needsBootstrap` returned true for the CDN
- * builds and for `lite-single-local`, and false for `lite-multi-local` -- the
- * single local build that spawns pthread workers, and so the only one that
- * needs the `self.Worker` proxy the bootstrap installs.
- *
- * What that cost: `new Worker(workerPath)` boots the multi-threaded build, the
- * build spawns its first pthread, that pthread has no `self.window` and no
- * wasm URL, and the parent answers `worker sent an error!` and dies. The hook
- * catches it, falls back to `lite-single-local`, and the fallback's reason is
- * then overwritten by the replacement's own profile message -- so on `auto`,
- * on a cross-origin-isolated desktop with sixteen cores, the app ran the
- * engine on one thread and said nothing at all.
- *
- * Without the bootstrap the worker reports `worker sent an error!
- * undefined:undefined: undefined`; with it, a multithreaded `id name` and a
- * full `uciok`.
+ * Every profile goes through it, `lite-multi-local` included: it spawns
+ * pthread workers, which need the `self.Worker` proxy the bootstrap installs.
+ * Without it the first pthread has no `self.window` and no wasm URL, the
+ * parent reports `worker sent an error!` and dies, and the app quietly falls
+ * back to one thread.
  */
 /**
  * The bootstrap a profile's worker is booted with. Exported so the rule above

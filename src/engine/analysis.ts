@@ -32,11 +32,10 @@ export type EvalSnapshot = {
  * What the review calls a move.
  *
  * `best` is the engine's own choice and nothing else; a move that gave up
- * almost nothing but was not that choice is `excellent`. They used to share
- * one word, and a row then read "d4 · Best e4 · Best" -- a contradiction to
- * anyone who has not read the thresholds. `book` is a sound move that stays
- * in the opening table, which is the label a reader wants on the first ten
- * moves of every game rather than a grade for each. Both are the words
+ * almost nothing but was not that choice is `excellent`, so a row never reads
+ * "d4 · Best e4 · Best". `book` is a sound move that stays in the opening
+ * table, which is the label a reader wants on the first ten moves of every
+ * game rather than a grade for each. Both are the words
  * chess.com uses, because they are the words readers arrive knowing.
  */
 export type ReviewLabel = 'book' | 'best' | 'excellent' | 'good' | 'inaccuracy' | 'mistake' | 'blunder' | 'pending'
@@ -369,10 +368,9 @@ export function qualityForLoss(deltaCp: number, winPercentLoss: number): GradedL
  * The two import purposes are the app's own 70ms passes over a freshly loaded
  * game -- fast enough to fill a graph, not enough to call a move a blunder.
  *
- * An `[%eval ...]` read out of a PGN is deliberately *not* in that set, though
- * it used to be: it carried `import-load` and was therefore classed shallow,
- * which meant the 70ms sweep outranked it on depth and overwrote it. A game
- * saved with its review, then loaded back, lost that review on the way in.
+ * An `[%eval ...]` read out of a PGN is deliberately *not* in that set: classed
+ * shallow, it would be overwritten by the 70ms sweep, and a game saved with its
+ * review would lose that review when loaded back.
  */
 export const MIN_REVIEW_GRADING_DEPTH = 10
 
@@ -498,11 +496,9 @@ function toUci(move: Move): string {
  * The reading a finished position gives without a search.
  *
  * Stockfish has nothing to say about a checkmate: it answers `score mate 0`,
- * which `scoreToCp` refuses because a mate with no distance is not a score --
- * so nothing was ever recorded for the last position of a game that ended in
- * one. The review rows have long fallen back to this; the two trend series,
- * the eval bar and the Coach card read the map directly and stopped one ply
- * short, with the bar sitting at an even split under a mated king.
+ * which `scoreToCp` refuses because a mate with no distance is not a score.
+ * Without this the map has nothing for the last position of a mated game, and
+ * the trend series, the eval bar and the Coach card stop one ply short.
  *
  * Side-to-move point of view, like every engine score. The mated side has
  * lost, so the score is the mate sentinel and the WDL is all losses; a draw
@@ -546,14 +542,9 @@ export function terminalSnapshotForFen(fen: string): EvalSnapshot | null {
 
 /**
  * The engine's own reading of a position, as a snapshot ready to record.
+ * Shaped like `cloudEvalToSnapshot`, since the two feed the same map.
  *
- * The cloud path has had `cloudEvalToSnapshot` from the start; the engine path
- * built the same object inline inside an effect, where nothing could reach it.
- * They are the two sources that feed one map, and they should be shaped the
- * same way and testable the same way.
- *
- * Returns null when the line carries no usable score, which is the check the
- * effect used to do before building anything.
+ * Returns null when the line carries no usable score.
  */
 export function engineLineToSnapshot(
   line: EngineLine | undefined,
@@ -831,9 +822,6 @@ export function buildReviewRows(
       winPercentBefore,
       evalDepth,
       confidence,
-      // Best is the engine's move and nothing else. A move that gave up
-      // almost nothing but was not that move is Excellent -- the two used to
-      // share a word, and "d4 · Best e4 · Best" read as a contradiction.
       quality: labelled(index, shallow ? 'pending' : playedBest ? 'best' : qualityForMove(deltaCp, winPercentLoss)),
     })
   }
@@ -882,7 +870,7 @@ export function filterReviewRowsBySide(rows: ReviewRow[], filter: ReviewSideFilt
   return rows.filter(row => row.sideToMove === side)
 }
 
-/** 'all', or one phase to narrow the move list to. Mirrors katrain's report filter. */
+/** 'all', or one phase to narrow the move list to. */
 export type ReviewPhaseFilter = 'all' | GamePhase
 
 export function filterReviewRowsByPhase(rows: ReviewRow[], filter: ReviewPhaseFilter): ReviewRow[] {
