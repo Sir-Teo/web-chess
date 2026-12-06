@@ -1483,6 +1483,11 @@ async function checkLabSettingsStayInSync(browser) {
       assert(await hash.inputValue() === '72' && await pv.inputValue() === '3', 'Lab values did not persist across reload')
       assert(!await page.getByRole('checkbox', { name: 'UCI_ShowWDL', exact: true }).isChecked(), 'WDL did not persist')
       const input = page.getByPlaceholder('go depth 16', { exact: true })
+      // The reload restarts the engine, and the console refuses commands until
+      // it is ready ("Wait for the engine to finish starting"). Typing as soon
+      // as the Lab drew raced that start: on a loaded machine the command was
+      // refused and the wait for the stored setting below timed out.
+      await page.waitForFunction(() => document.querySelector('.bottom-status-row .status.ready'))
       // Observe the actual control when the parent persists a changed setting.
       // Waiting for a later paint hid an intermediate DOM commit with old text.
       await page.evaluate(() => {
