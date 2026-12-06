@@ -206,12 +206,8 @@ export function aiDifficultyCommands(difficulty: AiDifficulty): string[] {
  * seven set `UCI_LimitStrength` with a `UCI_Elo`, and an Elo-capped search does
  * not get stronger with more threads. It would burn eight cores to keep playing
  * like a 1320. Maximum is the setting that turns the limit off, so it is the
- * only one where the cores buy anything -- roughly seven times the nodes in the
- * same 2000ms budget, measured in `docs/architecture.md`.
- *
- * Whether Maximum should mean maximum is the question that section leaves open.
- * It should: it is the level whose whole definition is "no limit", it is chosen
- * deliberately, and it is only busy for the two seconds it is thinking.
+ * only one where the cores buy anything: roughly seven times the nodes in the
+ * same 2000 ms budget.
  */
 export function aiThreadCount(
     profile: EngineProfile,

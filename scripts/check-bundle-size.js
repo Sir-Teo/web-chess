@@ -1,13 +1,8 @@
 // Fails when the production build grows past its budget.
 //
-// The entry chunk went from 255 kB raw / 81 kB gzip (docs/architecture.md) to
-// 425 kB / 137 kB with nothing noticing, because nothing measured it. These
-// budgets sit about 10% above the December 2026 build, so ordinary work fits
-// and a regression -- an eagerly imported dialog, a dependency pulled into the
-// entry chunk, a full 100 MB engine copied into public/ -- does not.
-//
-// Raising a budget is allowed; doing it in the same change that needed it, with
-// the reason in the commit, is the point.
+// Budgets sit about 10% above the December 2026 build: ordinary work fits; an
+// eagerly imported dialog or a full engine copied into public/ does not. Raise
+// one in the change that needs it, with the reason in the commit.
 //
 // Usage: node scripts/check-bundle-size.js [distDir]   (after `vite build`)
 

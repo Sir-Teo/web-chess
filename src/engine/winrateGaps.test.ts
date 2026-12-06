@@ -8,9 +8,8 @@ import type { EvalSnapshot } from './analysis'
  *
  * The series omits a ply it has no evaluation for but keeps the real index on
  * the points either side, so the gap is a gap in the *data* while the graph
- * draws one continuous path across it. Pinned because it is the precondition
- * for the note in docs/architecture.md — if the skipping ever changes to
- * carrying a value forward, that note and the graph both need revisiting.
+ * draws one continuous path across it. If the skipping ever changes to
+ * carrying a value forward, the graph needs revisiting.
  */
 function seriesWithEvaluated(sans: string[], evaluatedPlies: number[]) {
   const game = new Chess()

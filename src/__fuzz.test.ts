@@ -48,9 +48,7 @@ for (const [name, input] of NASTY) {
  * The PGN and library readers above were the only entry points swept, but a
  * position reaches this app through a FEN as well — typed into the dialog,
  * pasted into the editor, or arriving in a URL hash from a link somebody sent.
- * `docs/architecture.md` measured the share hash and found nothing quadratic;
- * this is the net that keeps it that way, and it covers the two readers beside
- * it that were never measured at all.
+ * This keeps those readers linear on hostile input.
  */
 const NASTY_FEN: Array<[string, string]> = [
   ...NASTY,

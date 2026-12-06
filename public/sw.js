@@ -6,12 +6,9 @@
  * `SharedArrayBuffer` — and therefore multi-threaded Stockfish — is available
  * on a host that cannot send those headers. GitHub Pages is exactly that host.
  *
- * Offline support could not simply be added alongside it: a second worker
- * registered at the same scope replaces the first, so dropping web-katrain's
- * caching worker in would have silently taken isolation away and dropped every
- * threaded engine profile back to one thread, with no error anywhere. That is
- * why the cross-app plan had this item blocked. The two jobs have to live in
- * one fetch handler, and this is it.
+ * It also caches for offline use. Both jobs live in this one fetch handler: a
+ * second worker at the same scope would replace this one and silently drop
+ * isolation, and every threaded engine profile with it.
  *
  * The half that is easy to get wrong: a response served from the cache has to
  * carry the isolation headers too. Cache the *augmented* response, never the

@@ -23211,10 +23211,7 @@ async function checkDrillLeavesTheLineAlone(browser) {
  * back to single-threaded with no error anywhere.
  *
  * This serves the build with no COOP/COEP at all, the way Pages does, and
- * asserts the page ends up isolated anyway. It is the guard that makes the
- * offline-caching work in docs/cross-app-second-pass.md safe to attempt: that
- * merge has to fold caching into this worker's fetch handler, and a second
- * worker registered at the same scope replaces the first.
+ * asserts the page ends up isolated anyway.
  */
 async function checkCrossOriginIsolationIsRestored(browser) {
   const dist = path.join(ROOT, 'dist')

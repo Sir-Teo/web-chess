@@ -1,19 +1,8 @@
 name: Browser suite
 
-# The Playwright browser suite (`npm run test:ui:browser`): about 270 checks
-# of App-level wiring, layout, focus and contrast across desktop and phone
-# viewports, which no unit test can drive. About 30 minutes on one runner.
-#
-# Like ci.yml, this reports and does not gate deployment: commit 30bad69
-# removed the gates from deploy.yml on purpose. Make it a required check in
-# branch protection to gate merges instead. Pull requests run it only when
-# they change something the suite exercises; a new push to the same ref
-# cancels the run in progress, so a burst of pushes to main runs it once.
-#
-# The suite stops at its first failure and leaves a screenshot under /tmp for
-# many of its checks; those are kept as an artifact for two weeks. To run a
-# few checks by hand, dispatch the workflow with their names (the keys of
-# `focusedChecks` in the script, as UI_TEST_ONLY takes them).
+# The Playwright browser suite (about 30 minutes). Reports only, like ci.yml.
+# Pull requests run it when they touch what it exercises. Dispatch with
+# `only` to run named checks (the keys of `focusedChecks`).
 on:
   pull_request:
     paths:

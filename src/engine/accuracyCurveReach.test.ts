@@ -6,7 +6,7 @@ import type { EvalSnapshot, ReviewRow } from './analysis'
 /**
  * `accuracyForRow` falls back to a second, undifferentiated accuracy curve for a
  * row with no win-percent reading — the two disagree by up to 6.6 points on the
- * same move (see docs/architecture.md). That branch is only safe because it has
+ * same move. That branch is only safe because it has
  * no live caller, which is a reachability claim, not a guarantee.
  *
  * These pin it: every row that `summarizeAccuracy` will actually score carries a

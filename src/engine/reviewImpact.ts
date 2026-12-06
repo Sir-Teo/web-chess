@@ -1,10 +1,7 @@
 /**
  * The per-move impact text in the review list — "Lost 1.20", "No loss".
  *
- * Pure formatting, so it lives here with a test rather than in App.tsx, per the
- * invariant in docs/architecture.md. It was edited in place there while adding
- * the centipawn bound, which is exactly when an untested string is easiest to
- * get wrong.
+ * Pure formatting, so it lives here with a test rather than in App.tsx.
  */
 
 import { MAX_REPORTED_CENTIPAWN_LOSS, reportedCentipawnLoss } from './analysis'

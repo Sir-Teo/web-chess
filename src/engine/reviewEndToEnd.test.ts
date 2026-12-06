@@ -15,24 +15,11 @@ import { winPercentFromCp } from './analysis'
 /**
  * A game played, reviewed and asserted on, with nothing mounted.
  *
- * `docs/cross-app-second-pass.md` §2.2 argues that the goal for the store work
- * is not a smaller `App.tsx` but this: that the game can be driven by a test
- * with no DOM. web-katrain can — 22 test files drive its store — and both
- * siblings were said to have no test that exercises app behaviour at all.
- *
- * This measures how far that actually is rather than assuming. For the review
- * path the answer is: no distance. `parsePgnMoveTree` returns import entries
- * that already carry their `Move`, `buildReviewRows` takes moves and an
- * evaluation map, and everything downstream is pure. The single link that lives
+ * The review path needs no DOM: `parsePgnMoveTree` returns import entries that
+ * already carry their `Move`, `buildReviewRows` takes moves and an evaluation
+ * map, and everything downstream is pure. The single link that lives
  * in `App.tsx` is `nodes.slice(1).map(n => n.move)`, which is the one line
  * reproduced below.
- *
- * So the remaining gap is narrower than the plan implies, and it is worth
- * writing down which half is which: the *analysis* half is already headless,
- * and what is still trapped in the component is the engine wiring — dispatching
- * searches, collecting `info` lines, deciding when a position is evaluated
- * enough. That is the part a store would buy, and it is a smaller and better
- * defined job than "break up a 5,500-line file".
  */
 
 const GAME = `[Event "Test"]

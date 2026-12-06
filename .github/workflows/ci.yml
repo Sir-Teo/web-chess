@@ -1,14 +1,7 @@
 name: CI
 
-# Fast checks on every pull request and every push to main: typecheck, lint,
-# unit tests, a production build and the bundle-size budget -- about a minute.
-#
-# Deliberately NOT a gate on deployment. Commit 30bad69 removed the gates from
-# deploy.yml on purpose, so Pages publishes even when a check here fails; this
-# workflow reports instead of blocking. Branch protection can make it required
-# for merging without touching deploys. The Playwright browser suite
-# (`npm run test:ui:browser`, ~30 minutes) runs separately, in browser.yml;
-# see docs/parity.md.
+# Typecheck, lint, unit tests, build and bundle-size budget on pull requests
+# and pushes to main. Reports only: deploys are deliberately not gated.
 on:
   pull_request:
   push:

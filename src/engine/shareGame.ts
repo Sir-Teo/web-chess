@@ -8,9 +8,6 @@ import { fenCounterInputError, validateFenForAnalysis } from './fen'
  * `shareLink.ts` puts a FEN in the hash, which shares where a game *got to* and
  * loses how it got there — the moves, the variations, the review. Sending
  * somebody a game meant exporting a PGN and pasting it into a message.
- * web-xiangqi's `shareTree.ts` already does this for its board, and
- * `docs/architecture.md` cites it; this is the same idea with this app's
- * constraints.
  *
  * The encoding is deliberately not a PGN. A PGN of a 60-ply game is well over a
  * kilobyte before escaping and most of it is punctuation; the moves themselves

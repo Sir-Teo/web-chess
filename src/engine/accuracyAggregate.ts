@@ -38,10 +38,6 @@
  * The constants are Lichess's; the standard-deviation convention (population,
  * not sample) is ours, and nothing here has been checked against their output
  * move for move. What is claimed is the shape, not byte parity.
- *
- * There is no board in this file, and that is deliberate: by the measure in
- * web-chess's cross-app second pass it is the most portable thing either UCI
- * app has to share, and the same code should end up in web-xiangqi.
  */
 
 /** Lichess clamps the window to this range; n/10 for a normal game. */
