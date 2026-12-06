@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import type { PieceDropHandlerArgs } from 'react-chessboard'
 import { BoardCanvas } from './components/BoardCanvas'
 import { PinnedReviewBoard } from './components/PinnedReviewBoard'
+import { formatDiagnostics, serviceWorkerState, storageState } from './engine/diagnostics'
 import { EngineDetails } from './components/EngineDetails'
 import { EngineConsoleOutput } from './components/EngineConsoleOutput'
 import { keepFocusedControlVisible, revealInViewport } from './components/keepFocusedControlVisible'
@@ -784,6 +785,10 @@ function App() {
   }, [])
   useEffect(() => cancelLabConsolePublication, [cancelLabConsolePublication])
   const [engineLabCopiedText, setEngineLabCopiedText] = useState<string | null>(null)
+  // Engine Lab's diagnostics: whether the last copy reached the clipboard, and
+  // the text itself when it did not, for the reader to select by hand.
+  const [diagnosticsCopied, setDiagnosticsCopied] = useState(false)
+  const [diagnosticsText, setDiagnosticsText] = useState<string | null>(null)
   const [expertModeEnabled, setExpertModeEnabled] = useState(persistedSettings.expertModeEnabled)
   const [labCommandHistory, setLabCommandHistory] = useState<string[]>(persistedSettings.labCommandHistory)
   const [lastLabRun, setLastLabRun] = useState<{ command: string; durationMs: number } | null>(null)
@@ -3291,6 +3296,38 @@ function App() {
       setEngineLabError('Clipboard access failed. Download the output or select it and copy manually.')
     }
   }, [engineLabOutputLines])
+
+  const copyDiagnostics = useCallback(async () => {
+    const text = formatDiagnostics({
+      build: import.meta.env.VITE_WEB_CHESS_BUILD || 'development',
+      page: { origin: location.origin, pathname: location.pathname },
+      userAgent: navigator.userAgent,
+      capabilities,
+      serviceWorker: await serviceWorkerState(),
+      engine: {
+        chosenProfile: engineProfile,
+        loadedProfile: activeProfile.name,
+        status,
+        name: engineName,
+        message: profileMessage,
+        threads: reviewThreadBudget,
+        hashMb,
+        reviewEngines: reviewMaxWorkers,
+      },
+      storage: await storageState(),
+      view: analysisExperience,
+      now: new Date(),
+    })
+    try {
+      await navigator.clipboard.writeText(text)
+      setDiagnosticsText(null)
+      setDiagnosticsCopied(true)
+      announce('Diagnostics copied')
+    } catch {
+      setDiagnosticsCopied(false)
+      setDiagnosticsText(text)
+    }
+  }, [activeProfile.name, analysisExperience, announce, capabilities, engineName, engineProfile, hashMb, profileMessage, reviewMaxWorkers, reviewThreadBudget, status])
 
   const downloadLabConsole = useCallback(() => {
     if (!engineLabOutputLines.length) return
@@ -10268,6 +10305,30 @@ function App() {
                       Isolation: {capabilities.crossOriginIsolated ? 'yes' : 'no'} / SharedArrayBuffer:{' '}
                       {capabilities.sharedArrayBuffer ? 'yes' : 'no'} / Cores: {capabilities.hardwareConcurrency}
                     </p>
+                    <div className="inline-actions">
+                      <button type="button" className="copy-diagnostics-btn" onClick={() => void copyDiagnostics()}>
+                        {diagnosticsCopied ? 'Diagnostics copied' : 'Copy diagnostics'}
+                      </button>
+                    </div>
+                    <p className="panel-copy small">
+                      For a bug report: the build, the browser, what it supports and the engine settings.
+                      No games, names or tokens, and nothing is sent anywhere.
+                    </p>
+                    {diagnosticsText !== null && (
+                      <>
+                        <p className="panel-copy small error-copy" role="alert">
+                          Clipboard access failed. Select the text below and copy it.
+                        </p>
+                        <textarea
+                          className="diagnostics-text"
+                          aria-label="Diagnostics"
+                          readOnly
+                          rows={8}
+                          value={diagnosticsText}
+                          onFocus={event => event.currentTarget.select()}
+                        />
+                      </>
+                    )}
                     <p className="panel-copy small command-summary">
                       {status === 'unloaded' ? 'Engine released. Load it again when needed.' : <>Loaded: <strong>{activeProfile.name}</strong> · {profileMessage}</>}
                     </p>

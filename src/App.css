@@ -2894,6 +2894,16 @@ button.opening-move-row {
   grid-column: 1 / -1;
 }
 
+/* Engine Lab's diagnostics, shown only when the clipboard refused them. */
+.diagnostics-text {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  resize: vertical;
+}
+
 .diagnostics-actions {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   margin-bottom: 0.45rem;

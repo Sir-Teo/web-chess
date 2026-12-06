@@ -174,6 +174,13 @@ given, and the app answering the reader who touches it.
   Saved settings remain;
   the engine's hash table, console position and session-only UCI options reset
   on reload. Stop a search or review before releasing its workers.
+- **Copy diagnostics for a bug report**: Engine Lab's **Copy diagnostics** puts
+  the build, the browser, what it supports (cross-origin isolation, threads,
+  memory), the service worker's state, the engine profile chosen and the one
+  actually loaded, and storage use on the clipboard, one fact per line. It holds
+  no games, names or tokens and nothing past the page's path, and nothing is
+  sent anywhere: the app has no telemetry, so this is the report a reader
+  chooses to paste. If the clipboard refuses, the text appears to select by hand.
 - **Retry a failed engine**: Analysis offers **Retry engine**, also available as
   **Retry analysis engine** in Commands, after a startup
   or runtime failure. It keeps the board, readings, saved settings and unsent console

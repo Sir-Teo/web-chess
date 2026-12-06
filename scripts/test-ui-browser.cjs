@@ -454,7 +454,7 @@ const SCENARIO = ${JSON.stringify(scenario)};
   window.__workerUrls = [];
   window.Worker = function Worker(url, options) {
     const target = String(url);
-    if (SCENARIO === 'console-search' && window.__throwPreferredBoot && /stockfish-\d+-single\.wasm/.test(target)) throw new Error('Controlled preferred constructor failure');
+    if (SCENARIO === 'console-search' && window.__throwPreferredBoot && /stockfish-\\d+-single\\.wasm/.test(target)) throw new Error('Controlled preferred constructor failure');
     window.__workerUrls.push(target.slice(0, 60));
     // Only the engine is faked; anything else the app or Vite starts is real.
     if (target.startsWith('blob:') || target.includes('stockfish')) return new FakeStockfish(target);
@@ -1045,7 +1045,8 @@ async function checkQueuedAnalysisSurvivesFallback(browser) {
             return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
           })
         }
-        assert(await page.evaluate(() => /stockfish-\d+-lite-single\.wasm/.test(window.__consoleEngine.workerUrl)), 'the held worker is not the local fallback')
+        const held = await page.evaluate(() => ({ url: window.__consoleEngine?.workerUrl, made: window.__workerUrls }))
+        assert(/stockfish-\d+-lite-single\.wasm/.test(held.url || ''), `the held worker is not the local fallback: ${JSON.stringify(held)}`)
         assert(await page.evaluate(() => !window.__uciCommands.some(line => /^go\s/.test(line))), 'a stale preferred-worker reply started analysis before fallback readiness')
         if (kind === 'latest') { await play('b8', 'c6', 'bN'); await run.click() }
         if (kind === 'cancelled') {
@@ -5324,6 +5325,62 @@ async function checkImportAndReviewIsOnePress(browser) {
     } finally {
       await context.close()
     }
+  }
+}
+
+/**
+ * Engine Lab's "Copy diagnostics" is the only report that reaches the
+ * maintainer, since the app sends nothing. It must name the build and the
+ * engine the browser ended up with, carry nothing past the page's path (the
+ * hash can name a player), and still hand over its text when the clipboard
+ * refuses.
+ */
+async function checkCopyDiagnostics(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  try {
+    await page.addInitScript(fakeEngineScript())
+    await page.addInitScript(() => {
+      localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', analysisExperience: 'pro', autoAnalyze: false }))
+      window.__diagnosticsCopies = []
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => {
+        if (window.__denyDiagnosticsCopy) throw new DOMException('Clipboard denied', 'NotAllowedError')
+        window.__diagnosticsCopies.push(text)
+      } } })
+    })
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    const startFresh = page.getByRole('button', { name: /start fresh/i })
+    if (await startFresh.count()) await startFresh.first().click()
+    // A name in the query and the hash, put there without a hashchange.
+    await page.evaluate(() => history.replaceState(null, '', `${location.pathname}?from=SecretPlayer#lichess=SecretPlayer`))
+    await page.getByRole('button', { name: 'Engine Lab', exact: true }).click()
+    const button = page.getByRole('button', { name: 'Copy diagnostics', exact: true })
+    await button.click()
+    await page.waitForFunction(() => window.__diagnosticsCopies.length === 1)
+    const text = await page.evaluate(() => window.__diagnosticsCopies[0])
+    const lines = text.split('\n')
+    assert(lines[0] === 'Web Chess diagnostics', `the report does not say what it is: ${lines[0]}`)
+    assert(/^Build: ([0-9a-f]{7}|unknown)$/.test(lines.find(line => line.startsWith('Build: ')) || ''), `the report does not name the build: ${text}`)
+    assert(lines.some(line => /^Engine profile: chosen \S+ · loaded .+ · status \S+$/.test(line)), `the report does not name the engine: ${text}`)
+    assert(lines.some(line => line.startsWith('Cross-origin isolated: ')), `the report leaves out isolation: ${text}`)
+    assert(!text.includes('SecretPlayer') && !/[#?]/.test(text), `the report carries the address past its path: ${text}`)
+    assert(await page.getByRole('button', { name: 'Diagnostics copied', exact: true }).count() === 1, 'the button did not confirm the copy')
+
+    await page.evaluate(() => { window.__denyDiagnosticsCopy = true })
+    await page.getByRole('button', { name: 'Diagnostics copied', exact: true }).click()
+    const fallback = page.getByRole('textbox', { name: 'Diagnostics', exact: true })
+    await fallback.waitFor({ timeout: 5000 })
+    const shown = await fallback.inputValue()
+    assert(shown.startsWith('Web Chess diagnostics') && await fallback.getAttribute('readonly') !== null,
+      'a refused clipboard left the reader with no diagnostics to copy')
+    assert(await page.getByRole('button', { name: 'Copy diagnostics', exact: true }).count() === 1,
+      'the button still claims a copy the clipboard refused')
+    assert(errors.length === 0, `diagnostics errors: ${errors.join('; ')}`)
+    console.log('  copy diagnostics: names the build and engine, nothing past the path, and a refused clipboard leaves the text to select')
+  } finally {
+    await context.close()
   }
 }
 
@@ -24330,6 +24387,7 @@ async function main() {
       'review-offer': checkTheReviewOfferFollowsTheGame,
       'import-and-review': checkImportAndReviewIsOnePress,
       'pinned-review': checkPinnedReviewBoardOnPhones,
+      diagnostics: checkCopyDiagnostics,
       'archive-link': checkArchiveLinksFillTheImport,
       learner: checkLearnerLevelIsWeakerThanBeginner,
       'nudge': checkBlunderIsPointedOut,
@@ -25131,6 +25189,7 @@ async function main() {
     await checkTheReviewOfferFollowsTheGame(browser)
     await checkImportAndReviewIsOnePress(browser)
     await checkPinnedReviewBoardOnPhones(browser)
+    await checkCopyDiagnostics(browser)
     await checkArchiveLinksFillTheImport(browser)
     await checkLearnerLevelIsWeakerThanBeginner(browser)
     await checkPracticeOwnsTheBoard(browser)
