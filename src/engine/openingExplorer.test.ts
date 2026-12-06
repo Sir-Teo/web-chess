@@ -6,7 +6,6 @@ import {
   normalizeOpeningExplorerFenKey,
   openingExplorerGameCount,
   openingMoveActionLabel,
-  prefetchOpeningExplorer,
   shouldContinueOpeningBookLine,
 } from './openingExplorer'
 
@@ -145,16 +144,7 @@ describe('opening explorer client', () => {
     expect(getCachedOpeningExplorer({ ...base, speeds: ['bullet'], ratings: [400] })).toEqual(first)
   })
 
-  it('does not prefetch when the token is missing', async () => {
-    const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
-
-    await prefetchOpeningExplorer({ source: 'masters', moves: ['d2d4'] })
-
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
-
-  it('passes abort signals through prefetch requests', async () => {
+  it('passes abort signals through to the request', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -170,7 +160,7 @@ describe('opening explorer client', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const controller = new AbortController()
-    await prefetchOpeningExplorer(
+    await fetchOpeningExplorer(
       { source: 'masters', moves: ['c2c4'], authToken: 'test-token' },
       controller.signal,
     )

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { parsePgnMoveTree, pgnImportContentError, hasMultiplePgnGames, splitPgnGames } from './engine/pgn'
-import { countPgnMoves, extractLibraryMetadata, parseLibraryBackup, normalizeLibraryGames, sameGameKey } from './engine/gameLibrary'
+import { countPgnMoves, extractLibraryMetadata, normalizeLibraryGames, readLibraryBackup, sameGameKey } from './engine/gameLibrary'
 import { hasLegalKingPlacement, validateFenForAnalysis } from './engine/fen'
 import { buildFenShareUrl, normalizeFenForShare, parseFenShareHash } from './engine/shareLink'
 import { parsePositionSetupFen } from './engine/positionSetup'
@@ -32,7 +32,7 @@ for (const [name, input] of NASTY) {
     splitPgnGames(input)
     countPgnMoves(input)
     extractLibraryMetadata(input)
-    parseLibraryBackup(input)
+    readLibraryBackup(input)
     normalizeLibraryGames(input)
     sameGameKey(input)
     try { parsePgnMoveTree(input) } catch { /* invalid PGN is expected to throw */ }

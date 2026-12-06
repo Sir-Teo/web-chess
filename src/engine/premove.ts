@@ -112,12 +112,3 @@ export function applyPremove(position: Chess, premove: Premove): Move | null {
     return null
   }
 }
-
-/** Whether a queued premove is still worth trying in this position. */
-export function premoveStillFits(fen: string, premove: Premove): boolean {
-  try {
-    return applyPremove(new Chess(fen), premove) !== null
-  } catch {
-    return false
-  }
-}

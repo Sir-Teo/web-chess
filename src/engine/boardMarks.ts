@@ -141,9 +141,6 @@ export const SELECTED_SQUARE_COLOR = '#6b3a00'
 /** Solid, like the last move's: the ring is the reading. */
 export const SELECTED_SQUARE_RING_ALPHA = 1
 
-/** Heavier than the last move's, because this one is the square being acted on. */
-export const SELECTED_SQUARE_WASH_ALPHA = 0.3
-
 export function selectedSquareStyle(): { boxShadow: string; backgroundColor: string } {
   return {
     boxShadow: `inset 0 0 0 3px ${SELECTED_SQUARE_COLOR}`,

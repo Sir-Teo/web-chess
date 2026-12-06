@@ -81,10 +81,6 @@ export function canUseSetupCastlingRight(setup: PositionSetup, right: SetupCastl
     && setup.pieces[requirement.rook] === requirement.rookPiece
 }
 
-export function hasSetupCastlingRight(setup: PositionSetup, right: SetupCastlingRight): boolean {
-  return normalizeAvailableCastlingRights(setup).includes(right)
-}
-
 export function parsePositionSetupFen(fen: string): PositionSetup | null {
   const parts = fen.trim().split(/\s+/g)
   if (parts.length < 1) return null

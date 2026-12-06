@@ -30,7 +30,7 @@ export function shouldResumeSharedRecovery(
 ): boolean {
   if (navigationType !== 'reload' || !hashCarriesShare(hash)) return false
   const raw = readStorage(SHARED_RECOVERY_PAGE_KEY, storage)
-  // Legacy saves and restricted session storage still deserve recovery on
+  // Unmarked saves and restricted session storage still deserve recovery on
   // refresh. A valid marker can distinguish another tab’s later shared slot.
   if (!raw || raw.length > MAX_HASH_CHARS + 256) return true
   try {

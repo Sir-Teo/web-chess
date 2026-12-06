@@ -276,20 +276,6 @@ export async function loadLibraryGames(): Promise<LibraryGame[]> {
   }
 }
 
-export async function saveLibraryGames(games: LibraryGame[]): Promise<void> {
-  const normalized = normalizeLibraryGames(games)
-  if (!getIndexedDb() || indexedDbFailed) {
-    saveFallback(normalized)
-    return
-  }
-  try {
-    await saveToIndexedDb(normalized)
-  } catch {
-    indexedDbFailed = true
-    saveFallback(normalized)
-  }
-}
-
 /** Normal UI writes must supply their original snapshot, never replace the store. */
 export async function saveLibraryChanges(before: LibraryGame[], after: LibraryGame[]): Promise<LibraryGame[]> {
   const normalized = normalizeLibraryGames(after)

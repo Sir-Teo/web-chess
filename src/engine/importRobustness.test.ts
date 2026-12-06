@@ -4,7 +4,7 @@ import {
   countPgnMoves,
   extractLibraryMetadata,
   normalizeLibraryGames,
-  parseLibraryBackup,
+  readLibraryBackup,
 } from './gameLibrary'
 
 /**
@@ -35,7 +35,7 @@ describe('surviving whatever gets pasted in', () => {
         hasMultiplePgnGames(input)
         countPgnMoves(input)
         extractLibraryMetadata(input)
-        parseLibraryBackup(input)
+        readLibraryBackup(input)
         normalizeLibraryGames(input)
         // Invalid PGN is expected to be rejected; it must not do anything else.
         try { parsePgnMoveTree(input) } catch { /* rejected, as intended */ }

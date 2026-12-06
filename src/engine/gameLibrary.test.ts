@@ -5,7 +5,6 @@ import {
   MAX_LIBRARY_NAME_LENGTH,
   backupMergeNote,
   countPgnMoves,
-  createLibraryBackup,
   createLibraryBackupParts,
   MAX_LIBRARY_BACKUP_LENGTH,
   createLibraryGame,
@@ -18,7 +17,6 @@ import {
   libraryImportNote,
   mergeLibraryBackup,
   normalizeLibraryGames,
-  parseLibraryBackup,
   readLibraryBackup,
   parsePgnHeaders,
   pgnVariantName,
@@ -26,8 +24,16 @@ import {
   libraryPlayers,
   suggestGameName,
   sameGameKey,
+  type LibraryGame,
 } from './gameLibrary'
 import { parsePgnMoveTree, pgnImportContentError, splitPgnGames } from './pgn'
+
+/** One-part backup, or the games a backup holds (none when it is rejected). */
+const backupOf = (games: LibraryGame[]) => createLibraryBackupParts(games)[0]
+const gamesIn = (json: string) => {
+  const result = readLibraryBackup(json)
+  return result.ok ? result.games : []
+}
 
 const PGN = `[Event "Casual Game"]
 [Site "Berlin GER"]
@@ -405,7 +411,7 @@ describe('backup round trip', () => {
 
   it('counts entries beyond the per-file normalization ceiling', () => {
     const games = Array.from({ length: MAX_LIBRARY_GAMES + 3 }, (_, i) => createLibraryGame(`Study ${i}`, '1. e4 *', 1, `large-${i}`))
-    const result = readLibraryBackup(createLibraryBackup(games))
+    const result = readLibraryBackup(backupOf(games))
     expect(result.ok).toBe(true)
     if (result.ok) {
       expect(result.games).toHaveLength(MAX_LIBRARY_GAMES)
@@ -426,39 +432,39 @@ describe('backup round trip', () => {
   })
 
   it('recognizes an empty exported backup without calling it the wrong file', () => {
-    expect(readLibraryBackup(createLibraryBackup([]))).toEqual({ ok: true, games: [], skippedEntries: 0 })
+    expect(readLibraryBackup(backupOf([]))).toEqual({ ok: true, games: [], skippedEntries: 0 })
   })
 
   it('accepts a UTF-8 byte-order mark without changing the restored Unicode game', () => {
     const game = createLibraryGame('Réti — Łódź', PGN, 7)
-    const backup = createLibraryBackup([game])
-    expect(parseLibraryBackup('\uFEFF' + backup)).toEqual(parseLibraryBackup(backup))
-    expect(parseLibraryBackup('\uFEFF' + backup)[0]?.name).toBe(game.name)
+    const backup = backupOf([game])
+    expect(gamesIn('\uFEFF' + backup)).toEqual(gamesIn(backup))
+    expect(gamesIn('\uFEFF' + backup)[0]?.name).toBe(game.name)
   })
 
   it('keeps the decoded backup limit when a byte-order mark is present', () => {
-    const backup = createLibraryBackup([createLibraryGame('Study', PGN, 7)]).padEnd(MAX_LIBRARY_BACKUP_LENGTH, ' ')
-    expect(parseLibraryBackup('\uFEFF' + backup)).toHaveLength(1)
+    const backup = backupOf([createLibraryGame('Study', PGN, 7)]).padEnd(MAX_LIBRARY_BACKUP_LENGTH, ' ')
+    expect(gamesIn('\uFEFF' + backup)).toHaveLength(1)
     expect(readLibraryBackup('\uFEFF' + backup + ' ')).toMatchObject({ ok: false, error: expect.stringContaining('too large') })
   })
 
   it.each([0, 2, -1, '1', null, undefined])('refuses an unsupported backup version: %s', version => {
-    const backup = JSON.parse(createLibraryBackup([createLibraryGame('Study', PGN, 7)]))
+    const backup = JSON.parse(backupOf([createLibraryGame('Study', PGN, 7)]))
     backup.version = version
-    expect(parseLibraryBackup(JSON.stringify(backup))).toEqual([])
+    expect(gamesIn(JSON.stringify(backup))).toEqual([])
   })
 
   it('restores the games it wrote', () => {
     const games = [createLibraryGame('Evergreen', PGN, 7)]
-    const restored = parseLibraryBackup(createLibraryBackup(games))
+    const restored = gamesIn(backupOf(games))
     expect(restored).toHaveLength(1)
     expect(restored[0]).toMatchObject({ id: games[0].id, name: 'Evergreen', pgn: PGN, moveCount: 10 })
   })
 
   it('refuses anything that is not one of our backups', () => {
-    expect(parseLibraryBackup('not json')).toEqual([])
-    expect(parseLibraryBackup(JSON.stringify({ games: [{ pgn: PGN }] }))).toEqual([])
-    expect(parseLibraryBackup(JSON.stringify({ format: 'something-else', games: [] }))).toEqual([])
+    expect(gamesIn('not json')).toEqual([])
+    expect(gamesIn(JSON.stringify({ games: [{ pgn: PGN }] }))).toEqual([])
+    expect(gamesIn(JSON.stringify({ format: 'something-else', games: [] }))).toEqual([])
   })
 })
 
@@ -821,8 +827,7 @@ describe('multipart library backups', () => {
     const parts = createLibraryBackupParts(games)
     expect(parts).toHaveLength(2)
     expect(parts.every(part => part.length <= MAX_LIBRARY_BACKUP_LENGTH)).toBe(true)
-    expect(parts.flatMap(part => parseLibraryBackup(part))).toEqual(games)
-    expect(() => createLibraryBackup(games)).toThrow('multipart')
+    expect(parts.flatMap(part => gamesIn(part))).toEqual(games)
   })
 
   it('counts JSON escaping and retains all 500 games', () => {
@@ -831,6 +836,6 @@ describe('multipart library backups', () => {
     const parts = createLibraryBackupParts(games)
     expect(parts.length).toBeGreaterThan(1)
     expect(parts.every(part => part.length <= MAX_LIBRARY_BACKUP_LENGTH)).toBe(true)
-    expect(parts.flatMap(part => parseLibraryBackup(part))).toEqual(games)
+    expect(parts.flatMap(part => gamesIn(part))).toEqual(games)
   })
 })

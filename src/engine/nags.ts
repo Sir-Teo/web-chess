@@ -76,10 +76,6 @@ const POSITION_GLYPH_NAMES: Readonly<Record<string, string>> = {
   'N': 'novelty',
 }
 
-export function isMoveGlyph(value: string | undefined): value is MoveGlyph {
-  return (MOVE_GLYPHS as readonly string[]).includes(value ?? '')
-}
-
 /**
  * The judgement to print after the move: a written suffix if there is one,
  * otherwise the first NAG that is one. A node can carry both -- `Bb5! $1` is

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import stockfishPackage from 'stockfish/package.json'
-import { deriveWasmPath, engineProfiles, pickAutoProfile, profileById, recommendedHashMb, recommendedMultiPv, recommendedThreadCount, resolveProfile, toAbsoluteAssetUrl, workerMainUrlWithWasmHash, type EngineCapabilities } from './profiles'
+import { deriveWasmPath, engineProfiles, pickAutoProfile, profileById, recommendedHashMb, recommendedMultiPv, recommendedThreadCount, resolveProfile, toAbsoluteAssetUrl, type EngineCapabilities } from './profiles'
 
 /** The Stockfish the local profiles are built from: sync:stockfish copies its bin/ into public/engine. */
 const installedStockfishVersion: string = stockfishPackage.version
@@ -18,12 +18,6 @@ describe('engine profile worker URLs', () => {
   it('builds absolute asset URLs from the deployed app base', () => {
     expect(toAbsoluteAssetUrl('/web-chess/engine/stockfish-18-lite-single.js', 'https://example.test/web-chess/')).toBe(
       'https://example.test/web-chess/engine/stockfish-18-lite-single.js',
-    )
-  })
-
-  it('passes the absolute wasm path through the Stockfish.js main-worker hash', () => {
-    expect(workerMainUrlWithWasmHash('/web-chess/engine/stockfish-18-lite-single.js', 'https://example.test/web-chess/')).toBe(
-      'https://example.test/web-chess/engine/stockfish-18-lite-single.js#https%3A%2F%2Fexample.test%2Fweb-chess%2Fengine%2Fstockfish-18-lite-single.wasm',
     )
   })
 

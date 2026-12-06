@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readAutoSavedGame } from './autoSave'
-import { normalizeLibraryGames, parseLibraryBackup } from './gameLibrary'
+import { normalizeLibraryGames, readLibraryBackup } from './gameLibrary'
 
 /**
  * "Storage readers must never throw on bad data; return empty and move on" is
@@ -38,7 +38,7 @@ describe('storage readers never throw', () => {
         it(`survives ${name}`, () => {
             expect(() => readAutoSavedGame(storageHolding(raw))).not.toThrow()
             expect(() => normalizeLibraryGames(raw)).not.toThrow()
-            expect(() => parseLibraryBackup(raw)).not.toThrow()
+            expect(() => readLibraryBackup(raw)).not.toThrow()
         })
     }
 
@@ -57,7 +57,7 @@ describe('storage readers never throw', () => {
     it('gives back an empty library rather than throwing, for every junk input', () => {
         for (const [, raw] of JUNK) {
             expect(Array.isArray(normalizeLibraryGames(raw))).toBe(true)
-            expect(Array.isArray(parseLibraryBackup(raw))).toBe(true)
+            expect(typeof readLibraryBackup(raw).ok).toBe('boolean')
         }
     })
 })

@@ -5,7 +5,6 @@ import {
   canPremove,
   isPremoveablePiece,
   premoveFromSquares,
-  premoveStillFits,
   type PremoveContext,
 } from './premove'
 
@@ -107,21 +106,5 @@ describe('playing a premove into the position that arrived', () => {
     const before = position.fen()
     expect(applyPremove(position, { from: 'e2', to: 'e5' })).toBeNull()
     expect(position.fen()).toBe(before)
-  })
-
-  /** The premove was queued against a guess; the opponent guessed differently. */
-  it('drops a premove whose target square the opponent has just defended into', () => {
-    const position = new Chess()
-    position.move('e4')
-    // Queued Bf1-c4 while Black was thinking; Black plays d5 and then takes.
-    expect(premoveStillFits(position.fen(), { from: 'f1', to: 'c4' })).toBe(false)
-    position.move('e5')
-    expect(premoveStillFits(position.fen(), { from: 'f1', to: 'c4' })).toBe(true)
-  })
-
-  it('answers for a whole position without mutating it', () => {
-    const fen = new Chess().fen()
-    expect(premoveStillFits(fen, { from: 'e2', to: 'e4' })).toBe(true)
-    expect(fen).toBe(new Chess().fen())
   })
 })

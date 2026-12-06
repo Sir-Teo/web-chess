@@ -180,12 +180,6 @@ export function toAbsoluteAssetUrl(path: string, base = defaultUrlBase()): strin
   return new URL(path, base).toString()
 }
 
-export function workerMainUrlWithWasmHash(workerPath: string, base?: string): string {
-  const scriptUrl = toAbsoluteAssetUrl(workerPath, base)
-  const wasmUrl = toAbsoluteAssetUrl(deriveWasmPath(workerPath), scriptUrl)
-  return `${scriptUrl}#${encodeURIComponent(wasmUrl)}`
-}
-
 export function profileById(id: Exclude<EngineProfileId, 'auto'>): EngineProfile {
   const profile = engineProfiles.find(item => item.id === id)
   if (!profile) throw new Error(`Unknown engine profile: ${id}`)

@@ -7,7 +7,6 @@ import {
   mergeLibraryChanges,
   saveLibraryChanges,
   resetLibraryStorageState,
-  saveLibraryGames,
 } from './gameLibraryStorage'
 
 const PGN = '[White "A"]\n[Black "B"]\n\n1. e4 e5 *'
@@ -53,7 +52,7 @@ afterEach(() => {
 describe('falling back to localStorage', () => {
   it('round-trips games through the fallback key', async () => {
     const { entries } = stubLocalStorage()
-    await saveLibraryGames([createLibraryGame('Saved', PGN, 1)])
+    await saveLibraryChanges([], [createLibraryGame('Saved', PGN, 1)])
 
     expect(entries.has(LIBRARY_FALLBACK_STORAGE_KEY)).toBe(true)
     const loaded = await loadLibraryGames()
@@ -88,7 +87,7 @@ describe('when storage will not take a write', () => {
       setItem: () => { throw new Error('QuotaExceededError') },
     })
 
-    await saveLibraryGames([createLibraryGame('Unwritable', PGN, 1)])
+    await saveLibraryChanges([], [createLibraryGame('Unwritable', PGN, 1)])
     const loaded = await loadLibraryGames()
     expect(loaded).toHaveLength(1)
     expect(loaded[0].name).toBe('Unwritable')
@@ -98,13 +97,13 @@ describe('when storage will not take a write', () => {
     Reflect.deleteProperty(globalThis, 'localStorage')
 
     expect(await loadLibraryGames()).toEqual([])
-    await saveLibraryGames([createLibraryGame('Memory only', PGN, 1)])
+    await saveLibraryChanges([], [createLibraryGame('Memory only', PGN, 1)])
     expect((await loadLibraryGames())[0].name).toBe('Memory only')
   })
 
   it('reads an empty library after the session state is reset', async () => {
     Reflect.deleteProperty(globalThis, 'localStorage')
-    await saveLibraryGames([createLibraryGame('Gone', PGN, 1)])
+    await saveLibraryChanges([], [createLibraryGame('Gone', PGN, 1)])
     resetLibraryStorageState()
     expect(await loadLibraryGames()).toEqual([])
   })
@@ -113,7 +112,7 @@ describe('when storage will not take a write', () => {
 describe('what gets written', () => {
   it('normalizes before storing, so a bad record never lands', async () => {
     const { storage } = stubLocalStorage()
-    await saveLibraryGames([
+    await saveLibraryChanges([], [
       createLibraryGame('Fine', PGN, 1),
       { id: 'broken', pgn: '' } as never,
     ])
@@ -121,16 +120,6 @@ describe('what gets written', () => {
     const stored = JSON.parse(storage.getItem(LIBRARY_FALLBACK_STORAGE_KEY) as string)
     expect(stored).toHaveLength(1)
     expect(stored[0].name).toBe('Fine')
-  })
-
-  it('replaces the previous contents rather than appending', async () => {
-    stubLocalStorage()
-    await saveLibraryGames([createLibraryGame('First', PGN, 1)])
-    await saveLibraryGames([createLibraryGame('Second', PGN, 2)])
-
-    const loaded = await loadLibraryGames()
-    expect(loaded).toHaveLength(1)
-    expect(loaded[0].name).toBe('Second')
   })
 })
 
@@ -196,7 +185,7 @@ describe('whether the library will survive a reload', () => {
 
   it('reports honestly once a save has already fallen through to memory', async () => {
     stub({ idb: undefined, local: refusingStorage() })
-    await saveLibraryGames([createLibraryGame('kept for now', '1. e4 *', 1)])
+    await saveLibraryChanges([], [createLibraryGame('kept for now', '1. e4 *', 1)])
     expect(libraryStorageIsDurable()).toBe(false)
   })
 })
@@ -263,7 +252,7 @@ describe('recovering games the fallback is still holding', () => {
   it('hands back the stranded snapshot instead of the emptier store', async () => {
     // Session one: IndexedDB is gone, so the save lands in localStorage.
     const { entries } = stubLocalStorage()
-    await saveLibraryGames([createLibraryGame('Rescued', PGN, 1)])
+    await saveLibraryChanges([], [createLibraryGame('Rescued', PGN, 1)])
     expect(entries.get(LIBRARY_FALLBACK_STORAGE_KEY)).toBeTruthy()
 
     // Session two: a fresh module, and IndexedDB works again -- but is empty,
@@ -277,7 +266,7 @@ describe('recovering games the fallback is still holding', () => {
 
   it('moves the rescued snapshot into IndexedDB and lets go of the fallback', async () => {
     const { entries } = stubLocalStorage()
-    await saveLibraryGames([createLibraryGame('Rescued', PGN, 1)])
+    await saveLibraryChanges([], [createLibraryGame('Rescued', PGN, 1)])
 
     resetLibraryStorageState()
     const { store } = stubIndexedDb([])
@@ -297,7 +286,7 @@ describe('recovering games the fallback is still holding', () => {
    */
   it('ignores a fallback the store has since overtaken, and lets go of it', async () => {
     const { entries } = stubLocalStorage()
-    await saveLibraryGames([createLibraryGame('Stale', PGN, 1)])
+    await saveLibraryChanges([], [createLibraryGame('Stale', PGN, 1)])
 
     resetLibraryStorageState()
     stubIndexedDb([createLibraryGame('Newer', PGN, 5) as unknown as Row])
@@ -373,7 +362,7 @@ describe('optional Web Locks in fallback storage', () => {
   it('keeps existing games when requesting a lock throws synchronously', async () => {
     stubLocalStorage()
     const other = createLibraryGame('Existing game', PGN, 2, 'lock-other')
-    await saveLibraryGames([other])
+    await saveLibraryChanges([], [other])
     stubLocks({ request: () => { throw new DOMException('Blocked', 'SecurityError') } })
     await expect(saveLibraryChanges([other], [game, other])).resolves.toEqual([game, other])
     expect(await loadLibraryGames()).toEqual([game, other])

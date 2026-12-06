@@ -533,12 +533,6 @@ export function createLibraryBackupParts(games: LibraryGame[]): string[] {
   return parts
 }
 
-export function createLibraryBackup(games: LibraryGame[]): string {
-  const parts = createLibraryBackupParts(games)
-  if (parts.length > 1) throw new Error('This library needs a multipart backup. Use createLibraryBackupParts.')
-  return parts[0]
-}
-
 /** Skipped entries include malformed records, repeated IDs and the file cap. */
 export type LibraryBackupReadResult =
   | { ok: true; games: LibraryGame[]; skippedEntries: number }
@@ -562,12 +556,6 @@ export function readLibraryBackup(json: string, now = 0): LibraryBackupReadResul
   const games = normalizeLibraryGames(parsed.games, now)
   if (parsed.games.length > 0 && games.length === 0) return { ok: false, error: 'No saved games could be read from this library backup.' }
   return { ok: true, games, skippedEntries: parsed.games.length - games.length }
-}
-
-/** Storage/fuzz callers retain the non-throwing, empty-array fallback. */
-export function parseLibraryBackup(json: string, now = 0): LibraryGame[] {
-  const result = readLibraryBackup(json, now)
-  return result.ok ? result.games : []
 }
 
 /**

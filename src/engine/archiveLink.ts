@@ -51,9 +51,3 @@ export function hashCarriesArchiveLink(hash: string): boolean {
   const params = hashParams(hash)
   return Boolean(params && ARCHIVE_HASH_KEYS.some(key => params.has(key)))
 }
-
-export function buildArchiveLinkUrl({ source, username }: ArchiveLink, href: string): string {
-  const url = new URL(href)
-  url.hash = `${source}=${encodeURIComponent(username)}`
-  return url.toString()
-}

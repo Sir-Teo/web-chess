@@ -4,7 +4,6 @@ import {
   canUseSetupCastlingRight,
   createEmptyPositionSetup,
   createStartingPositionSetup,
-  hasSetupCastlingRight,
   normalizeCastlingRights,
   parsePositionSetupFen,
   positionSetupToFen,
@@ -103,7 +102,7 @@ describe('position setup helpers', () => {
     const withoutKingside = updateSetupCastlingRight(withBothWhite, 'K', false)
     const withCounters = updateSetupFullmove(updateSetupHalfmove(withoutKingside, 12.9), 41.7)
 
-    expect(hasSetupCastlingRight(withBothWhite, 'K')).toBe(true)
+    expect(positionSetupToFen(withBothWhite).split(' ')[2]).toBe('KQ')
     expect(positionSetupToFen(withCounters)).toBe('8/8/8/8/8/8/8/R3K2R w Q - 12 41')
   })
 
@@ -128,7 +127,6 @@ describe('position setup helpers', () => {
     const withoutWhiteKing = updateSetupSquare(startingPosition, 'e1' as Square, null)
 
     expect(canUseSetupCastlingRight(empty, 'K')).toBe(false)
-    expect(hasSetupCastlingRight(unavailable, 'K')).toBe(false)
     expect(positionSetupToFen(unavailable)).toBe('8/8/8/8/8/8/8/8 w - - 0 1')
     expect(positionSetupToFen(withoutKingsideRook)).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1 w Qkq - 0 1')
     expect(positionSetupToFen(withoutWhiteKing)).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQ1BNR w kq - 0 1')

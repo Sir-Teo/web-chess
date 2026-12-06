@@ -79,11 +79,9 @@ try {
  * on a cross-origin-isolated desktop with sixteen cores, the app ran the
  * engine on one thread and said nothing at all.
  *
- * Measured in the browser it was found in: without the bootstrap the worker
- * reports `worker sent an error! undefined:undefined: undefined`; with it,
- * `id name Stockfish 18 Lite WASM Multithreaded` and a full `uciok`. The
- * repo's own thread table puts the difference at 7.8M nodes against 55.3M in
- * the same 2000ms.
+ * Without the bootstrap the worker reports `worker sent an error!
+ * undefined:undefined: undefined`; with it, a multithreaded `id name` and a
+ * full `uciok`.
  */
 /**
  * The bootstrap a profile's worker is booted with. Exported so the rule above

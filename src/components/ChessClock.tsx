@@ -26,7 +26,6 @@ type Props = {
 const FAST_TICK_MS = 100
 const SLOW_TICK_MS = 250
 
-const SIDES: ClockSide[] = ['w', 'b']
 const SIDE_NAMES: Record<ClockSide, string> = { w: 'White', b: 'Black' }
 
 /**
@@ -121,4 +120,3 @@ export const ChessClock = memo(function ChessClock({ state, paused, orientation 
   )
 })
 
-export { SIDES as CLOCK_SIDES }

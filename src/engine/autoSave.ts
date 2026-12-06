@@ -12,7 +12,6 @@ import type { ClockSide, TimeControl } from './chessClock'
 
 export const AUTO_SAVED_GAME_KEY = 'webchess:auto-saved-game:v1'
 export const AUTO_SAVE_MAX_BYTES = 2 * 1024 * 1024
-export const AUTO_SAVE_MAX_LABEL = '2 MB'
 
 /**
  * A timed game's clock, as much of it as survives being closed.

@@ -3,7 +3,6 @@ import {
   MOVE_GLYPHS,
   annotateMove,
   glyphName,
-  isMoveGlyph,
   moveGlyphFor,
   positionGlyphsFor,
   withoutMoveNags,
@@ -27,12 +26,7 @@ describe('move glyphs', () => {
 
   it('offers the six judgements a picker needs, each with a name', () => {
     expect(MOVE_GLYPHS).toEqual(['!!', '!', '!?', '?!', '?', '??'])
-    for (const glyph of MOVE_GLYPHS) {
-      expect(isMoveGlyph(glyph)).toBe(true)
-      expect(glyphName(glyph)).not.toBe(glyph)
-    }
-    expect(isMoveGlyph('!!!')).toBe(false)
-    expect(isMoveGlyph(undefined)).toBe(false)
+    for (const glyph of MOVE_GLYPHS) expect(glyphName(glyph)).not.toBe(glyph)
   })
 })
 

@@ -1,10 +1,9 @@
 /**
  * One service worker doing two jobs: cross-origin isolation, and offline.
  *
- * This app used to register `coi-serviceworker`, whose whole purpose is to add
- * COOP/COEP to its own responses so the page becomes cross-origin isolated and
- * `SharedArrayBuffer` — and therefore multi-threaded Stockfish — is available
- * on a host that cannot send those headers. GitHub Pages is exactly that host.
+ * It adds COOP/COEP to its own responses so the page is cross-origin isolated
+ * and `SharedArrayBuffer` — and with it multi-threaded Stockfish — is available
+ * on a host that cannot send those headers, such as GitHub Pages.
  *
  * It also caches for offline use. Both jobs live in this one fetch handler: a
  * second worker at the same scope would replace this one and silently drop
@@ -136,8 +135,7 @@ self.addEventListener('message', (event) => {
 
 /**
  * The headers that make the page cross-origin isolated, copied onto a response.
- * An opaque response (status 0) has no readable headers and is passed through,
- * which is what coi-serviceworker does.
+ * An opaque response (status 0) has no readable headers and is passed through.
  */
 function withIsolationHeaders(response) {
   if (response.status === 0) return response;
@@ -337,8 +335,7 @@ async function respond(event) {
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
-  // coi-serviceworker's guard, kept: a cross-origin `only-if-cached` request
-  // cannot be served by a worker, and answering it throws.
+  // A worker cannot serve a cross-origin `only-if-cached` request; answering it throws.
   if (request.cache === 'only-if-cached' && request.mode !== 'same-origin') return;
 
   event.respondWith(respond(event));
