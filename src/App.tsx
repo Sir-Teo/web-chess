@@ -8,10 +8,7 @@ import { formatDiagnostics, serviceWorkerState, storageState } from './engine/di
 import { COACH_NOTE_LABELS, coachNotes as readCoachNotes, countCoachNotes, type CoachNote } from './engine/coachNotes'
 import { GradingMethod } from './components/GradingMethod'
 import { formatReviewSearch, summarizeReviewSearch } from './engine/reviewSearchSummary'
-import {
-  LICHESS_OAUTH_CHANNEL, LichessLoginError, exchangeLichessCode, lichessAuthorizeUrl, lichessRedirectUri,
-  pkceChallenge, randomUrlSafe, readCallbackMessage, revokeLichessToken,
-} from './engine/lichessOAuth'
+import { useLichessLogin } from './hooks/useLichessLogin'
 import { EngineDetails } from './components/EngineDetails'
 import { EngineConsoleOutput } from './components/EngineConsoleOutput'
 import { keepFocusedControlVisible, revealInViewport } from './components/keepFocusedControlVisible'
@@ -803,11 +800,6 @@ function App() {
   const [openingSpeeds, setOpeningSpeeds] = useState<OpeningSpeed[]>(persistedSettings.openingSpeeds)
   const [openingRatingPreset, setOpeningRatingPreset] = useState<OpeningRatingPresetId>(persistedSettings.openingRatingPreset)
   const [openingAuthToken, setOpeningAuthToken] = useState('')
-  // "Log in with Lichess": the popup's progress, the PKCE verifier it waits on
-  // (memory only), and the token it produced, to tell it from a pasted one.
-  const [lichessLogin, setLichessLogin] = useState<{ status: 'idle' | 'waiting'; error: string | null }>({ status: 'idle', error: null })
-  const lichessPendingRef = useRef<{ verifier: string; state: string; redirectUri: string } | null>(null)
-  const [lichessOAuthToken, setLichessOAuthToken] = useState<string | null>(null)
   const [reviewBookError, setReviewBookError] = useState<string | null>(null)
   const [reviewBookTerminalPly, setReviewBookTerminalPly] = useState<number | null>(null)
   const [showBoardArrows, setShowBoardArrows] = useState<boolean>(persistedSettings.showBoardArrows)
@@ -3309,69 +3301,9 @@ function App() {
     }
   }, [engineLabOutputLines])
 
-  const startLichessLogin = useCallback(() => {
-    // Opened inside the click, or the browser treats it as an unasked popup;
-    // the address follows once the challenge is hashed.
-    const popup = window.open('', 'webchess-lichess-login', 'popup,width=520,height=720')
-    if (!popup) {
-      setLichessLogin({ status: 'idle', error: 'The browser blocked the Lichess window. Allow pop-ups for this site, or paste an API token below.' })
-      return
-    }
-    const verifier = randomUrlSafe()
-    const state = randomUrlSafe(16)
-    const redirectUri = lichessRedirectUri(location.origin, import.meta.env.BASE_URL)
-    lichessPendingRef.current = { verifier, state, redirectUri }
-    setLichessLogin({ status: 'waiting', error: null })
-    pkceChallenge(verifier)
-      .then(challenge => { popup.location.href = lichessAuthorizeUrl({ redirectUri, challenge, state }) })
-      .catch(() => {
-        popup.close()
-        lichessPendingRef.current = null
-        // crypto.subtle exists only on HTTPS and localhost.
-        setLichessLogin({ status: 'idle', error: 'Logging in needs the secure (https://) address of this page. Paste an API token below instead.' })
-      })
-  }, [])
+  const { login: lichessLogin, oauthToken: lichessOAuthToken, start: startLichessLogin, cancel: cancelLichessLogin, logOut: logOutOfLichess } =
+    useLichessLogin({ onToken: setOpeningAuthToken, announce })
 
-  const cancelLichessLogin = useCallback(() => {
-    lichessPendingRef.current = null
-    setLichessLogin({ status: 'idle', error: null })
-  }, [])
-
-  const logOutOfLichess = useCallback(() => {
-    if (lichessOAuthToken) void revokeLichessToken(lichessOAuthToken)
-    setLichessOAuthToken(null)
-    setOpeningAuthToken('')
-    setLichessLogin({ status: 'idle', error: null })
-    announce('Logged out of Lichess')
-  }, [announce, lichessOAuthToken])
-
-  useEffect(() => {
-    if (lichessLogin.status !== 'waiting' || typeof BroadcastChannel === 'undefined') return
-    const channel = new BroadcastChannel(LICHESS_OAUTH_CHANNEL)
-    channel.onmessage = event => {
-      const message = readCallbackMessage(event.data)
-      const pending = lichessPendingRef.current
-      // Only the answer to this login: a stale or forged state is ignored.
-      if (!message || !pending || message.state !== pending.state) return
-      lichessPendingRef.current = null
-      if ('error' in message) {
-        setLichessLogin({ status: 'idle', error: message.error === 'access_denied' ? 'Lichess login cancelled.' : 'The Lichess login did not complete. Try again, or paste an API token below.' })
-        return
-      }
-      exchangeLichessCode({ code: message.code, verifier: pending.verifier, redirectUri: pending.redirectUri })
-        .then(token => {
-          setLichessOAuthToken(token)
-          setOpeningAuthToken(token)
-          setLichessLogin({ status: 'idle', error: null })
-          announce('Logged in with Lichess')
-        })
-        .catch(error => setLichessLogin({
-          status: 'idle',
-          error: error instanceof LichessLoginError ? error.message : 'The Lichess login did not complete.',
-        }))
-    }
-    return () => channel.close()
-  }, [announce, lichessLogin.status])
 
   const copyDiagnostics = useCallback(async () => {
     const text = formatDiagnostics({
