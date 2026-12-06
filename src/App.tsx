@@ -2836,7 +2836,14 @@ function App() {
         if (visibleBottom > visibleTop && scrollContainer.scrollHeight > scrollContainer.clientHeight
           && ['auto', 'scroll', 'hidden'].includes(style.overflowY)) {
           const field = token.getBoundingClientRect()
-          const delta = field.bottom > visibleBottom ? field.bottom - visibleBottom
+          // Leave the same 12px under the field as above the card: the bottom
+          // bar's resize grip overlaps the last 7px of this scroller, and a
+          // field revealed flush with the edge lost its lower edge to it. The
+          // extra room never scrolls a heading that fitted out of view; the
+          // field itself is always brought fully in.
+          const room = (openingIntel.querySelector('h3') ?? openingIntel).getBoundingClientRect().top - visibleTop
+          const delta = field.bottom + 12 > visibleBottom
+            ? Math.max(field.bottom - visibleBottom, Math.min(field.bottom + 12 - visibleBottom, room))
             : field.top < visibleTop ? field.top - visibleTop : 0
           scrollContainer.scrollBy({ top: delta, behavior: 'instant' })
           return
