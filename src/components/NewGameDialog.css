@@ -706,6 +706,13 @@
 }
 
 .difficulty-slider {
+    /* The tick row below tucks a few pixels under this box. Stacked above
+       it, the whole 36px slider takes presses; with nine ticks the middle
+       one sat right under the slider's centre and took its bottom edge.
+       Each tick keeps a 32px-tall target (measured at 320 and 375px), over
+       WCAG 2.2's 24px floor. */
+    position: relative;
+    z-index: 1;
     width: 100%;
     accent-color: var(--accent);
     min-height: 36px;
