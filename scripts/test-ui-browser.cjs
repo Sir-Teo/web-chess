@@ -5328,6 +5328,126 @@ async function checkImportAndReviewIsOnePress(browser) {
 }
 
 /**
+ * On a phone the Review tab pins a small copy of the board above its list.
+ *
+ * The December 2026 review measured the board 230px above the top of the
+ * screen while the reader stepped through costly moves. The first cut of the
+ * band then lost to the reveal every review press makes on a phone, which
+ * scrolled the full board back to the top and pushed the band, the stepper
+ * and the list off-screen again. Here a press in the list must leave the
+ * scroller where it is, the band must sit at its top showing the move pressed,
+ * and the row pressed must still be the thing under the finger.
+ */
+async function checkPinnedReviewBoardOnPhones(browser) {
+  for (const width of [375, 1280]) {
+    const context = await browser.newContext({ viewport: { width, height: width > 900 ? 900 : 812 }, reducedMotion: 'reduce' })
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const startFresh = page.getByRole('button', { name: /start fresh/i })
+      if (await startFresh.count()) await startFresh.first().click()
+      await page.getByRole('button', { name: 'Open PGN and FEN dialog' }).click()
+      const textarea = page.locator('.dialog-panel textarea').first()
+      await textarea.waitFor({ timeout: 10000 })
+      await textarea.fill('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 *')
+      await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      await page.waitForFunction(
+        () => /Evaluated12\/12/.test((document.querySelector('.accuracy-summary')?.textContent || '').replace(/\s+/g, '')),
+        null, { timeout: 30000 })
+      const band = page.getByTestId('pinned-review-board')
+      if (width > 900) {
+        assert(await band.count() === 0, 'the desktop layout, with the board beside the review, grew a second board')
+        console.log(`  pinned review board (${width}px): absent where the board is already in sight`)
+        continue
+      }
+      assert(await band.count() === 1, 'the phone review has no pinned board')
+      assert(await band.getAttribute('aria-hidden') === 'true', 'the pinned copy is exposed to assistive technology as a second board')
+
+      const row = page.locator('.review-move-list .review-move-row', { hasText: 'Nf6' })
+      await row.scrollIntoViewIfNeeded()
+      const scrollerTop = () => page.evaluate(() => document.querySelector('.main-container').scrollTop)
+      const layout = () => page.evaluate(() => ({
+        scrollTop: document.querySelector('.main-container').scrollTop,
+        rowTop: Math.round(document.querySelector('.review-move-list').getBoundingClientRect().top),
+        sticky: document.querySelector('[data-testid="pinned-review-board"]').className,
+        active: document.activeElement?.className,
+      }))
+      // The report can still be settling (a summary growing, an offer leaving)
+      // when the count reaches 12/12; measure once two readings agree.
+      let settled = JSON.stringify(await layout())
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        await page.waitForTimeout(300)
+        await row.scrollIntoViewIfNeeded()
+        const next = JSON.stringify(await layout())
+        if (next === settled) break
+        settled = next
+      }
+      const beforeLayout = await layout()
+      const before = await scrollerTop()
+      await row.click()
+      await page.waitForFunction(
+        () => document.querySelector('[data-testid="pinned-review-board"] .pinned-review-caption strong')?.textContent === '4... Nf6',
+        null, { timeout: 5000 })
+      // The reveal retries for 1.2s after a press; wait them out.
+      await page.waitForTimeout(1400)
+      const after = await scrollerTop()
+      const geometry = await page.evaluate(() => {
+        const scroller = document.querySelector('.main-container').getBoundingClientRect()
+        const pinned = document.querySelector('[data-testid="pinned-review-board"]').getBoundingClientRect()
+        const pressed = document.querySelector('.review-move-list .review-move-row[aria-current="true"]')
+        const box = pressed.getBoundingClientRect()
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+        return {
+          scrollerTop: Math.round(scroller.top), bandTop: Math.round(pinned.top), bandBottom: Math.round(pinned.bottom),
+          rowTop: Math.round(box.top), rowHit: Boolean(hit && pressed.contains(hit)),
+          board: document.querySelector('[data-testid="pinned-review-board"] .pinned-review-grid').getBoundingClientRect().width,
+        }
+      })
+      assert(Math.abs(after - before) <= 2, `a press in the review list scrolled the phone from ${before} to ${after}: ${JSON.stringify({ beforeLayout, after: await layout() })}`)
+      assert(Math.abs(geometry.bandTop - geometry.scrollerTop) <= 1, `the pinned board is not at the top of the scroller: ${JSON.stringify(geometry)}`)
+      assert(geometry.rowTop >= geometry.bandBottom && geometry.rowHit, `the pressed row ended up under the pinned board: ${JSON.stringify(geometry)}`)
+      assert(geometry.board >= 100, `the pinned board is too small to read: ${JSON.stringify(geometry)}`)
+      const drawn = await page.evaluate(() => ({
+        pinned: document.querySelectorAll('[data-testid="pinned-review-board"] .pinned-review-square svg').length,
+        board: document.querySelectorAll('[id^="chessboard-square-"] [data-piece]').length,
+      }))
+      assert(drawn.pinned === drawn.board && drawn.board > 0, `the pinned board draws different pieces from the board: ${JSON.stringify(drawn)}`)
+
+      // The band's height may not follow the move: when it did, a pill that
+      // wrapped at 200% text moved the list under the reader's finger.
+      for (const scale of [1, 2]) {
+        await page.evaluate(scale => { document.documentElement.style.fontSize = `${scale * 16}px` }, scale)
+        const heights = []
+        for (const name of ['Go to first position', 'Go to next move', 'Go to last position']) {
+          await page.getByRole('button', { name, exact: true }).click()
+          await page.waitForTimeout(150)
+          heights.push(Math.round(await band.evaluate(el => el.getBoundingClientRect().height)))
+        }
+        assert(heights.every(height => height === heights[0]), `the pinned board changes height from move to move at ${scale}x text: ${heights.join(', ')}`)
+        const painted = await page.evaluate(() => ({
+          pinned: [...document.querySelectorAll('[data-testid="pinned-review-board"] .pinned-review-square svg')]
+            .filter(svg => svg.getBoundingClientRect().width > 4).length,
+          board: document.querySelectorAll('[id^="chessboard-square-"] [data-piece]').length,
+        }))
+        assert(painted.pinned === painted.board, `the pinned board lost pieces at ${scale}x text: ${JSON.stringify(painted)}`)
+      }
+      await page.evaluate(() => { document.documentElement.style.fontSize = '' })
+
+      // Only the Review tab has it; the Analyze tab sits under the real board.
+      await page.locator('.analysis-tab-btn', { hasText: 'Analyze' }).click()
+      assert(await band.count() === 0, 'the pinned board followed the reader out of the Review tab')
+      assert(errors.length === 0, `pinned review board errors: ${errors.join('; ')}`)
+      console.log(`  pinned review board (${width}px): a list press keeps the scroller still, the band at its top names the move, the row stays under the finger, and it leaves with the tab`)
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
  * The offer to review this game belongs to the game on the board.
  *
  * "Review this game" is the one-press route to the thing most games are
@@ -24209,6 +24329,7 @@ async function main() {
       'navigation-clock': checkNavigationKeepsTheClockHonest,
       'review-offer': checkTheReviewOfferFollowsTheGame,
       'import-and-review': checkImportAndReviewIsOnePress,
+      'pinned-review': checkPinnedReviewBoardOnPhones,
       'archive-link': checkArchiveLinksFillTheImport,
       learner: checkLearnerLevelIsWeakerThanBeginner,
       'nudge': checkBlunderIsPointedOut,
@@ -25009,6 +25130,7 @@ async function main() {
     await checkReviewReportHoldsStill(browser)
     await checkTheReviewOfferFollowsTheGame(browser)
     await checkImportAndReviewIsOnePress(browser)
+    await checkPinnedReviewBoardOnPhones(browser)
     await checkArchiveLinksFillTheImport(browser)
     await checkLearnerLevelIsWeakerThanBeginner(browser)
     await checkPracticeOwnsTheBoard(browser)

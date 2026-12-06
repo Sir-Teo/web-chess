@@ -277,6 +277,17 @@ given, and the app answering the reader who touches it.
   walk it: the report is scored from the evaluations the review pass itself
   produced, so "Mistake 3 of 11" is still out of eleven by the time you reach
   the last one.
+- **The position stays in sight on a phone**: on a phone the board sits above
+  the review, so stepping through the list used to mean scrolling back up to
+  the board after every press. The Review tab now pins a small copy of the
+  position to the top of the screen, with the move that led there, its grade
+  and, when the stepper has landed before a costly move, that move as
+  **Next**. Pressing a row or a stepper button then leaves the list where it
+  is instead of scrolling the full board back into view. The copy is a
+  picture: screen readers keep the real board and the move list. It pins only
+  while it takes no more than 45% of the scrolling area, so at 200% text on a
+  small phone it heads the tab unpinned and presses reveal the board as
+  before.
 - **A review that holds still**: Each run captures its engine and limits and
   keeps its own evaluations. It reuses sufficient readings only from the same
   engine profile, build and worker name. Grades, critical moments and Review

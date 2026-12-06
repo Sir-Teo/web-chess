@@ -3,6 +3,7 @@ import { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo
 import { flushSync } from 'react-dom'
 import type { PieceDropHandlerArgs } from 'react-chessboard'
 import { BoardCanvas } from './components/BoardCanvas'
+import { PinnedReviewBoard } from './components/PinnedReviewBoard'
 import { EngineDetails } from './components/EngineDetails'
 import { EngineConsoleOutput } from './components/EngineConsoleOutput'
 import { keepFocusedControlVisible, revealInViewport } from './components/keepFocusedControlVisible'
@@ -65,7 +66,7 @@ import { libraryStorageIsDurable } from './engine/gameLibraryStorage'
 import { narrativeTagToneClass, narrativeTags } from './engine/narrativeTags'
 import type { ReviewPhaseFilter } from './engine/analysis'
 import { reviewImpactLabel } from './engine/reviewImpact'
-import { reviewFaultPosition, reviewFaults, stepToReviewFault } from './engine/reviewNavigation'
+import { isReviewFault, reviewFaultPosition, reviewFaults, stepToReviewFault } from './engine/reviewNavigation'
 import { normalizeSpinOptionInput } from './engine/options'
 import { topArrowColor } from './engine/arrowColors'
 import { bestMoveLabel, moveNumberPrefix, ponderMoveLabel } from './engine/moveLabels'
@@ -511,6 +512,9 @@ function loadSharedFenFromUrl(): string | null {
   const validation = validateFenForAnalysis(sharedFen)
   return validation.ok ? validation.fen : null
 }
+
+/** The most of a phone's scroller the pinned review board may cover. */
+const PINNED_REVIEW_BOARD_MAX_SHARE = 0.45
 
 function App() {
   // ── Chess game instance ──────────────────────────────
@@ -3672,6 +3676,42 @@ function App() {
     () => reviewFaultPosition(reportedReviewRows, boardNodeIndex),
     [boardNodeIndex, reportedReviewRows],
   )
+  // The review row for the move that led to the board's position, when the
+  // board is on the reviewed line; for the phone's pinned review board.
+  const pinnedReviewIndex = reviewLineNodes.findIndex(node => node.id === currentPathNodes[boardNodeIndex]?.id)
+  const pinnedReviewRow = pinnedReviewIndex > 0 ? reviewRows[pinnedReviewIndex - 1] : undefined
+  // The stepper lands *before* a costly move, so the move that led here is
+  // usually a good one; the costly move itself is the reply about to be shown.
+  const pinnedNextRow = pinnedReviewIndex >= 0 ? reviewRows[pinnedReviewIndex] : undefined
+  const pinnedNextFault = pinnedNextRow && isReviewFault(pinnedNextRow) ? pinnedNextRow : undefined
+  const reviewMoveLabel = (row: ReviewRow) => `${row.moveNumber}${row.sideToMove === 'w' ? '.' : '...'} ${row.san}`
+  const pinnedReviewMove = pinnedReviewRow ? reviewMoveLabel(pinnedReviewRow) : null
+  // On a phone the Review tab pins a small copy of the board above its list
+  // while there is a review to read. Stepping through that list used to
+  // scroll the full board to the top, which pushed the stepper and the list
+  // off-screen after every press; the pinned copy already shows the position.
+  const pinnedReviewBoardShown = isMobileLayout && workspaceMode === 'analysis' && analysisTab === 'review' && reviewRows.length > 0
+  // It pins only while it leaves most of the scroller to the review. At 200%
+  // text a 375x812 phone has a 330px scroller and the band is 230px of it:
+  // pinned, it covered the control the reader had just tabbed to. Unpinned it
+  // still heads the tab, and review presses reveal the real board as before.
+  const pinnedReviewBoardRef = useRef<HTMLDivElement>(null)
+  const [pinnedReviewBoardSticks, setPinnedReviewBoardSticks] = useState(true)
+  useLayoutEffect(() => {
+    const band = pinnedReviewBoardRef.current
+    const scroller = mainContainerRef.current
+    if (!pinnedReviewBoardShown || !band || !scroller) return
+    const measure = () => setPinnedReviewBoardSticks(band.offsetHeight <= scroller.clientHeight * PINNED_REVIEW_BOARD_MAX_SHARE)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(band)
+    observer.observe(scroller)
+    return () => observer.disconnect()
+  }, [pinnedReviewBoardShown])
+  const pinnedReviewBoardPinned = pinnedReviewBoardShown && pinnedReviewBoardSticks
+  const pinnedReviewBoardShownRef = useRef(pinnedReviewBoardPinned)
+  pinnedReviewBoardShownRef.current = pinnedReviewBoardPinned
   const goToReviewFault = useCallback((direction: 1 | -1) => {
     const tree = gameTreeRef.current
     const target = stepToReviewFault(reviewRowsRef.current, tree.currentPath().length - 1, direction)
@@ -3681,9 +3721,10 @@ function App() {
     setReviewPractice(null)
     navigateAndPonder(tree.navigateTo(beforeNode.id))
     // The stacked layout puts the board above this panel; jumping to a mistake
-    // that stays off-screen is a jump the reader cannot see. The setter rather
-    // than `requestBoardReveal`, which is declared further down.
-    setBoardRevealTick(tick => tick + 1)
+    // that stays off-screen is a jump the reader cannot see, unless the pinned
+    // copy is showing it. The setter rather than `requestBoardReveal`, which
+    // is declared further down.
+    if (!pinnedReviewBoardShownRef.current) setBoardRevealTick(tick => tick + 1)
   }, [navigateAndPonder])
   /**
    * The move list's empty state has two quite different causes and used to give
@@ -6831,7 +6872,7 @@ function App() {
   const navigateReviewNode = useCallback((node: GameNode) => {
     setReviewPractice(null)
     navigateAndPonder(gameTreeRef.current.navigateTo(node.id))
-    requestBoardReveal()
+    if (!pinnedReviewBoardShownRef.current) requestBoardReveal()
   }, [navigateAndPonder, requestBoardReveal])
 
   const startReviewPractice = useCallback((
@@ -9775,6 +9816,20 @@ function App() {
 
               {workspaceMode === 'analysis' && analysisTab === 'review' && (
                 <>
+                  {pinnedReviewBoardShown && (
+                    <PinnedReviewBoard
+                      ref={pinnedReviewBoardRef}
+                      sticky={pinnedReviewBoardSticks}
+                      fen={fen}
+                      orientation={orientation}
+                      lastMove={currentBoardMove}
+                      theme={boardTheme}
+                      moveLabel={pinnedReviewMove}
+                      quality={pinnedReviewRow?.quality ?? null}
+                      nextMoveLabel={pinnedNextFault ? reviewMoveLabel(pinnedNextFault) : null}
+                      nextQuality={pinnedNextFault?.quality ?? null}
+                    />
+                  )}
                   <div className="inline-actions">
                     <button
                       type="button"
@@ -10056,7 +10111,7 @@ function App() {
                                   // Same list, same layout, same reason as the
                                   // review list above: the position it moves to
                                   // is above the panel it was pressed in.
-                                  requestBoardReveal()
+                                  if (!pinnedReviewBoardPinned) requestBoardReveal()
                                 }}
                               >
                                 <span className="critical-moment-move">
