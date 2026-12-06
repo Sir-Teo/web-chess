@@ -5670,7 +5670,9 @@ function App() {
     if (revealCandidate) {
       // The header can fill the viewport with enlarged text. Land beside Stop
       // and the results, rather than leaving the new search below the fold.
-      const target = analysisPanelRef.current?.querySelector<HTMLButtonElement>('.analysis-actions .btn-primary')
+      // Find the button by its own class: it is not primary once a search
+      // starts, which is exactly when this reveal runs.
+      const target = analysisPanelRef.current?.querySelector<HTMLButtonElement>('.analysis-actions .analyze-position-btn')
       if (!target) return
       target.focus({ preventScroll: true })
       const reveal = () => {
