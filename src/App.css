@@ -2694,6 +2694,11 @@ button.tablebase-move-row {
   color: var(--text-muted);
 }
 
+/* Log in with Lichess heads the card's sign-in; the token field is the fallback. */
+.opening-token-meta.lichess-login-row {
+  margin: 0 0 0.5rem;
+}
+
 .opening-token-meta a {
   color: var(--info);
   text-decoration: none;

@@ -5329,6 +5329,91 @@ async function checkImportAndReviewIsOnePress(browser) {
 }
 
 /**
+ * "Log in with Lichess" signs the opening explorer's requests without a pasted
+ * token. Lichess's consent page is routed to send the popup straight back with
+ * a code; the token endpoint and the explorer are answered in the page. The
+ * verifier sent to the token endpoint must hash to the challenge the consent
+ * page was given, the explorer must be asked with the new token, and Log out
+ * must revoke it and leave no token behind.
+ */
+async function checkLichessLogin(browser) {
+  const { createHash } = require('node:crypto')
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  let authorize = null
+  await context.route('https://lichess.org/oauth?**', route => {
+    authorize = new URL(route.request().url())
+    const back = new URL(authorize.searchParams.get('redirect_uri'))
+    back.searchParams.set('code', 'fixture-code')
+    back.searchParams.set('state', authorize.searchParams.get('state'))
+    return route.fulfill({ contentType: 'text/html', body: `<!doctype html><script>location.replace(${JSON.stringify(back.toString())})</script>` })
+  })
+  try {
+    await page.addInitScript(fakeEngineScript())
+    await page.addInitScript(() => {
+      window.__oauthLog = []
+      const previous = window.fetch.bind(window)
+      window.fetch = async (input, init = {}) => {
+        const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href)
+        const headers = new Headers(init.headers || {})
+        if (url.hostname === 'lichess.org' && url.pathname === '/api/token') {
+          window.__oauthLog.push({ method: init.method, body: String(init.body || ''), auth: headers.get('Authorization') })
+          return init.method === 'DELETE'
+            ? new Response(null, { status: 204 })
+            : new Response(JSON.stringify({ token_type: 'Bearer', access_token: 'lio_fixture', expires_in: 31536000 }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        if (url.hostname === 'explorer.lichess.org') {
+          window.__oauthLog.push({ explorer: url.pathname, auth: headers.get('Authorization') })
+          return new Response(JSON.stringify({
+            white: 100, draws: 10, black: 20, opening: { eco: 'B00', name: 'Login probe' },
+            moves: [{ uci: 'e2e4', san: 'e4', white: 100, draws: 10, black: 20, averageRating: 2400 }], topGames: [], recentGames: [],
+          }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        return previous(input, init)
+      }
+      localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({
+        workspaceMode: 'analysis', analysisExperience: 'pro', analysisTab: 'analyze', engineProfile: 'lite-single-local', openingSource: 'lichess',
+      }))
+    })
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    const startFresh = page.getByRole('button', { name: /start fresh/i })
+    if (await startFresh.count()) await startFresh.first().click()
+    const card = page.locator('.opening-intel-card')
+    const [popup] = await Promise.all([
+      context.waitForEvent('page'),
+      card.getByRole('button', { name: 'Log in with Lichess', exact: true }).click(),
+    ])
+    await card.getByTestId('lichess-login-status').waitFor({ timeout: 15000 })
+    await popup.waitForEvent('close', { timeout: 5000 }).catch(() => {})
+    assert(authorize, 'the popup never reached the Lichess consent page')
+    const params = Object.fromEntries(authorize.searchParams)
+    assert(params.response_type === 'code' && params.code_challenge_method === 'S256' && params.client_id && !params.scope
+      && params.redirect_uri.endsWith('/web-chess/lichess-callback.html'), `the consent request is not a scopeless PKCE code request: ${JSON.stringify(params)}`)
+    const log = await page.evaluate(() => window.__oauthLog)
+    const exchange = log.find(entry => entry.method === 'POST')
+    assert(exchange, `the code was never exchanged: ${JSON.stringify(log)}`)
+    const form = Object.fromEntries(new URLSearchParams(exchange.body))
+    const hashed = createHash('sha256').update(form.code_verifier || '').digest('base64url')
+    assert(form.code === 'fixture-code' && form.grant_type === 'authorization_code' && hashed === params.code_challenge
+      && form.redirect_uri === params.redirect_uri, `the exchange does not match the consent request: ${JSON.stringify({ form, challenge: params.code_challenge, hashed })}`)
+    await page.waitForFunction(() => window.__oauthLog.some(entry => entry.explorer && entry.auth === 'Bearer lio_fixture'), null, { timeout: 10000 })
+    assert(await card.getByLabel('Lichess API token', { exact: true }).inputValue() === 'lio_fixture', 'the token field does not hold the login token')
+    assert(!await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes('lio_fixture')), 'the login token was saved to storage')
+
+    await card.getByRole('button', { name: 'Log out', exact: true }).click()
+    await page.waitForFunction(() => window.__oauthLog.some(entry => entry.method === 'DELETE' && entry.auth === 'Bearer lio_fixture'))
+    assert(await card.getByLabel('Lichess API token', { exact: true }).inputValue() === '', 'Log out left the token in place')
+    assert(await card.getByRole('button', { name: 'Log in with Lichess', exact: true }).count() === 1, 'Log out did not offer the login again')
+    assert(errors.length === 0, `Lichess login errors: ${errors.join('; ')}`)
+    console.log('  lichess login: scopeless PKCE popup, verifier matches the challenge, explorer asked with the token, nothing stored, Log out revokes')
+  } finally {
+    await context.close()
+  }
+}
+
+/**
  * Coach view's Brilliant, Great and Miss, and the published method beside
  * them. The fake engine is scripted move by move through the Opera game, past
  * the opening table so Book cannot stand in for Best: 10...cxb5 is a blunder
@@ -24471,6 +24556,7 @@ async function main() {
       'pinned-review': checkPinnedReviewBoardOnPhones,
       diagnostics: checkCopyDiagnostics,
       'coach-notes': checkCoachNotes,
+      'lichess-login': checkLichessLogin,
       'archive-link': checkArchiveLinksFillTheImport,
       learner: checkLearnerLevelIsWeakerThanBeginner,
       'nudge': checkBlunderIsPointedOut,
@@ -25274,6 +25360,7 @@ async function main() {
     await checkPinnedReviewBoardOnPhones(browser)
     await checkCopyDiagnostics(browser)
     await checkCoachNotes(browser)
+    await checkLichessLogin(browser)
     await checkArchiveLinksFillTheImport(browser)
     await checkLearnerLevelIsWeakerThanBeginner(browser)
     await checkPracticeOwnsTheBoard(browser)

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Web Chess · Lichess login</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem; color: #e4e4e7; background: #0b0f14; }
+  </style>
+</head>
+<body>
+  <p id="message">Finishing the Lichess login…</p>
+  <script>
+    // Lichess sends the login popup back here. This page only relays the code
+    // and state to the Web Chess tab that opened it, which holds the PKCE
+    // verifier and does the exchange; see src/engine/lichessOAuth.ts.
+    (function () {
+      var params = new URLSearchParams(location.search)
+      var state = params.get('state')
+      var code = params.get('code')
+      var message = code
+        ? { type: 'lichess-oauth', code: code, state: state }
+        : { type: 'lichess-oauth', error: params.get('error_description') || params.get('error') || 'cancelled', state: state }
+      var text = document.getElementById('message')
+      try {
+        var channel = new BroadcastChannel('webchess-lichess-oauth')
+        channel.postMessage(message)
+        channel.close()
+      } catch (error) {
+        text.textContent = 'This browser could not pass the login back to Web Chess. Close this window and paste an API token instead.'
+        return
+      }
+      // Drop the code from the address bar and history before anything else.
+      history.replaceState(null, '', location.pathname)
+      text.textContent = code ? 'Logged in. You can close this window.' : 'Login cancelled. You can close this window.'
+      setTimeout(function () { window.close() }, 150)
+    })()
+  </script>
+</body>
+</html>

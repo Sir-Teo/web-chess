@@ -715,7 +715,17 @@ The bundled Stockfish engine assets in `public/engine` are GPL-3.0 licensed. See
 
 ## Opening Explorer
 
-The Lichess Opening Explorer endpoints require API authentication. Create a personal token at <https://lichess.org/account/oauth/token/create?> with no scopes, then paste it into the app's session-only token field when using Masters/Lichess book stats. Local ECO opening names continue to work offline from `src/assets/eco.json`.
+The Lichess Opening Explorer endpoints require API authentication. In Opening
+Intel, **Log in with Lichess** opens Lichess's own consent page in a popup and
+signs the explorer's requests for the session: OAuth 2 with PKCE and no
+scopes, which Lichess accepts from any site without registering it.
+`public/lichess-callback.html` only relays the code back to the tab that holds
+the verifier; the token lives in memory and is never saved, and **Log out**
+revokes it. Logging in needs the page's `https://` address, because browsers
+offer the hashing it relies on only to secure pages. Pasting a personal token
+created at <https://lichess.org/account/oauth/token/create?> (no scopes) still
+works. Local ECO opening names continue to work offline from
+`src/assets/eco.json`.
 
 ## Getting Started
 
