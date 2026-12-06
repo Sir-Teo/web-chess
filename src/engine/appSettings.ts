@@ -11,15 +11,8 @@ import { ANALYSIS_SETTINGS_STORAGE_KEY } from '../storageKeys'
  * Everything the app remembers between visits, and the rules for reading it
  * back.
  *
- * This lived in `App.tsx`, which the architecture doc names as the trap:
- * "Treat 'I am changing a pure helper in App.tsx' as the moment to extract it."
- * Three settings were added to it in one session -- move sounds, the time
- * control, the board theme -- each editing sixty lines of normalisation that
- * nothing exercised. The normalisation is the whole point of the function: it
- * is what stands between a corrupted or hand-edited store and the UI, and it
- * had no test at all.
- *
- * Every reader here follows the storage invariant: bad data produces the
+ * The normalisation is the point: it is what stands between a corrupted or
+ * hand-edited store and the UI. Every reader here follows the storage invariant: bad data produces the
  * default, never an exception and never a value out of range.
  */
 

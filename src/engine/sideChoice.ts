@@ -1,10 +1,9 @@
 /**
  * Which colour to play against the engine, including "whichever".
  *
- * The dialog offered White or Black and nothing else, so the default was White
- * every game — and a player who only ever has the first move never practises
- * the half of chess that starts a tempo down. Every other board offers the
- * third option; this one did not.
+ * Without the third option the default is White every game, and a player who
+ * only ever has the first move never practises the half of chess that starts a
+ * tempo down.
  *
  * Kept out of the dialog because the resolution is the only part with a
  * decision in it, and a function that reaches for `Math.random()` internally is

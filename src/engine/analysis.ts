@@ -586,13 +586,9 @@ export function engineLineToSnapshot(
  * optimisation. Auto-save debounces on a snapshot that depends on the
  * evaluations; if this returned a fresh Map for every `info` line the engine
  * emits, the identity would churn several times a second and the save would
- * never settle long enough to fire. That was investigated once already, when a
- * reported "auto-save starves during analysis" turned out to be wrong for
- * exactly this reason -- so the property is worth a test rather than a comment.
- *
- * Both writers -- the engine's own lines and a cloud evaluation -- had their own
- * copy of these nine lines. One of them being "simplified" to always return a
- * new Map is a single-line change with a symptom nobody would connect to it.
+ * never settle long enough to fire. A test pins it: "simplifying" this to
+ * always return a new Map is a one-line change with a symptom nobody would
+ * connect to it.
  */
 export function recordEvaluation(
   evaluations: Map<string, EvalSnapshot>,

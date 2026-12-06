@@ -57,8 +57,8 @@ function formatMoveChoices(moves: Move[]): string {
  *
  * With two knights on b1 and f3, `Nd2` is a legal move for either and SAN
  * requires saying which. The strict parser refuses it -- guessing would play a
- * move the reader did not choose -- and the field then said "That move is not
- * legal here", about a move that is. This names the choices instead.
+ * move the reader did not choose -- so this names the choices rather than
+ * calling a legal move illegal.
  */
 export function moveEntryExplanation(fen: string, input: string): string | null {
   const token = normalizeMoveEntry(input)

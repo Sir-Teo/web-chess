@@ -15,10 +15,8 @@ import type { ReviewLabel, ReviewRow } from './analysis'
  *
  * The count can drop while you step, and that is the review working rather
  * than this failing. Landing on a fault runs a deeper search of the position
- * it was played from, and a deeper reading can exonerate the move: measured on
- * Carlsen-Grischuk, stepping back to 17...Qc2 re-graded it from Inaccuracy to
- * Good and took the game from two faults to one. Critical Moments has always
- * behaved this way; the counter here is the first thing to make it visible.
+ * it was played from, and a deeper reading can exonerate the move. Critical
+ * Moments behaves the same way.
  */
 
 /** The grades worth going back to. Book, Best, Excellent and Good are not faults. */

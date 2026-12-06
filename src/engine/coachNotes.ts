@@ -4,9 +4,8 @@ import type { ReviewLabel, ReviewRow } from './analysis'
 /**
  * Coach view's notes on a reviewed move: Brilliant, Great and Miss.
  *
- * Readers arrive from Chess.com expecting these words, and the review found
- * their absence was the most common complaint about free reviewers. Chess.com
- * does not publish exactly how it assigns them; these are published, in the
+ * Readers arrive from Chess.com expecting these words. Chess.com does not
+ * publish exactly how it assigns them; these are published, in the
  * app and in docs/grading.md, and simple enough to check by hand. They are a
  * note *beside* the grade, never instead of it: the seven grades, the counts
  * and the accuracy are the same in either view, and Pro view shows no notes.

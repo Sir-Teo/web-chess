@@ -58,13 +58,10 @@ export type FetchArchiveOptions = {
 /**
  * How long one request may take before the panel gives up on it.
  *
- * The engine has had a startup timeout for a long time -- "did not finish
- * starting. Check your connection or reload to retry" -- and the network calls
- * beside it had none. A host that accepts a connection and then says nothing
- * leaves "Fetching…" on screen for as long as the reader is willing to look at
- * it, and the only way out is dismissing the whole dialog, which takes whatever
- * else was typed into it. Twenty seconds is far longer than a good answer and
- * far shorter than forever.
+ * Without one, a host that accepts a connection and then says nothing leaves
+ * "Fetching…" on screen indefinitely, and the only way out is dismissing the
+ * whole dialog, which takes whatever else was typed into it. Twenty seconds is
+ * far longer than a good answer and far shorter than forever.
  */
 export const ARCHIVE_REQUEST_TIMEOUT_MS = 20_000
 

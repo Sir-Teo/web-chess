@@ -1,11 +1,10 @@
 /**
  * Deciding what a game review needs to search, before anything is dispatched.
  *
- * This lived inside `startBatchReview` in the component, which meant the rule
- * that decides how much work a review does — and what its progress bar starts
- * at — could not be exercised without mounting the app. It is the sibling of
- * `importSweep`, which already owns the target type and the same kind of
- * planning for a freshly imported game.
+ * Kept out of the component so the rule that decides how much work a review
+ * does — and what its progress bar starts at — can be tested without mounting
+ * the app. It is the sibling of `importSweep`, which owns the target type and
+ * the same kind of planning for a freshly imported game.
  *
  * Nothing here talks to an engine. It answers one question: given a line, what
  * is already known well enough, and what is left to look at.

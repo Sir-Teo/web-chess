@@ -1,13 +1,9 @@
 /**
  * What a reader pasted, when it is not what the box asked for.
  *
- * Both import boxes answered a wrong paste by describing the thing the reader
- * did not paste -- the PGN box replied "Check the move text, headers, and move
- * numbers" to a position, and the FEN box "Check piece placement, side to
- * move, castling rights, and counters" to a game. Each sent them hunting for a
- * fault in the one thing they got right.
- *
- * These say which of the things it is instead. They are deliberately shallow:
+ * A generic parse error describes the thing the reader did not paste and sends
+ * them hunting for a fault in the one thing they got right, so these say which
+ * of the things it is instead. They are deliberately shallow:
  * telling a FEN from a game from a link needs no parser, and a broken FEN is
  * still the FEN the reader meant. Validity is the other validator's job.
  *
@@ -19,11 +15,8 @@
  * Whether what was pasted is a position rather than a game.
  *
  * A FEN in the PGN box is the commonest wrong paste there is -- a position is
- * the thing chess sites hand you to copy -- and the parser's answer to it was
- * "Failed to parse PGN. Check the move text, headers, and move numbers", which
- * describes a game the reader did not paste and sends them looking for a fault
- * in the one thing they got right. The dialog they are standing in has a FEN
- * tab two rows above the box.
+ * the thing chess sites hand you to copy -- and the dialog it lands in has a
+ * FEN tab two rows above the box.
  *
  * Shape, not validity: a FEN with nine ranks or a bad castling field is still
  * a FEN the reader meant, and "that is a FEN" is the useful half of the answer

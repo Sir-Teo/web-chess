@@ -32,8 +32,8 @@ const PAYLOAD_SEPARATOR = '|'
  * Bounded *before* decoding, which is the thing the FEN share deliberately does
  * not need: that one rejects on the rank count before doing any real work,
  * while this base64-decodes and then replays every move on a real board. The
- * limit is xiangqi's, and it is generous — 8,000 characters is about 1,300
- * plies, an order of magnitude past the longest game ever played.
+ * limit is generous — 8,000 characters is about 1,300 plies, an order of
+ * magnitude past the longest game ever played.
  */
 export const MAX_SHARED_GAME_CHARS = 8_000
 

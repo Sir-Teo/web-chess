@@ -9,9 +9,8 @@
  * A search box reads text the app did not write, and the obvious slip is a
  * paste into the wrong field: a PGN into the filter instead of the importer.
  * Every term has to match, so the work is terms x haystack x games — a 380KB
- * paste is 60,000 terms scanned against every saved game, which measured 900ms
- * against a single haystack in web-xiangqi and freezes the tab for a full
- * library. Nothing narrows a search past a handful of terms anyway.
+ * paste is 60,000 terms scanned against every saved game, enough to freeze the
+ * tab. Nothing narrows a search past a handful of terms anyway.
  *
  * Truncating rather than rejecting keeps a real query working and makes a
  * pasted game return nothing, immediately, which is what it should do.
