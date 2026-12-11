@@ -1,4 +1,4 @@
-import { Chess, type Square } from 'chess.js'
+import { Chess, type Move, type Square } from 'chess.js'
 import type { ReviewLabel, ReviewRow } from './analysis'
 
 /**
@@ -13,7 +13,9 @@ import type { ReviewLabel, ReviewRow } from './analysis'
  * - **Brilliant**: the engine's own move (graded Best), which offers material:
  *   the opponent can take at least two points more than the move itself took
  *   (a knight for a pawn, the exchange), counted one capture deep, and the
- *   mover is still at least even afterwards.
+ *   mover is still at least even afterwards. Only what the move newly
+ *   offers counts: a piece that was already hanging before it is not
+ *   offered by it, and a pawn that has just promoted is still worth a pawn.
  * - **Great**: the engine's own move, straight after the opponent's mistake or
  *   blunder: the reply that punishes it.
  * - **Miss**: an inaccuracy or worse, straight after the opponent's mistake or
@@ -52,7 +54,6 @@ const backed = (row: ReviewRow | undefined): row is ReviewRow =>
  */
 const CACHE_LIMIT = 2048
 const offerCache = new Map<string, number>()
-const capturedCache = new Map<string, number>()
 
 function remember(cache: Map<string, number>, key: string, compute: () => number): number {
   const known = cache.get(key)
@@ -67,55 +68,96 @@ function remember(cache: Map<string, number>, key: string, compute: () => number
 }
 
 /**
- * How many points the move just played offers the opponent, net of what it
- * took itself: the best single capture the opponent has, counting a recapture
- * on the same square, minus the value of anything the move captured.
- * Zero or less is not an offer. A position that is already over offers nothing.
+ * How many points the move `uci`, played from `fenBefore`, newly offers the
+ * opponent, net of what it took itself. Zero or less is not an offer, and
+ * neither is anything in a finished game or a position that cannot be read.
+ *
+ * For each of the mover's pieces, the opponent's best single capture of it
+ * (less the capturing piece, if the mover can take back on that square) is
+ * compared with what the opponent could already have won from that piece
+ * had the mover passed instead. The move offers the largest increase. So a
+ * king stepping out of a fork that was winning a rook anyway offers nothing,
+ * where counting every capture after the move called it a rook sacrifice.
+ *
+ * A piece that has just promoted counts as the pawn it was a move ago: losing
+ * the new queen gives up a pawn, not nine points, so `e8=Q Rxe8 Rxe8`, which
+ * wins a rook for a pawn, is not a sacrifice.
  */
-export function materialOffered(fenAfter: string, capturedByMove: number): number {
-  return remember(offerCache, fenAfter, () => bestCapture(fenAfter)) - capturedByMove
+export function materialOffered(fenBefore: string, uci: string): number {
+  return remember(offerCache, `${fenBefore}|${uci}`, () => readOffer(fenBefore, uci))
 }
 
-function bestCapture(fenAfter: string): number {
+function readOffer(fenBefore: string, uci: string): number {
   let chess: Chess
+  let played: Move
   try {
-    chess = new Chess(fenAfter)
+    chess = new Chess(fenBefore)
+    played = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] })
   } catch {
     return 0
   }
   if (chess.isGameOver()) return 0
+  const after = capturesBySquare(chess, played.promotion ? played.to : null)
+  const before = capturesBySquare(passed(fenBefore), null)
+  // The moving piece is on another square now; what it risked before, it
+  // risked on the square it left.
+  const risked = (square: string) => before.get(square === played.to ? played.from : square) ?? 0
+  let offered = 0
+  for (const [square, gain] of after) offered = Math.max(offered, gain - risked(square))
+  return offered - (played.captured ? PIECE_POINTS[played.captured] ?? 0 : 0)
+}
+
+/** The position before the move with the opponent to move, as though the mover had passed. */
+function passed(fen: string): Chess | null {
+  const fields = fen.split(' ')
+  if (fields.length < 4) return null
+  fields[1] = fields[1] === 'w' ? 'b' : 'w'
+  // An en passant square belongs to the side that was to move.
+  fields[3] = '-'
+  try {
+    return new Chess(fields.join(' '))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * For each of the mover's pieces the side to move can capture: its best gain
+ * on that square, by one capture and the mover's recapture. `promotedOn` is a
+ * square whose piece counts as a pawn.
+ */
+function capturesBySquare(chess: Chess | null, promotedOn: string | null): Map<string, number> {
+  const gains = new Map<string, number>()
+  if (!chess) return gains
   const mover = chess.turn() === 'w' ? 'b' : 'w'
-  let best = 0
-  for (const move of chess.moves({ verbose: true })) {
-    if (!move.captured) continue
-    const taken = PIECE_POINTS[move.captured] ?? 0
+  let moves: Move[]
+  try {
+    moves = chess.moves({ verbose: true })
+  } catch {
+    return gains
+  }
+  for (const move of moves) {
+    // En passant takes a pawn off another square than it lands on, and a
+    // pawn is never a two-point offer on its own.
+    if (!move.captured || move.flags.includes('e')) continue
+    const taken = move.to === promotedOn ? PIECE_POINTS.p : PIECE_POINTS[move.captured] ?? 0
     // Would the mover win the capturing piece back on that square?
     chess.move(move)
     const recaptured = chess.isAttacked(move.to as Square, mover)
     chess.undo()
     const gain = taken - (recaptured ? PIECE_POINTS[move.piece] ?? 0 : 0)
-    if (gain > best) best = gain
+    if (gain > (gains.get(move.to) ?? 0)) gains.set(move.to, gain)
   }
-  return best
+  return gains
 }
 
-function capturedPoints(fenBefore: string | undefined, uci: string): number {
-  if (!fenBefore) return 0
-  return remember(capturedCache, `${fenBefore}|${uci}`, () => readCapture(fenBefore, uci))
-}
-
-function readCapture(fenBefore: string, uci: string): number {
-  try {
-    const chess = new Chess(fenBefore)
-    const move = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] })
-    return move?.captured ? PIECE_POINTS[move.captured] ?? 0 : 0
-  } catch {
-    return 0
-  }
-}
-
-/** The mover's winning chances after the move, where the row carries both halves. */
+/**
+ * The mover's winning chances after the move. The measured reading where the
+ * row has it: a Best row's loss is set to zero, so before-less-loss would be
+ * the reading from *before* the move.
+ */
 function moverWinPercentAfter(row: ReviewRow): number | null {
+  if (typeof row.winPercentAfter === 'number') return row.winPercentAfter
   if (typeof row.winPercentBefore !== 'number' || typeof row.winPercentLoss !== 'number') return null
   return row.winPercentBefore - row.winPercentLoss
 }
@@ -133,9 +175,9 @@ export function coachNotes(rows: ReviewRow[], fenAt: (ply: number) => string | u
     const punishable = backed(previous) && SERIOUS_FAULTS.has(previous.quality)
     if (row.quality === 'best') {
       const after = moverWinPercentAfter(row)
-      const fenAfter = fenAt(row.ply)
-      if (after !== null && after >= BRILLIANT_MIN_WIN_PERCENT_AFTER && fenAfter
-        && materialOffered(fenAfter, capturedPoints(fenAt(row.ply - 1), row.uci)) >= BRILLIANT_MIN_OFFER) {
+      const fenBefore = fenAt(row.ply - 1)
+      if (after !== null && after >= BRILLIANT_MIN_WIN_PERCENT_AFTER && fenBefore
+        && materialOffered(fenBefore, row.uci) >= BRILLIANT_MIN_OFFER) {
         notes.set(row.ply, 'brilliant')
       } else if (punishable) {
         notes.set(row.ply, 'great')

@@ -62,7 +62,7 @@ grade, a count or the accuracy because of them. Pro view shows none.
 
 | Note | Rule |
 |---|---|
-| Brilliant | The engine's own move (graded Best) that offers at least 2 points of material, net of anything the move itself took, with the mover still at 50% winning chances or better afterwards. Points: pawn 1, knight and bishop 3, rook 5, queen 9. The offer is counted one capture deep: the opponent's best single capture, less the capturing piece if the mover can take back on that square. |
+| Brilliant | The engine's own move (graded Best) that newly offers at least 2 points of material, net of anything the move itself took, with the mover still at 50% winning chances or better afterwards, by the search of the position after the move. Points: pawn 1, knight and bishop 3, rook 5, queen 9. The offer is counted one capture deep: for each of the mover's pieces, the opponent's best single capture of it, less the capturing piece if the mover can take back on that square. Only the increase over what the opponent could already have won from that piece, had the mover passed, is offered: a piece that was hanging before the move is not offered by it. A pawn that has just promoted counts as a pawn. |
 | Great | The engine's own move, straight after the opponent's mistake or blunder: the reply that punishes it. |
 | Miss | An inaccuracy or worse, straight after the opponent's mistake or blunder: the chance was let go. |
 
@@ -73,7 +73,14 @@ Every note needs a full review search behind both moves it reads.
 - A sacrifice that only shows two captures deep, such as a knight for two
   pawns where the recapture is itself a capture, offers one point by this
   count, so it is not Brilliant. Morphy's 10.Nxb5 in the Opera game is one;
-  16.Qb8+ in the same game is Brilliant.
+  16.Qb8+ in the same game is Brilliant, and so is the Greek gift, Bxh7+
+  with the bishop safe before it.
+- Moves that only look like sacrifices are not counted. A king stepping out
+  of a fork that wins a rook anyway leaves the rook hanging, but the rook
+  was hanging before the move too, so nothing is offered. In `e8=Q Rxe8
+  Rxe8` the new queen is taken, but it was a pawn a move ago and the rook
+  that takes it is lost, so the promotion offers nothing either. Before
+  December 2026 both were counted, as five and four points.
 - Great does not yet include "the only good move", which needs a second engine
   line for every position.
 - A Miss is judged against the grade alone; it does not ask whether the chance

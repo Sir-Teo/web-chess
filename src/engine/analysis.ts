@@ -59,6 +59,12 @@ export type ReviewRow = {
    * what the volatility weighting in `accuracyAggregate` reads.
    */
   winPercentBefore?: number
+  /**
+   * The mover's winning chances after they played, as measured. Not always
+   * `winPercentBefore - winPercentLoss`: a played best move's loss is set to
+   * zero whatever the two searches said. Coach view's Brilliant reads it.
+   */
+  winPercentAfter?: number
   /** Read from the position before the move, so it survives an unevaluated row. */
   phase: GamePhase
   evalDepth?: number
@@ -784,7 +790,8 @@ export function buildReviewRows(
     // Both readings are from the mover's point of view, so the drop in winning
     // chances is what that player actually gave up.
     const winPercentBefore = winPercentFromCp(before)
-    const measuredWinPercentLoss = Math.max(0, winPercentBefore - winPercentFromCp(-after))
+    const winPercentAfter = winPercentFromCp(-after)
+    const measuredWinPercentLoss = Math.max(0, winPercentBefore - winPercentAfter)
     // The engine's own choice cannot have cost anything, by its own account.
     // The two readings that grade a move come from two separate searches, and
     // at a fixed depth they disagree by a few dozen centipawns as a matter of
@@ -816,6 +823,7 @@ export function buildReviewRows(
       deltaCp,
       winPercentLoss,
       winPercentBefore,
+      winPercentAfter,
       evalDepth,
       confidence,
       quality: labelled(index, shallow ? 'pending' : playedBest ? 'best' : qualityForMove(deltaCp, winPercentLoss)),
