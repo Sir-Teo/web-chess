@@ -33,6 +33,10 @@ it under budget):
   reviews, in one chunk.
 - The Engine Lab tab (`components/EngineLabPanel.tsx`).
 - The trend graphs, drawn meanwhile as empty boxes of the same height.
+- What the installed app is handed from another app (`engine/sharedLaunch.ts`)
+  and the picture of a position (`components/positionImage.ts`). Only reading
+  the shared fields off the address (`engine/shareTargetUrl.ts`, with
+  `hooks/useAppLaunches.ts`) is in the entry.
 
 The Analysis tabs are fetched in idle time once Analysis is on screen, and
 the graphs in idle time in either mode, so opening one rarely waits. Their

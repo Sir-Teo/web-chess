@@ -13,7 +13,7 @@ import { COACH_NOTE_LABELS, type CoachNote } from '../engine/coachNotes'
 import { REVIEW_LABELS } from '../engine/reviewLabels'
 import { reviewImpactLabel } from '../engine/reviewImpact'
 import { explainFault, needsWhyLine, type WhyLine, type WhyReading } from '../engine/whyLines'
-import { IconAlert, IconChevronLeft, IconChevronRight, IconPlay } from './icons'
+import { IconAlert, IconChevronLeft, IconChevronRight, IconPlay, IconShare } from './icons'
 
 /**
  * The top of a finished review: what happened, and the way back to it.
@@ -61,6 +61,8 @@ type Props = {
     onWhyPreviewEnd: () => void
     /** Click a move of a why-line: walk the line onto the board, up to that move. */
     onWhyPlay: (row: ReviewRow, why: WhyLine, step: PvMove) => void
+    /** Send the review to another app; absent where the browser has no share sheet. */
+    onShare?: () => void
     ref?: Ref<HTMLElement>
 }
 
@@ -75,7 +77,7 @@ const moveName = (row: ReviewRow) => `${movePrefix(row)} ${row.san}`
 
 export function KeyMoments({
     moments, boardNodeIndex, reachable, experience, notes, hideAnswers, emptyCopy, onGoTo, onStep, onRowAction, onPractice,
-    positions, readings, onWhyPreview, onWhyPreviewEnd, onWhyPlay, ref,
+    positions, readings, onWhyPreview, onWhyPreviewEnd, onWhyPlay, onShare, ref,
 }: Props) {
     const headingId = useId()
     const summary = describeKeyMoments(moments)
@@ -232,6 +234,11 @@ export function KeyMoments({
                     </div>
                 </div>
             ))}
+            {onShare && (
+                <button type="button" className="key-moments-share" onClick={onShare}>
+                    <IconShare aria-hidden="true" /> Share review
+                </button>
+            )}
         </section>
     )
 }

@@ -119,6 +119,8 @@ import { fetchSamplePgn } from './engine/samplePgn'
 import { buildFenShareUrl, hashCarriesShare, parseFenShareHash } from './engine/shareLink'
 import { hashCarriesArchiveLink, parseArchiveLinkHash, type ArchiveLink } from './engine/archiveLink'
 import { MAX_SHARED_GAME_CHARS, buildGameShareUrl, parseGameShareHash, replaySharedGame } from './engine/shareGame'
+import type { SharedFields } from './engine/shareTargetUrl'
+import { useAppLaunches, type AppLaunch } from './hooks/useAppLaunches'
 import { clearSharedRecovery, recordSharedRecovery, shouldResumeSharedRecovery } from './engine/sharedRecovery'
 import { nullMoveProbe } from './engine/threats'
 import {
@@ -6356,6 +6358,60 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // ── Launches from the system: the share sheet and .pgn files ──
+  /**
+   * The latest launch, held until the auto-save question is answered: like an
+   * archive link, a launch must not replace a game the reader has not yet
+   * chosen to restore or discard.
+   */
+  const [pendingLaunch, setPendingLaunch] = useState<AppLaunch | null>(null)
+  useAppLaunches(setPendingLaunch)
+  const sharedGameFetchRef = useRef<AbortController | null>(null)
+  useEffect(() => () => sharedGameFetchRef.current?.abort(), [])
+
+  /** Open what another app shared (`sharedLaunch.ts`), loaded only when something was. */
+  const openSharedLaunch = useCallback(async (fields: SharedFields) => {
+    sharedGameFetchRef.current?.abort()
+    const controller = new AbortController()
+    sharedGameFetchRef.current = controller
+    const explain = (text: string) => announce(text, NOTICE_EXPLAIN_MS)
+    try {
+      const { openSharedLaunch: open } = await import('./engine/sharedLaunch')
+      await open(fields, {
+        announce: explain,
+        closeOverlays: () => {
+          setShowCommandPalette(false)
+          setShowNewGameDialog(false)
+          setShowLibraryDialog(false)
+          setSettingsOpen(false)
+        },
+        openImport: () => openPgnDialog(),
+        closeImport: () => setShowPgnDialog(false),
+        loadFen: fen => { handleFenLoad(fen, { forceAnalysis: true }) },
+        importAndReview: pgn => handleAnalysisPgnImport(pgn, { review: true }),
+        signal: controller.signal,
+      })
+    } catch {
+      if (!controller.signal.aborted) explain('What was shared could not be opened. Reload the page and share it again.')
+    } finally {
+      if (sharedGameFetchRef.current === controller) sharedGameFetchRef.current = null
+    }
+  }, [announce, handleAnalysisPgnImport, handleFenLoad, openPgnDialog])
+
+  useEffect(() => {
+    if (!pendingLaunch || !autoSaveReady || autoSaveRecovery) return
+    setPendingLaunch(null)
+    if (pendingLaunch.kind === 'file') {
+      // Opened the way a dropped file is: the import dialog is where a file
+      // holding several games, or none, is dealt with.
+      setDroppedPgnFile(pendingLaunch.file)
+      setShowCommandPalette(false)
+      openPgnDialog()
+      return
+    }
+    void openSharedLaunch(pendingLaunch.fields)
+  }, [autoSaveReady, autoSaveRecovery, openPgnDialog, openSharedLaunch, pendingLaunch])
+
   const loadHistoricalSample = useCallback(
     async (sample: HistoricalSampleGame) => {
       abortSampleFetch()
@@ -6642,6 +6698,35 @@ function App() {
     }
     void copyCommandText(url, 'Game link')
   }, [announce, copyCommandText, gameTree, mainLineNodes])
+  /** Whether this browser has a system share sheet, for the Share actions. */
+  const shareSheetAvailable = useMemo(() => typeof navigator.share === 'function', [])
+  /** The review to the share sheet (`reviewShare.ts`), loaded when asked for. */
+  const shareReview = useCallback(async () => {
+    if (!currentReviewReport || reviewLineNodes.length <= 1) return
+    try {
+      const { shareReview: share } = await import('./engine/reviewShare')
+      await share({
+        headers: { ...pgnHeaders, Result: reviewsAVariation ? '*' : pgnHeaders.Result ?? '*' },
+        rows: reviewRows,
+        rootFen: reviewLineNodes[0]!.fen,
+        moves: reviewLineNodes.slice(1).map(node => node.uci).filter(Boolean),
+        href: window.location.href,
+        announce,
+      })
+    } catch {
+      announce('The review could not be shared. Reload the page and try again.')
+    }
+  }, [announce, currentReviewReport, pgnHeaders, reviewLineNodes, reviewRows, reviewsAVariation])
+  /** A picture of the board as it stands (`positionImage.ts`), drawn when asked for. */
+  const handOverPositionImage = useCallback(async (share: boolean) => {
+    const move = gameTree.current.move
+    try {
+      const { handOverPositionImage: handOver } = await import('./components/positionImage')
+      await handOver({ fen, orientation, theme: boardTheme, lastMove: move ? { from: move.from, to: move.to } : null, share, announce })
+    } catch {
+      announce('The position image could not be made')
+    }
+  }, [announce, boardTheme, fen, gameTree, orientation])
   const openInLichess = useCallback(() => {
     // The line the reader is standing in, up to where they stand -- not the
     // main line, which may be a different game by now.
@@ -6768,6 +6853,27 @@ function App() {
       disabled: mainLineNodes.length <= 1,
       run: copyGameLink,
     },
+    {
+      id: 'download-position-image',
+      label: 'Download position image',
+      hint: 'A picture of the board as it stands',
+      keywords: ['png', 'picture', 'image', 'screenshot', 'diagram', 'save', 'export', 'board'],
+      run: () => { void handOverPositionImage(false) },
+    },
+    ...(shareSheetAvailable ? [{
+      id: 'share-position-image',
+      label: 'Share position image',
+      hint: 'A picture of the board, to another app',
+      keywords: ['png', 'picture', 'image', 'send', 'diagram', 'board'],
+      run: () => { void handOverPositionImage(true) },
+    }, {
+      id: 'share-review',
+      label: 'Share review',
+      hint: currentReviewReport && !isBatchReviewing ? 'Each side’s accuracy and mistakes, with a link to the game' : 'Review this game first',
+      keywords: ['send', 'accuracy', 'report', 'link'],
+      disabled: !currentReviewReport || isBatchReviewing,
+      run: () => { void shareReview() },
+    }] : []),
     {
       id: 'open-lichess',
       label: 'Open in Lichess',
@@ -7016,7 +7122,7 @@ function App() {
     },
     { id: 'settings', label: 'Settings', keywords: ['preferences', 'engine', 'options'],
       run: () => { rememberModalTrigger(); setSettingsOpen(true) } },
-  ], [analysisExperience, atVariationFork, autoFlipBoard, autoplay, autoplayReason, bottomPanelOpen, continuousAnalysis, copyFen, copyGameLink, copyPgn, copyPositionLink, drill, reviewFinishedGame, reviewFromPlay, drillBlackReason, drillWhiteReason, endDrill, isMobileLayout, startDrill, topPanelOpen,
+  ], [analysisExperience, atVariationFork, autoFlipBoard, autoplay, autoplayReason, bottomPanelOpen, continuousAnalysis, copyFen, copyGameLink, copyPgn, copyPositionLink, currentReviewReport, handOverPositionImage, isBatchReviewing, shareReview, shareSheetAvailable, drill, reviewFinishedGame, reviewFromPlay, drillBlackReason, drillWhiteReason, endDrill, isMobileLayout, startDrill, topPanelOpen,
     goToReviewFault, handleAnalysisTabChange, handleWorkspaceModeChange, goFirst, goLast, moveEntryCommandReason, requestMoveEntry,
       goSiblingVariation, hintReason, isProbingThreat, isPositionStudy, mainLineNodes.length, nextReviewFaultRow, openInChessCom, openInLichess,
       previousReviewFaultRow, requestHint, openLibraryDialog, toggleAutoplay, drillRevealReason, revealDrillMove, drillReturnReason, returnToDrill, practiceRevealReason, revealPracticeMove,
@@ -10099,6 +10205,7 @@ function App() {
                       onWhyPreview={showWhyLinePreview}
                       onWhyPreviewEnd={clearLinePreview}
                       onWhyPlay={playWhyLine}
+                      onShare={shareSheetAvailable ? () => { void shareReview() } : undefined}
                       ref={keyMomentsRef}
                     />
                   )}

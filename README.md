@@ -38,6 +38,8 @@ Live at <https://teozeng.dev/web-chess/>.
   Chess.com username (`#lichess=NAME`, `#chesscom=NAME`).
 - A saved-game library in IndexedDB with backup and PGN export.
 - Share links for a position or a whole game.
+- Installed, it opens Lichess game links, PGN and FEN shared from other
+  apps, and `.pgn` files, and shares a review or a picture of the position.
 
 **Everywhere**
 - Keyboard play and navigation, a command palette, light and dark themes,

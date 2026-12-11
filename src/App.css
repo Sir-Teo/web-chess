@@ -3709,6 +3709,19 @@ button.pv-move:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.key-moments-card .key-moments-share {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.2rem;
+}
+
+.key-moments-card .key-moments-share svg {
+  width: 0.9em;
+  height: 0.9em;
+  flex: none;
+}
+
 .key-moments-card .key-moments-practice {
   width: 100%;
   margin-bottom: 0.55rem;

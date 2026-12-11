@@ -14018,6 +14018,203 @@ async function checkAnArchiveFetchBringsBackTheGames(browser) {
 }
 
 /**
+ * The installed app opens what is shared with it (F4).
+ *
+ * A share from another app arrives as `?share_text=` and friends (the
+ * manifest's `share_target`), or through `launchQueue` when the app is
+ * already open (`launch_handler: focus-existing`), which also delivers `.pgn`
+ * files (`file_handlers`). Neither the share sheet nor the launch queue exists
+ * in a test browser, so both are stood in for: `navigator.share` records what
+ * it is handed, and `launchQueue` keeps the consumer the app sets.
+ *
+ * Asserted: a Lichess game link is fetched once, with its clocks, and opens a
+ * running review; the address loses the shared fields so a reload does not
+ * import again; a share waits for the auto-save question; the review and a
+ * picture of the position go to the share sheet; the picture is the board,
+ * square by square; a FEN, a chess.com link, a missing game and an unrelated
+ * share each get their own answer; a `.pgn` file opens the import dialog
+ * holding it; and the launch that opened the page is not taken twice.
+ */
+async function checkTheAppOpensWhatIsSharedWithIt(browser) {
+  const ITALIAN = 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3'
+  const stubs = () => {
+    window.__shared = []
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async data => {
+        window.__shared.push({
+          title: data.title ?? null, text: data.text ?? null, url: data.url ?? null,
+          files: (data.files || []).map(file => ({ name: file.name, type: file.type, size: file.size })),
+        })
+        if (data.files?.[0]) window.__sharedFile = data.files[0]
+      },
+    })
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true })
+    window.__launchConsumers = []
+    // Defined, not assigned: Chromium has a launch queue of its own, and an
+    // assignment to it is silently ignored.
+    Object.defineProperty(window, 'launchQueue', { configurable: true, value: { setConsumer: consumer => window.__launchConsumers.push(consumer) } })
+    window.__lichessExports = []
+    const inner = window.fetch
+    window.fetch = (input, init) => {
+      const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href)
+      if (url.hostname === 'lichess.org' && url.pathname.startsWith('/game/export/')) {
+        window.__lichessExports.push(url.pathname + url.search)
+        if (url.pathname.endsWith('/Missing1')) return Promise.resolve(new Response('Not found', { status: 404 }))
+      }
+      return inner(input, init)
+    }
+  }
+  const notice = page => page.evaluate(() => document.querySelector('.app-notice-region')?.textContent || '')
+  const hasPiece = (page, square) => page.evaluate(id => Boolean(document.querySelector(`#chessboard-square-${id} [data-piece]`)), square)
+  const choose = async (page, id) => {
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+    await page.locator('.command-palette').waitFor()
+    await page.locator(`[data-command-id="${id}"] button`).click()
+    await page.locator('.command-palette').waitFor({ state: 'detached' })
+  }
+
+  // A Lichess link, shared cold into an app with a game waiting to be restored.
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce', acceptDownloads: true })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.addInitScript(stubs)
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.locator('#chessboard-square-e2').click()
+      await page.locator('#chessboard-square-e4').click()
+      await page.waitForFunction(() => (localStorage.getItem('webchess:auto-saved-game:v1') || '').includes('e4'))
+
+      const shared = `${BASE}?share_title=${encodeURIComponent('Game')}&share_text=${encodeURIComponent('Have a look: https://lichess.org/q7ZvsdUF/black#12')}`
+      await page.goto(shared, { waitUntil: 'domcontentloaded' })
+      await page.locator('.auto-save-recovery').waitFor({ timeout: 15000 })
+      await page.waitForTimeout(400)
+      assert(await page.evaluate(() => window.__lichessExports.length) === 0,
+        'the shared game was fetched while the auto-saved one was still waiting for an answer')
+      assert(await page.evaluate(() => location.search) === '', `the shared fields stayed in the address: ${await page.evaluate(() => location.href)}`)
+      await page.getByRole('button', { name: 'Start fresh', exact: true }).click()
+
+      await page.getByTestId('review-run-summary').filter({ hasText: 'Completed review' }).waitFor({ timeout: 120000 })
+      const exports = await page.evaluate(() => window.__lichessExports)
+      assert(exports.length === 1 && exports[0].startsWith('/game/export/q7ZvsdUF?') && exports[0].includes('clocks=true') && exports[0].includes('evals=false'),
+        `the shared game was fetched as ${JSON.stringify(exports)}`)
+      const opened = await page.evaluate(() => ({
+        mode: document.querySelector('.app-shell')?.getAttribute('data-workspace-mode'),
+        tab: document.querySelector('.analysis-tab-btn.active')?.textContent?.trim(),
+        moments: Boolean(document.querySelector('[data-testid="key-moments"]')),
+      }))
+      assert(opened.mode === 'analysis' && /Review/.test(opened.tab || '') && opened.moments,
+        `a shared game did not open its review: ${JSON.stringify(opened)}`)
+
+      await page.getByRole('button', { name: 'Share review', exact: true }).click()
+      await page.waitForFunction(() => window.__shared.length === 1)
+      const review = (await page.evaluate(() => window.__shared))[0]
+      assert(review.title === 'Browser QA, White vs Browser QA, Black: game review', `the review was shared as "${review.title}"`)
+      assert(/^Browser QA, White \d+\.\d% accuracy.*\. Browser QA, Black \d+\.\d% accuracy.*\. Reviewed on-device with Stockfish in Web Chess\.$/.test(review.text || ''),
+        `the review's summary reads "${review.text}"`)
+      assert(review.url && new URL(review.url).hash.startsWith('#game='), `the review's link is ${review.url}`)
+
+      await choose(page, 'share-position-image')
+      await page.waitForFunction(() => window.__shared.length === 2)
+      const picture = (await page.evaluate(() => window.__shared))[1]
+      assert(picture.files.length === 1 && picture.files[0].type === 'image/png' && /^position-move-\d+-(white|black)-to-move\.png$/.test(picture.files[0].name)
+        && picture.files[0].size > 4000, `the position was shared as ${JSON.stringify(picture.files)}`)
+
+      // Already open: a FEN arrives through the launch queue, without a reload.
+      await page.evaluate(() => { window.__notReloaded = true })
+      await page.evaluate(fen => {
+        for (const consumer of window.__launchConsumers) consumer({ targetURL: `${location.origin}${location.pathname}?share_text=${encodeURIComponent(fen)}`, files: [] })
+      }, ITALIAN)
+      await page.waitForFunction(() => document.querySelector('#chessboard-square-c6 [data-piece]') && !document.querySelector('#chessboard-square-b8 [data-piece]'), null, { timeout: 15000 })
+      assert(await page.evaluate(() => window.__notReloaded === true), 'a launch into the open app reloaded it')
+      assert(await hasPiece(page, 'f3') && !(await hasPiece(page, 'g1')), 'the shared FEN is not the position on the board')
+
+      // The launch that opened the page comes round again through the queue.
+      await page.evaluate(href => { for (const consumer of window.__launchConsumers) consumer({ targetURL: href, files: [] }) }, shared)
+      await page.waitForTimeout(600)
+      assert(await page.evaluate(() => window.__lichessExports.length) === 1, 'the launch that opened the page was taken twice')
+
+      // The picture, saved: 720 pixels square, and the board square by square.
+      const [download] = await Promise.all([page.waitForEvent('download'), choose(page, 'download-position-image')])
+      assert(download.suggestedFilename() === 'position-move-3-white-to-move.png', `the picture is named ${download.suggestedFilename()}`)
+      const bytes = fs.readFileSync(await download.path())
+      assert(bytes.subarray(1, 4).toString() === 'PNG' && bytes.readUInt32BE(16) === 720 && bytes.readUInt32BE(20) === 720,
+        `the picture is not a 720-pixel PNG: ${bytes.subarray(0, 24).toString('hex')}`)
+      const pixels = await page.evaluate(async base64 => {
+        const image = new Image()
+        image.src = `data:image/png;base64,${base64}`
+        await image.decode()
+        const canvas = document.createElement('canvas')
+        canvas.width = image.width
+        canvas.height = image.height
+        const context = canvas.getContext('2d')
+        context.drawImage(image, 0, 0)
+        const at = (column, row, dx = 0.5, dy = 0.5) => [...context.getImageData(Math.floor((column + dx) * 90), Math.floor((row + dy) * 90), 1, 1).data.slice(0, 3)]
+        const screen = square => getComputedStyle(document.querySelector(`[data-square="${square}"]`)).backgroundColor.match(/\d+/g).slice(0, 3).map(Number)
+        return {
+          d4: at(3, 4), d4Screen: screen('d4'),
+          d3: at(3, 5), d3Screen: screen('d3'),
+          e4: at(4, 4, 0.5, 0.62), e4Edge: at(4, 4, 0.06, 0.5),
+        }
+      }, bytes.toString('base64'))
+      const same = (a, b) => a.every((value, index) => Math.abs(value - b[index]) <= 2)
+      assert(same(pixels.d4, pixels.d4Screen) && same(pixels.d3, pixels.d3Screen),
+        `empty squares in the picture are not the board's colours: ${JSON.stringify(pixels)}`)
+      assert(!same(pixels.d4Screen, pixels.d3Screen), 'the board has one square colour, so the comparison proves nothing')
+      assert(!same(pixels.e4, pixels.e4Edge), `there is no pawn on e4 in the picture: ${JSON.stringify(pixels)}`)
+
+      // A .pgn file opened from the system, into the open app.
+      const opera = fs.readFileSync(path.join(__dirname, 'fixtures', 'opera-game.pgn'), 'utf8')
+      await page.evaluate(text => {
+        const handle = { kind: 'file', name: 'opera-game.pgn', getFile: async () => new File([text], 'opera-game.pgn', { type: 'application/x-chess-pgn' }) }
+        for (const consumer of window.__launchConsumers) consumer({ files: [handle] })
+      }, opera)
+      await page.locator('.dialog-file-name').filter({ hasText: 'opera-game.pgn' }).waitFor({ timeout: 15000 })
+      const chars = await page.evaluate(() => document.querySelector('textarea.input-textarea')?.value.length ?? -1)
+      assert(chars > 200, `the import dialog holds ${chars} characters of the opened file`)
+      assert(errors.length === 0, `page errors: ${errors.join('; ')}`)
+      console.log(`  share target: a Lichess link waits for the auto-save answer, is fetched once with clocks and opens a running review; review and picture go to the share sheet; a FEN arrives without a reload; the picture matches the board; a .pgn opens the import holding it`)
+    } finally { await context.close() }
+  }
+
+  // What cannot be opened, each with its own answer.
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.addInitScript(stubs)
+      const open = async query => {
+        await page.goto(`${BASE}?${query}`, { waitUntil: 'domcontentloaded' })
+        await page.locator('#chessboard-square-e2').waitFor({ timeout: 20000 })
+      }
+      await open(`share_text=${encodeURIComponent('https://www.chess.com/game/live/123456789')}`)
+      await page.waitForFunction(() => /Chess\.com does not let other sites fetch a single game/.test(document.querySelector('.app-notice-region')?.textContent || ''))
+      await page.locator('.dialog-file-name, textarea.input-textarea').first().waitFor({ timeout: 10000 })
+      const onImport = await page.evaluate(() => [...document.querySelectorAll('.mode-card')]
+        .some(card => card.getAttribute('aria-pressed') === 'true' && /Import/.test(card.textContent || '')))
+      assert(onImport, 'a chess.com link did not open the import, where the reader can bring the game in')
+
+      await open(`share_url=${encodeURIComponent('https://lichess.org/Missing1')}`)
+      await page.waitForFunction(() => document.querySelector('.app-notice-region')?.textContent === 'Lichess has no game at the shared link.', null, { timeout: 15000 })
+      assert(await hasPiece(page, 'e2') && await page.evaluate(() => location.search) === '', 'a missing game changed the board or kept its fields')
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await page.locator('#chessboard-square-e2').waitFor()
+      await page.waitForTimeout(500)
+      assert(await page.evaluate(() => window.__lichessExports.length) === 0, 'a reload after a share fetched the game again')
+
+      await open(`share_title=Lunch&share_text=${encodeURIComponent('https://example.com/menu')}`)
+      await page.waitForFunction(() => /^Nothing in what was shared is a game or a position/.test(document.querySelector('.app-notice-region')?.textContent || ''))
+      assert(errors.length === 0, `page errors: ${errors.join('; ')}`)
+      console.log('  share target (390x844): a chess.com link opens the import with the reason, a missing game and an unrelated share say so and leave the board, a reload does not fetch again')
+    } finally { await context.close() }
+  }
+}
+
+/**
  * The engine comes down before it is asked for, and only once someone is
  * using the page (`enginePrefetch.ts`).
  *
@@ -25802,6 +25999,7 @@ async function main() {
       'historical': checkTheHistoricalLibraryLoadsAGame,
       'only-what-applies': checkTheFirstScreenShowsOnlyWhatApplies,
       'engine-prefetch': checkTheEngineDownloadsBeforeItIsAskedFor,
+      'share-target': checkTheAppOpensWhatIsSharedWithIt,
       'lookup-failures': checkAFailedLookupSaysSoPlainly,
       'graph-guide': checkGraphEstimateGuide,
       'board-canvas': checkBoardCanvas,
@@ -26811,6 +27009,7 @@ async function main() {
       checkTheHistoricalLibraryLoadsAGame,
       checkTheFirstScreenShowsOnlyWhatApplies,
       checkTheEngineDownloadsBeforeItIsAskedFor,
+      checkTheAppOpensWhatIsSharedWithIt,
       checkAFailedLookupSaysSoPlainly,
       checkTheLibrarySurvivesABackup,
       checkLibraryBackupLimits,
