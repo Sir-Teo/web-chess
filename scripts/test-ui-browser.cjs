@@ -14018,6 +14018,78 @@ async function checkAnArchiveFetchBringsBackTheGames(browser) {
 }
 
 /**
+ * The engine comes down before it is asked for, and only once someone is
+ * using the page (`enginePrefetch.ts`).
+ *
+ * Play is the first screen, and the analysis engine does not run there, so
+ * the first "Analysis board" used to wait for 1.8 MB of WebAssembly. Now the
+ * press of a key or a pointer, followed by idle time, fetches the analysis
+ * profile's loader and WebAssembly at low priority, once. Nothing is fetched
+ * before that press, nothing where the reader asked to save data, and
+ * nothing in Analysis, where the engine fetches its own files as it starts.
+ */
+async function checkTheEngineDownloadsBeforeItIsAskedFor(browser) {
+  const engineFile = /\/engine\/stockfish-\d+-lite(?:-single)?\.(?:js|wasm)$/
+  for (const [label, saveData, workspaceMode] of [['Play', false, 'play'], ['Play, Save-Data', true, 'play'], ['Analysis', false, 'analysis']]) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.addInitScript(({ engineFile, saveData, workspaceMode }) => {
+        const pattern = new RegExp(engineFile)
+        window.__engineFetches = []
+        const recorded = window.fetch
+        window.fetch = (input, init = {}) => {
+          const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href)
+          if (pattern.test(url.pathname)) window.__engineFetches.push({ path: url.pathname, priority: init.priority ?? null, at: performance.now() })
+          return recorded(input, init)
+        }
+        if (saveData) Object.defineProperty(Navigator.prototype, 'connection', { configurable: true, get: () => ({ saveData: true, effectiveType: '4g' }) })
+        if (workspaceMode === 'analysis') {
+          localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode, autoAnalyze: false }))
+        }
+      }, { engineFile: engineFile.source, saveData, workspaceMode })
+      await page.goto(BASE, { waitUntil: 'load' })
+      // Idle callbacks run in the order they were asked for: one asked for
+      // after the app's runs after it.
+      const afterIdle = () => page.evaluate(() => new Promise(resolve => requestIdleCallback(() => setTimeout(resolve, 50), { timeout: 6000 })))
+      await afterIdle()
+      const fetches = () => page.evaluate(() => window.__engineFetches)
+      assert((await fetches()).length === 0, `(${label}) the engine was fetched before anyone touched the page: ${JSON.stringify(await fetches())}`)
+
+      await page.keyboard.press('Shift')
+      await afterIdle()
+      if (saveData || workspaceMode === 'analysis') {
+        assert((await fetches()).length === 0, `(${label}) the engine was prefetched: ${JSON.stringify(await fetches())}`)
+        assert(errors.length === 0, `(${label}) page errors: ${errors.join('; ')}`)
+        console.log(`  engine prefetch (${label}): nothing fetched after a key press`)
+        continue
+      }
+      await page.waitForFunction(() => window.__engineFetches.length >= 2, null, { timeout: 10000 })
+      const first = await fetches()
+      const stems = new Set(first.map(entry => entry.path.replace(/\.(?:js|wasm)$/, '')))
+      assert(first.length === 2 && stems.size === 1 && first.some(entry => entry.path.endsWith('.js')) && first.some(entry => entry.path.endsWith('.wasm'))
+        && first.every(entry => entry.priority === 'low'),
+      `(${label}) the prefetch is not one profile's loader and WebAssembly at low priority: ${JSON.stringify(first)}`)
+
+      // Once: another press, and the trip into Analysis, ask for nothing more.
+      await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointerdown')))
+      await afterIdle()
+      await page.getByRole('button', { name: 'Analysis board', exact: true }).click()
+      await page.getByRole('button', { name: 'Review', exact: true }).waitFor()
+      await afterIdle()
+      const after = await fetches()
+      assert(after.length === 2, `(${label}) the engine was prefetched again: ${JSON.stringify(after)}`)
+      assert(errors.length === 0, `(${label}) page errors: ${errors.join('; ')}`)
+      console.log(`  engine prefetch (${label}): ${[...stems][0].split('/').pop()} .js and .wasm at low priority after the first key press, once`)
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
  * The first screen and the review show only what applies to them.
  *
  * - A first visit follows the system's theme, and index.html draws it before
@@ -25724,6 +25796,7 @@ async function main() {
       'archive-preferences': checkArchivePreferences,
       'historical': checkTheHistoricalLibraryLoadsAGame,
       'only-what-applies': checkTheFirstScreenShowsOnlyWhatApplies,
+      'engine-prefetch': checkTheEngineDownloadsBeforeItIsAskedFor,
       'lookup-failures': checkAFailedLookupSaysSoPlainly,
       'graph-guide': checkGraphEstimateGuide,
       'board-canvas': checkBoardCanvas,
@@ -26732,6 +26805,7 @@ async function main() {
       checkArchivePreferences,
       checkTheHistoricalLibraryLoadsAGame,
       checkTheFirstScreenShowsOnlyWhatApplies,
+      checkTheEngineDownloadsBeforeItIsAskedFor,
       checkAFailedLookupSaysSoPlainly,
       checkTheLibrarySurvivesABackup,
       checkLibraryBackupLimits,

@@ -71,6 +71,7 @@ import { narrativeTagToneClass, narrativeTags } from './engine/narrativeTags'
 import type { ReviewPhaseFilter } from './engine/analysis'
 import { keyMoments } from './engine/keyMoments'
 import { explainFault, needsWhyLine, type WhyLine } from './engine/whyLines'
+import { engineFileUrls, scheduleEnginePrefetch } from './engine/enginePrefetch'
 import { KeyMoments } from './components/KeyMoments'
 import { isReviewFault, reviewFaults, stepToReviewFault } from './engine/reviewNavigation'
 import { normalizeSpinOptionInput } from './engine/options'
@@ -1624,7 +1625,18 @@ function App() {
     setOption,
     lastBestMoveFen,
     lastPonderMoveFen,
+    resolvedProfile: analysisEngineProfile,
   } = useStockfishEngine(engineProfile, engineEnabled)
+  /**
+   * The analysis engine's files, fetched in idle time after the first press
+   * while Play is on screen (`enginePrefetch.ts`), so that "Analysis board"
+   * waits for the engine to start rather than for 1.8 MB to download.
+   */
+  useEffect(() => {
+    if (engineEnabled) return
+    const urls = engineFileUrls(analysisEngineProfile)
+    return urls.length ? scheduleEnginePrefetch(urls) : undefined
+  }, [analysisEngineProfile, engineEnabled])
   // These three UCI options are also inputs to every app analysis request.
   // Show and edit their persisted values in both places so a later search
   // cannot silently restore a different setting.

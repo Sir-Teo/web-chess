@@ -1520,6 +1520,11 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
     consoleSearchPaused,
     capabilities,
     activeProfile,
+    /**
+     * The profile the engine boots with when it is next enabled, which
+     * `activeProfile` only becomes once it has. What a prefetch fetches.
+     */
+    resolvedProfile,
     profileMessage,
     releaseEngine,
     loadEngine,

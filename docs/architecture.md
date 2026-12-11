@@ -36,6 +36,12 @@ flowchart LR
   an iPad says it is a Mac, so this goes by the browser engine. Both
   the analysis engine and the opponent fall back to single-threaded, and say
   so, if the threaded build cannot start.
+- The analysis engine does not run in Play, where the app opens. After the
+  first key or pointer press there, the browser fetches the analysis build's
+  loader and WebAssembly in idle time, at low priority and once
+  (`engine/enginePrefetch.ts`), so "Analysis board" waits for the engine to
+  start rather than for 1.8 MB to download. It is skipped on Save-Data, on a
+  2G connection, offline, and for a CDN build.
 - A worker that dies after `readyok` crashed while running; one that dies
   before it failed to start (`engine/engineCrash.ts`). A crash is restarted
   once, keeping the readings: the reader's own analysis is asked again by the
