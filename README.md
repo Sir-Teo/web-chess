@@ -34,11 +34,15 @@ Live at <https://teozeng.dev/web-chess/>.
 **Practice**
 - Drill a line from memory, and replay your own critical moments. Any move
   the review would grade Excellent counts, not only the engine's.
+- A mistake deck: every review adds your own mistakes, blunders and missed
+  chances, and asks them again on a spaced-repetition schedule (FSRS), a few
+  new ones a day. The Start card says when some are due.
 
 **Library and sharing**
 - Import PGN or FEN, a whole database, or recent games by Lichess or
   Chess.com username (`#lichess=NAME`, `#chesscom=NAME`).
-- A saved-game library in IndexedDB with backup and PGN export.
+- A saved-game library in IndexedDB with backup and PGN export; the backup
+  carries the mistake deck too.
 - Share links for a position or a whole game.
 - Installed, it opens Lichess game links, PGN and FEN shared from other
   apps, and `.pgn` files, and shares a review or a picture of the position.

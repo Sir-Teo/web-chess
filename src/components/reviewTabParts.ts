@@ -3,6 +3,7 @@
  * demand (`App.tsx`): most visits never finish a review, and the saved-review
  * library brings its storage, backup and comparison code with it.
  */
+export { DeckReviewNote } from './DeckReviewNote'
 export { GradingMethod } from './GradingMethod'
 export { KeyMoments } from './KeyMoments'
 export { PhaseAccuracy } from './PhaseAccuracy'

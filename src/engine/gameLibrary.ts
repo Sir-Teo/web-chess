@@ -502,8 +502,14 @@ function backupRecord({ id, name, pgn, createdAt, updatedAt, favorite }: Library
   return { id, name, pgn, createdAt, updatedAt, favorite }
 }
 
-/** Each part is an ordinary backup, independently importable in any order. */
-export function createLibraryBackupParts(games: LibraryGame[]): string[] {
+/**
+ * Each part is an ordinary backup, independently importable in any order.
+ *
+ * The mistake deck, when there is one, rides in the last part, or in a part
+ * of its own with no games when the last has no room for it. The library
+ * does not read it: the deck checks every card itself when it is restored.
+ */
+export function createLibraryBackupParts(games: LibraryGame[], deck?: unknown): string[] {
   const prefix = `{"format":"${LIBRARY_BACKUP_FORMAT}","version":${LIBRARY_BACKUP_VERSION},"games":[`
   const suffix = ']}'
   const parts: string[] = []
@@ -524,12 +530,26 @@ export function createLibraryBackupParts(games: LibraryGame[]): string[] {
     records.push(record)
   }
   if (records.length || !parts.length) parts.push(prefix + records.join(',') + suffix)
+  if (deck === undefined || deck === null) return parts
+  const deckField = `,"deck":${JSON.stringify(deck)}`
+  if (prefix.length + suffix.length + deckField.length > MAX_LIBRARY_BACKUP_LENGTH) {
+    throw new Error('The mistake deck is too large for a library backup.')
+  }
+  const last = parts[parts.length - 1]!
+  if (last.length + deckField.length <= MAX_LIBRARY_BACKUP_LENGTH) {
+    parts[parts.length - 1] = `${last.slice(0, -1)}${deckField}}`
+  } else {
+    parts.push(`${prefix}${suffix.slice(0, -1)}${deckField}}`)
+  }
   return parts
 }
 
-/** Skipped entries include malformed records, repeated IDs and the file cap. */
+/**
+ * Skipped entries include malformed records, repeated IDs and the file cap.
+ * `deck` is the mistake deck as the file has it, unread; absent when it has none.
+ */
 export type LibraryBackupReadResult =
-  | { ok: true; games: LibraryGame[]; skippedEntries: number }
+  | { ok: true; games: LibraryGame[]; skippedEntries: number; deck?: unknown }
   | { ok: false; error: string }
 
 /** Read an import envelope without confusing an unsupported backup with a PGN. */
@@ -548,8 +568,11 @@ export function readLibraryBackup(json: string, now = 0): LibraryBackupReadResul
   if (parsed.version !== LIBRARY_BACKUP_VERSION) return { ok: false, error: 'This library backup uses an unsupported version. Nothing was imported.' }
   if (!Array.isArray(parsed.games)) return { ok: false, error: 'The library backup is incomplete or damaged. Nothing was imported.' }
   const games = normalizeLibraryGames(parsed.games, now)
-  if (parsed.games.length > 0 && games.length === 0) return { ok: false, error: 'No saved games could be read from this library backup.' }
-  return { ok: true, games, skippedEntries: parsed.games.length - games.length }
+  const deck = isRecord(parsed.deck) && !Array.isArray(parsed.deck) ? { deck: parsed.deck } : {}
+  if (parsed.games.length > 0 && games.length === 0 && !('deck' in deck)) {
+    return { ok: false, error: 'No saved games could be read from this library backup.' }
+  }
+  return { ok: true, games, skippedEntries: parsed.games.length - games.length, ...deck }
 }
 
 /**

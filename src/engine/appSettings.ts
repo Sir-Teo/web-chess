@@ -3,6 +3,7 @@ import type { AnalyzeMode } from './uci'
 import type { OpeningDatabaseSource, OpeningSpeed } from './openingExplorer'
 import { isBoardThemeId } from './boardThemes'
 import { DEFAULT_PIECE_SET_ID, isPieceSetId } from './pieceSets'
+import { readPlayerNames } from './deckSides'
 import { isTimeControlPresetId } from './chessClock'
 import { isSideChoice, type SideChoice } from './sideChoice'
 import { MAX_SIDE_PANEL_WIDTH, MIN_SIDE_PANEL_WIDTH } from './panelSizing'
@@ -109,6 +110,8 @@ export type PersistedAppSettings = {
   boardThemeId: string
   /** One of `PIECE_SETS`; the standard set unless the reader picked another. */
   pieceSetId: string
+  /** The names the reader plays under, newest first: whose mistakes a review puts in the deck. */
+  playerNames: string[]
   theme: ThemePreference
   /**
    * The last game asked for: its difficulty and side. With the time control
@@ -168,6 +171,7 @@ export const DEFAULT_PERSISTED_SETTINGS: PersistedAppSettings = {
   timeControlId: 'unlimited',
   boardThemeId: 'classic',
   pieceSetId: DEFAULT_PIECE_SET_ID,
+  playerNames: [],
   // What the reader's device already asked for. Dark was the default, which
   // put a dark app in front of everyone whose system is light.
   theme: 'system',
@@ -376,6 +380,7 @@ export function loadPersistedSettings(): PersistedAppSettings {
         ? parsed.boardThemeId
         : DEFAULT_PERSISTED_SETTINGS.boardThemeId,
       pieceSetId: isPieceSetId(parsed.pieceSetId) ? parsed.pieceSetId : DEFAULT_PERSISTED_SETTINGS.pieceSetId,
+      playerNames: readPlayerNames(parsed.playerNames),
       theme: isThemePreference(parsed.theme) ? parsed.theme : DEFAULT_PERSISTED_SETTINGS.theme,
       lastDifficulty: normalizeInteger(parsed.lastDifficulty, 0, 8, DEFAULT_PERSISTED_SETTINGS.lastDifficulty) as PersistedAppSettings['lastDifficulty'],
       lastSideChoice: isSideChoice(parsed.lastSideChoice) ? parsed.lastSideChoice : DEFAULT_PERSISTED_SETTINGS.lastSideChoice,

@@ -14190,6 +14190,240 @@ async function checkPieceSetsAndCapturedPieces(browser) {
 }
 
 /**
+ * The mistake deck (F2): a finished review sends the reader's costly moves to
+ * a deck that asks them again on a schedule.
+ *
+ * The Opera game with its players named, reviewed on the scripted readings:
+ * Black's 10...cxb5 (a blunder) and 12...Rd8 (a mistake) both had 12...Qb4 --
+ * e7b4 -- to play instead. No one has claimed a name, so the review asks which
+ * side was the reader's; "I was Black" adds those two, not White's 13.Rxd7,
+ * and remembers the name, so reviewing it again asks nothing and adds nothing
+ * twice. Then the deck: the blunder first, the move from the game refused as
+ * the game's, an illegal move refused, the answer shown (so it comes back at
+ * the end), the mistake answered by typing, the blunder again by clicking,
+ * and a schedule written in whole days. On a phone, with the name already
+ * known, the Start card offers the deck with its count, a card removed stays
+ * removed through another review, and the library backup carries the deck.
+ */
+async function checkTheMistakeDeck(browser) {
+  const readings = operaGameReadings()
+  const black = 'Duke Karl / Count Isouard'
+  const pgn = `[Event "Paris Opera"]\n[White "Paul Morphy"]\n[Black "${black}"]\n[Date "1858.??.??"]\n\n${OPERA_GAME}`
+  const readDeck = page => page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('web-chess-deck', 1)
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const tx = open.result.transaction(['cards', 'meta'], 'readonly')
+      const cards = tx.objectStore('cards').getAll()
+      const meta = tx.objectStore('meta').getAll()
+      tx.oncomplete = () => { open.result.close(); resolve({ cards: cards.result, meta: meta.result }) }
+    }
+  }))
+  const importAndReview = async page => {
+    await page.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
+    await page.locator('.pgn-dialog textarea').fill(pgn)
+    await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+    await page.getByTestId('key-moments').waitFor({ timeout: 30000 })
+  }
+  const settings = extra => ({ workspaceMode: 'analysis', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, ...extra })
+
+  // ── Desktop: asked once, then practised ──
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript('practice-ownership'))
+      await page.addInitScript(({ readings, settings }) => {
+        window.__practiceReadings = readings
+        if (!sessionStorage.getItem('deck-seeded')) {
+          sessionStorage.setItem('deck-seeded', '1')
+          localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify(settings))
+        }
+      }, { readings, settings: settings({}) })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await importAndReview(page)
+
+      const note = page.locator('.deck-review-note')
+      await note.getByText('Which side were you?').waitFor()
+      const sides = await note.getByRole('button').allInnerTexts()
+      assert(JSON.stringify(sides) === JSON.stringify(['I was White (Paul Morphy)', `I was Black (${black})`, 'Neither']),
+        `the review asked with the wrong choices: ${JSON.stringify(sides)}`)
+      await note.getByRole('button', { name: `I was Black (${black})`, exact: true }).click()
+      await note.getByRole('status').filter({ hasText: '2 positions from this game went to your mistake deck.' }).waitFor()
+      await page.waitForFunction(name => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}').playerNames?.[0] === name, black)
+      let stored = await readDeck(page)
+      const labels = stored.cards.map(card => `${card.moveLabel} ${card.label} ${card.bestSan}`).sort()
+      assert(JSON.stringify(labels) === JSON.stringify(['10... cxb5 blunder Qb4+', '12... Rd8 mistake Qb4']),
+        `the deck holds the wrong cards: ${JSON.stringify(labels)}`)
+
+      // Reviewed again: the name is known now, so nothing is asked and nothing is counted twice.
+      await page.getByRole('button', { name: 'Re-run review', exact: true }).click()
+      await note.getByRole('status').filter({ hasText: 'Your costly moves from this game are already in your mistake deck.' }).waitFor({ timeout: 30000 })
+      assert(await note.getByText('Which side were you?').count() === 0, 'the second review asked again')
+      stored = await readDeck(page)
+      assert(stored.cards.length === 2 && stored.cards.every(card => card.games.length === 1), `the second review changed the deck: ${JSON.stringify(stored.cards.map(card => card.games))}`)
+
+      // Practise: the blunder first, on its own board, with focus on what it asks.
+      const trigger = note.getByRole('button', { name: 'Practise now', exact: true })
+      await trigger.click()
+      const dialog = page.getByRole('dialog', { name: 'Your mistakes' })
+      const prompt = dialog.locator('.deck-prompt')
+      const progress = dialog.locator('.deck-progress')
+      const status = dialog.locator('.deck-status')
+      await prompt.filter({ hasText: '10... cxb5 was a blunder' }).waitFor()
+      assert(await progress.innerText() === '2 cards left today', `the deck counts ${await progress.innerText()}`)
+      assert(await prompt.evaluate(el => el === document.activeElement), 'focus did not go to the card')
+      assert((await prompt.innerText()).startsWith('Black to move. In Paul Morphy vs Duke Karl / Count Isouard (1858), 10... cxb5 was a blunder.'),
+        `the card does not say where it came from: ${await prompt.innerText()}`)
+      const orientation = await page.evaluate(() => {
+        const squares = [...document.querySelectorAll('#deck-board-board [data-square], [id^="deck-board"] [data-square]')]
+        return squares.length ? squares[0].getAttribute('data-square') : null
+      })
+      assert(orientation === 'h1', `the deck's board is not turned to Black: first square ${orientation}`)
+      assert(await page.locator('#deck-board-board, [id^="deck-board"]').first().count() === 1, 'the deck has no board of its own')
+
+      const field = dialog.getByLabel('Or type it')
+      await field.fill('cxb5'); await field.press('Enter')
+      await status.filter({ hasText: 'cxb5 is the move from the game. Look for a better one.' }).waitFor()
+      await field.fill('Ke2'); await field.press('Enter')
+      await status.filter({ hasText: 'That move is not legal here.' }).waitFor()
+      await dialog.getByRole('button', { name: 'Show answer', exact: true }).click()
+      await status.filter({ hasText: 'The move was Qb4+.' }).waitFor()
+      const next = dialog.getByRole('button', { name: 'Next card', exact: true })
+      await next.waitFor()
+      assert(await next.evaluate(el => el === document.activeElement), 'focus did not move to Next card')
+      // Shown, so it comes back once at the end of today's cards.
+      await progress.filter({ hasText: '3 cards left today' }).waitFor({ timeout: 5000 })
+        .catch(async () => assert(false, `a shown card was not queued again: ${await progress.innerText()}`))
+      await next.click()
+
+      await prompt.filter({ hasText: '12... Rd8 was a mistake' }).waitFor()
+      assert(await prompt.evaluate(el => el === document.activeElement), 'focus did not go to the second card')
+      await field.fill('Qb4'); await field.press('Enter')
+      await status.filter({ hasText: 'Correct: Qb4.' }).waitFor()
+      await dialog.getByRole('button', { name: 'Next card', exact: true }).click()
+
+      await prompt.filter({ hasText: '10... cxb5 was a blunder' }).waitFor()
+      await progress.filter({ hasText: '1 card left today' }).waitFor({ timeout: 5000 })
+        .catch(async () => assert(false, `the last card counts ${await progress.innerText()}`))
+      await dialog.locator('[data-square="e7"]').click()
+      await dialog.locator('[data-square="b4"]').click()
+      await status.filter({ hasText: 'Correct: Qb4+.' }).waitFor()
+      await dialog.getByRole('button', { name: 'Finish', exact: true }).click()
+      await dialog.getByText('You practised 3 cards. Nothing more is due today.').waitFor()
+      await dialog.getByText('2 cards in your deck.').waitFor()
+
+      // Whole days: nothing answered today is due again today.
+      stored = await readDeck(page)
+      const endOfToday = await page.evaluate(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime() })
+      const today = await page.evaluate(() => { const d = new Date(); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` })
+      assert(stored.cards.every(card => card.schedule && card.schedule.due >= endOfToday && card.introducedOn === today),
+        `a practised card is due again today: ${JSON.stringify(stored.cards.map(card => card.schedule))}`)
+      const days = stored.meta.find(record => record.key === 'practice-days')
+      assert(JSON.stringify(days?.days) === JSON.stringify([today]), `today was not recorded as practised: ${JSON.stringify(days)}`)
+
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Practise now', null, { timeout: 3000 })
+        .catch(async () => assert(false, `closing the deck did not return focus to Practise now, but to ${await page.evaluate(() =>
+          `${document.activeElement?.tagName}.${document.activeElement?.className} "${document.activeElement?.textContent?.trim().slice(0, 40)}"`)}`))
+      assert(errors.length === 0, `mistake deck errors: ${errors.join('; ')}`)
+      console.log('  mistake deck (1280px): asked which side once and remembered it; 2 of Black\'s costly moves added, none twice; refused the game\'s move and an illegal one, re-asked a shown card, accepted typed and clicked answers; scheduled in whole days')
+    } finally {
+      await context.close()
+    }
+  }
+
+  // ── Phone: the Start card, a removal that sticks, and the backup ──
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', hasTouch: true, isMobile: true })
+    const errors = []
+    try {
+      const first = await context.newPage()
+      first.on('pageerror', error => errors.push(error.message))
+      await first.addInitScript(fakeEngineScript('practice-ownership'))
+      await first.addInitScript(({ readings, settings }) => {
+        window.__practiceReadings = readings
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify(settings))
+      }, { readings, settings: settings({ playerNames: [black.toUpperCase()] }) })
+      await first.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await importAndReview(first)
+      await first.locator('.deck-review-note').getByRole('status')
+        .filter({ hasText: '2 positions from this game went to your mistake deck.' }).waitFor()
+      // Its game is saved as it closes; the next visit starts with nothing on the board.
+      await first.close()
+
+      const page = await context.newPage()
+      page.on('pageerror', error => errors.push(error.message))
+      await page.addInitScript(fakeEngineScript('practice-ownership'))
+      await page.addInitScript(({ readings }) => {
+        window.__practiceReadings = readings
+        if (sessionStorage.getItem('deck-fresh')) return
+        sessionStorage.setItem('deck-fresh', '1')
+        localStorage.removeItem('webchess:auto-saved-game:v1')
+        const stored = JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}')
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ ...stored, workspaceMode: 'play' }))
+      }, { readings })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const due = page.getByTestId('deck-due')
+      await due.waitFor({ timeout: 15000 })
+      const offer = (await due.innerText()).replace(/\s+/g, ' ').trim()
+      assert(offer === 'Practise your mistakes 2 due today', `the Start card offers "${offer}"`)
+      await due.click()
+      const dialog = page.getByRole('dialog', { name: 'Your mistakes' })
+      await dialog.locator('.deck-prompt').filter({ hasText: '10... cxb5 was a blunder' }).waitFor()
+      const fit = await page.evaluate(() => {
+        const panel = document.querySelector('.deck-dialog').getBoundingClientRect()
+        const board = document.querySelector('[data-testid="deck-board"]').getBoundingClientRect()
+        const buttons = [...document.querySelectorAll('.deck-actions button')].map(button => button.getBoundingClientRect())
+        return {
+          overflow: document.documentElement.scrollWidth > innerWidth,
+          panelInside: panel.left >= 0 && panel.right <= innerWidth,
+          board: Math.round(board.width), square: Math.abs(board.width - board.height) < 2,
+          buttonsTall: buttons.every(box => box.height >= 40),
+        }
+      })
+      assert(!fit.overflow && fit.panelInside && fit.square && fit.board >= 280 && fit.buttonsTall, `the deck does not fit a phone: ${JSON.stringify(fit)}`)
+      assert(!(await dialog.getByLabel('Or type it').evaluate(el => el === document.activeElement)), 'the phone keyboard was opened for the first card')
+
+      await dialog.getByRole('button', { name: 'Remove from deck', exact: true }).click()
+      await dialog.locator('.deck-prompt').filter({ hasText: '12... Rd8 was a mistake' }).waitFor()
+      assert(await dialog.locator('.deck-progress').innerText() === '1 card left today', 'removing a card did not take it from today')
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      await page.getByTestId('deck-due').filter({ hasText: '1 due today' }).waitFor()
+
+      // Reviewed again from the Start card, the removed card stays removed.
+      await page.getByTestId('start-card').getByRole('button', { name: 'Analyze a game' }).click()
+      await page.locator('.pgn-dialog textarea').fill(pgn)
+      await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      await page.getByTestId('key-moments').waitFor({ timeout: 30000 })
+      await page.locator('.deck-review-note').getByRole('status')
+        .filter({ hasText: 'Your costly moves from this game are already in your mistake deck.' }).waitFor({ timeout: 30000 })
+      const stored = await readDeck(page)
+      const removed = stored.meta.find(record => record.key === 'removed-cards')
+      assert(stored.cards.length === 1 && stored.cards[0].moveLabel === '12... Rd8' && removed?.ids?.length === 1,
+        `the removed card came back: ${JSON.stringify({ cards: stored.cards.map(card => card.moveLabel), removed })}`)
+
+      // The library's backup carries the deck.
+      await page.getByRole('button', { name: 'Open saved games library' }).first().click()
+      const library = page.locator('.library-dialog')
+      await library.waitFor()
+      const [download] = await Promise.all([page.waitForEvent('download'), library.getByRole('button', { name: 'Export backup', exact: true }).click()])
+      const backup = JSON.parse(fs.readFileSync(await download.path(), 'utf8'))
+      assert(backup.deck?.cards?.length === 1 && backup.deck.removed?.length === 1, `the backup does not carry the deck: ${JSON.stringify(backup.deck)?.slice(0, 200)}`)
+      // With no game saved, the deck alone is still worth a backup.
+      await library.getByRole('status').filter({ hasText: 'Exported your mistake deck of 1 card.' }).waitFor()
+      assert(errors.length === 0, `mistake deck (phone) errors: ${errors.join('; ')}`)
+      console.log('  mistake deck (390px): a known name added without asking; the Start card offered "2 due today"; the card fit; a removed card stayed removed through another review; the backup carried the deck')
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
  * The installed app opens what is shared with it (F4).
  *
  * A share from another app arrives as `?share_text=` and friends (the
@@ -26173,6 +26407,7 @@ async function main() {
       'engine-prefetch': checkTheEngineDownloadsBeforeItIsAskedFor,
       'share-target': checkTheAppOpensWhatIsSharedWithIt,
       'piece-sets': checkPieceSetsAndCapturedPieces,
+      'mistake-deck': checkTheMistakeDeck,
       'lookup-failures': checkAFailedLookupSaysSoPlainly,
       'graph-guide': checkGraphEstimateGuide,
       'board-canvas': checkBoardCanvas,
@@ -27184,6 +27419,7 @@ async function main() {
       checkTheEngineDownloadsBeforeItIsAskedFor,
       checkTheAppOpensWhatIsSharedWithIt,
       checkPieceSetsAndCapturedPieces,
+      checkTheMistakeDeck,
       checkAFailedLookupSaysSoPlainly,
       checkTheLibrarySurvivesABackup,
       checkLibraryBackupLimits,

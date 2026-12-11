@@ -7076,6 +7076,89 @@ button.hint-btn {
   margin-bottom: 0;
 }
 
+/* Today's mistake deck: under the primary action, quieter than it, and only on
+   a day there is something to practise. */
+.start-card-deck {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem 0.4rem;
+  min-height: 44px;
+  margin-bottom: 0.45rem;
+  border-color: var(--border-accent);
+}
+
+/* After a finished review: what went to the mistake deck, or one question first. */
+.deck-review-note {
+  margin-bottom: var(--space-md);
+  padding: 0.65rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+}
+
+.deck-review-note h3 {
+  margin: 0 0 0.35rem;
+}
+
+.deck-review-note .panel-copy {
+  margin: 0 0 0.5rem;
+}
+
+.deck-review-note .inline-actions {
+  margin-bottom: 0;
+}
+
+/* Stacked: a name can be long ("Duke Karl / Count Isouard"), and three such
+   choices side by side in a 300px panel would each wrap to a column of words. */
+.deck-review-note .deck-review-sides {
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-bottom: 0;
+}
+
+.deck-review-note .deck-review-sides > button {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.deck-review-note button {
+  min-height: 40px;
+}
+
+.deck-review-name {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+/* Settings: the names the reader plays under. */
+.player-names-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  margin: 0.5rem 0;
+}
+
+.player-names-row input {
+  min-width: 0;
+  min-height: 36px;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.player-names-row .panel-copy {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 /* Stacked, one action a row: side by side at the panel's width the primary
    button wrapped its label onto two lines. */
 .game-over-card .game-over-actions {

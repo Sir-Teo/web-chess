@@ -220,6 +220,13 @@ describe('the three settings added in one session, which is why this file exists
     expect(loadPersistedSettings().pieceSetId).toBe('standard')
   })
 
+  it('keeps the reader’s player names, dropping anything that is not one', () => {
+    installStorage(stored({ playerNames: ['Ann', 7, 'ann', ' Bob '] }))
+    expect(loadPersistedSettings().playerNames).toEqual(['Ann', 'Bob'])
+    installStorage(stored({ playerNames: 'Ann' }))
+    expect(loadPersistedSettings().playerNames).toEqual([])
+  })
+
   it('keeps a time control it offers and refuses one it does not', () => {
     installStorage(stored({ timeControlId: '3+2' }))
     expect(loadPersistedSettings().timeControlId).toBe('3+2')
@@ -301,6 +308,7 @@ describe('writing settings out', () => {
       workspaceMode: 'analysis',
       boardThemeId: 'ocean',
       pieceSetId: 'firi',
+      playerNames: ['Ann', 'Bob'],
       timeControlId: '5+0',
       soundEnabled: false,
       multiPv: 5,

@@ -50,6 +50,8 @@ type Props = {
      */
     onExportPgn: () => string
     onImportBackup: (json: string) => LibraryWriteResult
+    /** Cards in the mistake deck, which the backup carries too. */
+    deckCards?: number
     /**
      * Whether anything saved here will outlive the tab. False when the browser
      * refuses both stores -- private mode, an enterprise policy, a full quota.
@@ -74,6 +76,14 @@ const PAGE_SIZE = 100
 const PGN_DOWNLOAD_ERROR = 'The browser could not start the PGN download. Try Export PGN again.'
 const MATCHES_DOWNLOAD_ERROR = 'The browser could not start the selection download. Try Export matches again.'
 const BACKUP_DOWNLOAD_ERROR = 'The browser could not start the backup download. Try Export backup again.'
+
+/** What one backup file held: the games, and the mistake deck when there is one. */
+function backupExportedText(games: number, deckCards: number): string {
+    const deck = `your mistake deck of ${deckCards} ${deckCards === 1 ? 'card' : 'cards'}`
+    if (games === 0) return deckCards > 0 ? `Exported ${deck}.` : 'Exported 0 games.'
+    const exported = `Exported ${games} ${games === 1 ? 'game' : 'games'}`
+    return deckCards > 0 ? `${exported} and ${deck}.` : `${exported}.`
+}
 const backupPartDownloadError = (index: number) => `The browser could not start backup part ${index + 1}. Try that part again.`
 const ROW_BUTTONS = '.library-favorite, .library-row-actions > button'
 const BACKUP_TOO_LARGE_MESSAGE = 'That backup is too large. Import one exported backup part at a time.'
@@ -115,6 +125,7 @@ export function LibraryDialog({
     onExportBackup,
     onExportPgn,
     onImportBackup,
+    deckCards = 0,
     storageIsDurable,
     historical,
 }: Props) {
@@ -381,7 +392,7 @@ export function LibraryDialog({
             setError(null)
             setStatus(parts.length > 1
                 ? `Your library needs ${parts.length} backup files. Download every part below. To restore the full library, import each part.`
-                : `Exported ${stats.count} ${stats.count === 1 ? 'game' : 'games'}.`)
+                : backupExportedText(stats.count, deckCards))
         } catch {
             setStatus(null)
             setError(BACKUP_DOWNLOAD_ERROR)
@@ -804,10 +815,11 @@ export function LibraryDialog({
                         className="btn-cancel"
                         onClick={handleExport}
                         aria-describedby={error === BACKUP_DOWNLOAD_ERROR ? errorId : undefined}
-                        disabled={!games.length}
+                        disabled={!games.length && deckCards === 0}
                         title={games.length
-                            ? 'Every saved game with its details, as one file to keep'
-                            : 'Nothing to back up yet — save a game first.'}
+                            ? `Every saved game with its details${deckCards > 0 ? ', and your mistake deck,' : ''} as one file to keep`
+                            : deckCards > 0 ? 'Your mistake deck, as one file to keep'
+                                : 'Nothing to back up yet — save a game first.'}
                     >
                         <IconDownload /> Export backup
                     </button>

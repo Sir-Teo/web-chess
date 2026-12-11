@@ -37,6 +37,11 @@ it under budget):
   and the picture of a position (`components/positionImage.ts`). Only reading
   the shared fields off the address (`engine/shareTargetUrl.ts`, with
   `hooks/useAppLaunches.ts`) is in the entry.
+- The mistake deck. Its summary for the first screen is read in idle time
+  (`hooks/useMistakeDeck.ts` with `engine/deckActions.ts`); the practice
+  dialog (`components/DeckDialog.tsx`) brings the scheduler, ts-fsrs, with it.
+  Only deciding whose moves a review hands over (`engine/deckSides.ts`) is in
+  the entry.
 - The piece sets other than the board's own (`assets/pieces/<set>/`), one
   chunk each, through `components/pieceArt.tsx`. A reader who chose one gets
   it before the first render (`main.tsx` waits up to 1.5 s for it), so the
@@ -101,6 +106,17 @@ game replay for the same reason.
 Grades are on winning chances, not centipawns; see [grading.md](grading.md).
 The game phase comes from material in the position before the move.
 
+A review that runs to the end hands the reader's costly moves to the mistake
+deck (`engine/mistakeDeck.ts`): the position before each mistake, blunder or
+miss, with the engine's move as the answer. Whose moves those are comes from
+the game played here, or a name the reader has claimed; otherwise the review
+asks once (`engine/deckSides.ts`). A card is keyed by the position and the
+move played, so the same mistake in another game counts on the same card, and
+a removed card stays removed. When to ask again is FSRS in whole days
+(`engine/deckScheduler.ts`); nothing is self-graded: found at once is Good,
+found after a wrong try is Hard, shown is Again, and a shown card is asked
+once more at the end of the session.
+
 ## Storage and services
 
 | What | Where | Module |
@@ -110,6 +126,7 @@ The game phase comes from material in the position before the move.
 | Settings | localStorage | `engine/appSettings.ts` |
 | Cloud eval, tablebase, opening caches | localStorage, bounded | `engine/storageCache.ts` |
 | Saved reviews | IndexedDB | `engine/savedReviewStorage.ts` |
+| Mistake deck: cards, practice days, removed cards | IndexedDB, one transaction per change | `engine/deckStorage.ts` |
 
 Every reader normalizes what it gets back and never throws on bad data.
 Lichess requests go through `engine/lichessQueue.ts`: one at a time, with a
