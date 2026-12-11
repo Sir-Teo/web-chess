@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react'
 import { execSync } from 'node:child_process'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { deferStylesheets } from './src/engine/indexHtml'
+import { deferStylesheets } from './src/engine/indexHtml.ts'
 
 const crossOriginIsolationHeaders = {
   'Cross-Origin-Opener-Policy': 'same-origin',

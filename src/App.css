@@ -66,8 +66,11 @@ body.resizing * {
   border: 1px solid var(--border-subtle);
   background: var(--bg-panel);
   box-shadow: var(--shadow-md);
-  backdrop-filter: blur(18px);
+  /* Prefixed first, here and everywhere: the minifier keeps the last of the
+     pair, and the -webkit- form alone draws no blur outside Safari
+     (scripts/check-built-css.ts). */
   -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -331,8 +334,8 @@ input[type="checkbox"] {
   border: none;
   background: transparent;
   box-shadow: none;
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   flex-direction: row;
   align-items: center;
   overflow: visible;
@@ -704,8 +707,8 @@ input[type="checkbox"] {
   border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
-  backdrop-filter: blur(32px);
   -webkit-backdrop-filter: blur(32px);
+  backdrop-filter: blur(32px);
   box-shadow:
     var(--shadow-lg),
     0 0 0 1px var(--border-subtle);
@@ -2058,8 +2061,8 @@ button.board-meta-opening {
   place-items: center;
   padding: 1rem;
   background: var(--backdrop);
-  backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }
 
 .lazy-dialog-panel {
@@ -4885,8 +4888,8 @@ button.pv-move:focus-visible {
     width: 100% !important;
     overflow-x: hidden;
     background: var(--bg-inset);
-    backdrop-filter: blur(24px);
     -webkit-backdrop-filter: blur(24px);
+    backdrop-filter: blur(24px);
     z-index: 200;
   }
 
@@ -5051,8 +5054,8 @@ button.pv-move:focus-visible {
   /* Mobile settings backdrop */
   .top .settings-menu[open] .settings-backdrop {
     background: var(--backdrop);
-    backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
     /* Fixed, so `100%` is the initial containing block -- the viewport without
        its scrollbar, which is what a backdrop should cover. */
     width: 100%;
@@ -7346,8 +7349,8 @@ button.hint-btn {
  * as a shorthand, which would otherwise reset the arrow to nothing.
  */
 .app-shell select {
-  appearance: none;
   -webkit-appearance: none;
+  appearance: none;
   /* A chevron, in a grey that reads on both themes. Decoration: the control
      is already named by its label and announced as a listbox. */
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%23888888' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
