@@ -196,6 +196,24 @@ a board that had not yet started to resize. It now waits for the board to
 fit, up to 15 seconds, and records the page's rendering state if it does
 not.
 
+On the third run (`9224acb`) the WebKit smoke passed. Three checks failed,
+and two of them were races in the checks that also fail here once CI's own
+browser is used (Playwright's Chromium 151 rather than this container's
+Chrome 158):
+
+- The Engine Lab check typed its next console command as soon as the last
+  setting was stored, before the engine's `readyok`, and the console
+  rightly refused it. That failed 3 of 8 runs here and 0 of 12 once the check
+  waited for the console to be idle.
+- The Opening Intel check advanced its fake clock before a ResizeObserver
+  had reported the new text size, so the layout moved after the field was
+  revealed. That failed 3 of 18 runs here and 0 of 14 once the check waited
+  for that report.
+
+The third, the saved-review delete check, failed on CI twice and in none of
+33 runs here, in either browser, with or without CPU throttling. It now
+reports where focus went if it fails again.
+
 **Part 1, bugs and operations.** B1–B14 are fixed, each with a test. O3
 (deploys gated on `npm run verify`) and O4 (a live-site check after each
 deploy and daily) are done. O1 (merge and deploy) is done. One item needs
