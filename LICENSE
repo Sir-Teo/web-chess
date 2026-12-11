@@ -26,3 +26,13 @@ Bundled Stockfish engine assets
 
 The Stockfish engine assets bundled under public/engine are distributed under
 GPL-3.0. See public/engine/Copying.txt for the Stockfish license text.
+
+Bundled piece sets
+
+The optional piece sets under src/assets/pieces are distributed under their
+own licences, which are served with the app from public/pieces:
+- Chessnut, by Alexis Luengas, under the Apache License 2.0
+  (public/pieces/chessnut/LICENSE.txt and COPYRIGHT.txt).
+- Firi, by James Faure, under Creative Commons Attribution 4.0 International
+  (public/pieces/firi/LICENSE.txt).
+See src/assets/pieces/README.md for their sources.

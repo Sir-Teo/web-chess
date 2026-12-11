@@ -1274,7 +1274,8 @@ button.board-meta-opening {
 
    `display: block` on the SVG is the whole fix: no line box, no strut, no
    descender, and the wrapper measures the square exactly. */
-[data-piece]>svg {
+[data-piece]>svg,
+[data-piece]>img {
   display: block;
 }
 
@@ -1403,10 +1404,14 @@ button.board-meta-opening {
   }
 }
 
+/* The pieces themselves, in the board's set, rather than font glyphs that
+   matched none of them. */
 .promotion-glyph {
-  font-size: min(2.35rem, 12vh);
-  font-size: min(2.35rem, 12dvh);
-  line-height: 1;
+  display: block;
+  width: min(2.35rem, 12vh);
+  height: min(2.35rem, 12vh);
+  width: min(2.35rem, 12dvh);
+  height: min(2.35rem, 12dvh);
 }
 
 .promotion-cancel {
@@ -6582,6 +6587,25 @@ button.board-theme-swatch.selected .board-theme-name {
   color: var(--text-heading);
 }
 
+/* A piece fills its square of the chip, as on the board. */
+.piece-set-chip>span {
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+}
+
+.piece-set-chip>span>* {
+  width: 100%;
+  height: 100%;
+}
+
+/* What a CC BY or Apache licence asks for: who made the set, and the terms. */
+.piece-set-credit {
+  margin: 0;
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+}
+
 /* The takeback sits under the Play Focus switches rather than beside Analyze
    and Stop: those are engine commands and this changes the game. */
 .takeback-row {
@@ -6755,6 +6779,45 @@ button.hint-btn {
 .board-meta-flow>.board-meta-material {
   flex: none;
   color: var(--text-secondary);
+}
+
+/* The count, then the captures that have not cancelled out, drawn as the
+   pieces they were. A run of the same piece overlaps, as on other boards, so
+   five pawns take the room of three. */
+.board-meta-material-visual {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+}
+
+.material-pieces {
+  display: inline-flex;
+  align-items: center;
+}
+
+.material-pieces>span {
+  display: block;
+  width: 1.5em;
+  height: 1.5em;
+  /* Read at the size of a piece, not of a letter, without making the strip
+     any taller than its text. */
+  margin-block: -0.25em;
+}
+
+.material-pieces>span.is-repeat {
+  margin-left: -0.65em;
+}
+
+.material-for {
+  color: var(--text-tertiary);
+}
+
+/* On a phone the strip is a scrolling row and every word pushes the next
+   reading further off its end. The two groups are told apart by colour. */
+@media (max-width: 520px) {
+  .material-for {
+    display: none;
+  }
 }
 
 /* The offer to put a database file in the library, under the message that

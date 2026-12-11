@@ -24,6 +24,11 @@ export type PositionImageOptions = {
   lastMove?: { from: string; to: string } | null
   /** The set the board draws with; react-chessboard's own by default. */
   pieces?: PieceRenderObject
+  /**
+   * A chosen set's own SVG files (`components/pieceArt.tsx`), drawn as they
+   * are; when given, `pieces` is not used.
+   */
+  svgs?: Partial<Record<PieceCode, string>>
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {
@@ -36,14 +41,22 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Each piece the position holds, as an image: rendered once with React into a
- * detached element, read back as SVG markup and loaded from a blob URL. Same
- * origin, so the canvas stays readable.
+ * Each piece the position holds, as an image loaded from a blob URL, which is
+ * same-origin, so the canvas stays readable. A chosen set is already SVG
+ * markup; the board's own set is rendered once with React into a detached
+ * element and read back.
  */
-async function pieceImages(pieces: PieceRenderObject, codes: Iterable<PieceCode>): Promise<Map<PieceCode, HTMLImageElement>> {
+async function pieceImages(pieces: PieceRenderObject, codes: Iterable<PieceCode>, svgs?: PositionImageOptions['svgs']): Promise<Map<PieceCode, HTMLImageElement>> {
+  const markup = new Map<PieceCode, string>()
+  if (svgs) {
+    for (const code of codes) {
+      const svg = svgs[code]
+      if (svg) markup.set(code, svg)
+    }
+    return imagesOf(markup)
+  }
   const host = document.createElement('div')
   const root = createRoot(host)
-  const markup = new Map<PieceCode, string>()
   try {
     for (const code of codes) {
       const render = pieces[code]
@@ -59,6 +72,10 @@ async function pieceImages(pieces: PieceRenderObject, codes: Iterable<PieceCode>
   } finally {
     root.unmount()
   }
+  return imagesOf(markup)
+}
+
+async function imagesOf(markup: Map<PieceCode, string>): Promise<Map<PieceCode, HTMLImageElement>> {
   const images = new Map<PieceCode, HTMLImageElement>()
   await Promise.all([...markup].map(async ([code, svg]) => {
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
@@ -71,10 +88,10 @@ async function pieceImages(pieces: PieceRenderObject, codes: Iterable<PieceCode>
   return images
 }
 
-export async function renderPositionPng({ fen, orientation, theme, lastMove, pieces = defaultPieces }: PositionImageOptions): Promise<Blob> {
+export async function renderPositionPng({ fen, orientation, theme, lastMove, pieces = defaultPieces, svgs }: PositionImageOptions): Promise<Blob> {
   const layout = positionImageLayout(fen, orientation, lastMove)
   const codes = new Set(layout.squares.flatMap(square => square.piece ? [square.piece] : []))
-  const images = await pieceImages(pieces, codes)
+  const images = await pieceImages(pieces, codes, svgs)
 
   const canvas = document.createElement('canvas')
   canvas.width = SQUARE * 8

@@ -2,7 +2,7 @@ import { memo } from 'react'
 import type { Move, Square } from 'chess.js'
 import {
   Chessboard, defaultArrowOptions, fenStringToPositionObject,
-  type Arrow, type ChessboardOptions, type PieceDropHandlerArgs,
+  type Arrow, type ChessboardOptions, type PieceDropHandlerArgs, type PieceRenderObject,
 } from 'react-chessboard'
 import { moveHintStyle, notationHalo, type BoardTheme } from '../engine/boardThemes'
 import { CHECK_SQUARE_STYLE, MARK_COLORS, checkedKingSquare, lastMoveSquareStyle, selectedSquareStyle, squareMarkStyle, type SquareMarks } from '../engine/boardMarks'
@@ -54,6 +54,8 @@ type Props = {
   width: number
   notationFontSize: string
   theme: BoardTheme
+  /** The chosen piece set; the board's own when absent. */
+  pieces?: PieceRenderObject
   previewMove: string | undefined
   lastMove: Move | null
   premove: Premove | null
@@ -74,7 +76,7 @@ type Props = {
 
 /** Only board changes should update the library's context and its 64 squares. */
 export const BoardCanvas = memo(function BoardCanvas({
-  position, orientation, width, notationFontSize, theme, previewMove, lastMove,
+  position, orientation, width, notationFontSize, theme, pieces: pieceSet, previewMove, lastMove,
   premove, markedSquares, selectedSquare, legalTargets, showCheck, arrows, allowDrawingArrows,
   allowDragging, reduceMotion, onPieceDrop, onSquareClick, onSquareMouseDown, onSquareMouseUp,
 }: Props) {
@@ -83,6 +85,7 @@ export const BoardCanvas = memo(function BoardCanvas({
   return (
     <Chessboard options={{
       position,
+      ...(pieceSet ? { pieces: pieceSet } : {}),
       boardOrientation: orientation,
       onPieceDrop,
       onSquareClick: ({ square }) => onSquareClick(square as Square),

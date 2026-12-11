@@ -1,3 +1,5 @@
+import type { PieceCode } from './pieceSets'
+
 /**
  * Where everything goes in a picture of a position (`positionImage.ts` draws
  * it): the squares, the pieces, the last move and the coordinates, in grid
@@ -6,8 +8,7 @@
 
 export type ImageOrientation = 'white' | 'black'
 
-/** A piece as react-chessboard names it: colour then letter, as in `wN`. */
-export type PieceCode = `${'w' | 'b'}${'P' | 'N' | 'B' | 'R' | 'Q' | 'K'}`
+export type { PieceCode }
 
 export type ImageSquare = {
   square: string

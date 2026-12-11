@@ -162,7 +162,7 @@ import {
   type ClockState,
 } from './engine/chessClock'
 import { describeGameEnd, describeGameEndFromPath, gameResultScore } from './engine/gameEnd'
-import { describeCaptures, materialAdvantageLabel, materialBalance, type MaterialMove } from './engine/material'
+import { materialBalance, type MaterialMove } from './engine/material'
 import { hasMatingMaterial } from './engine/matingMaterial'
 import {
   resignDisabledReason,
@@ -251,6 +251,10 @@ import { CommandPaletteDialog } from './components/CommandPaletteDialog'
 import type { Command } from './components/commandPalette'
 import { COMMAND_PALETTE_ARIA_KEYSHORTCUTS, commandPaletteShortcutLabel, isCommandPaletteChord } from './components/commandPalette'
 import { lazyChunk } from './components/lazyChunk'
+import { pieceImage, usePieceArt } from './components/pieceArt'
+import type { PieceCode } from './engine/pieceSets'
+import { PieceSetPicker } from './components/PieceSetPicker'
+import { MaterialCount } from './components/MaterialCount'
 import './App.css'
 
 const NewGameDialog = lazy(() =>
@@ -367,10 +371,6 @@ const PROMOTION_OPTIONS: Array<{ piece: PromotionPiece; label: string }> = [
 ]
 const PROMOTION_KEYS: Record<string, PromotionPiece | undefined> = {
   q: 'q', r: 'r', b: 'b', n: 'n',
-}
-const PROMOTION_GLYPHS: Record<'w' | 'b', Record<PromotionPiece, string>> = {
-  w: { q: '♕', r: '♖', b: '♗', n: '♘' },
-  b: { q: '♛', r: '♜', b: '♝', n: '♞' },
 }
 /**
  * A hint answers "what is best here?", so it is asked at full strength rather
@@ -844,6 +844,8 @@ function App() {
   const [timeControlId, setTimeControlId] = useState<string>(persistedSettings.timeControlId)
   const [boardThemeId, setBoardThemeId] = useState<string>(persistedSettings.boardThemeId)
   const boardTheme = useMemo(() => boardThemeById(boardThemeId), [boardThemeId])
+  const [pieceSetId, setPieceSetId] = useState<string>(persistedSettings.pieceSetId)
+  const pieceArt = usePieceArt(pieceSetId)
   const [theme, setTheme] = useState<ThemePreference>(persistedSettings.theme)
   const [systemPrefersLight, setSystemPrefersLight] = useState(readSystemPrefersLight)
   useEffect(() => {
@@ -3427,6 +3429,7 @@ function App() {
       autoFlipBoard,
       timeControlId,
       boardThemeId,
+      pieceSetId,
       theme,
       lastDifficulty: aiDifficulty,
       lastSideChoice: sideChoice,
@@ -3468,6 +3471,7 @@ function App() {
     autoFlipBoard,
     timeControlId,
     boardThemeId,
+    pieceSetId,
     theme,
     quickMovetimeMs,
     searchDepth,
@@ -6722,11 +6726,14 @@ function App() {
     const move = gameTree.current.move
     try {
       const { handOverPositionImage: handOver } = await import('./components/positionImage')
-      await handOver({ fen, orientation, theme: boardTheme, lastMove: move ? { from: move.from, to: move.to } : null, share, announce })
+      await handOver({
+        fen, orientation, theme: boardTheme, svgs: pieceArt?.svgs,
+        lastMove: move ? { from: move.from, to: move.to } : null, share, announce,
+      })
     } catch {
       announce('The position image could not be made')
     }
-  }, [announce, boardTheme, fen, gameTree, orientation])
+  }, [announce, boardTheme, fen, gameTree, orientation, pieceArt])
   const openInLichess = useCallback(() => {
     // The line the reader is standing in, up to where they stand -- not the
     // main line, which may be a different game by now.
@@ -7568,18 +7575,6 @@ function App() {
       linePreview?.moves ?? currentPathNodes.flatMap(node => node.move ? [node.move] : [])),
     [currentPathNodes, displayedFen, linePreview, mainLineNodes],
   )
-  const materialLeader: 'w' | 'b' | null = material.delta > 0 ? 'w' : material.delta < 0 ? 'b' : null
-  const materialDetail = useMemo(() => {
-    if (!materialLeader) return null
-    const lead = `${materialLeader === 'w' ? 'White' : 'Black'} is up ${Math.abs(material.delta)}.`
-    const taken = describeCaptures(material.capturedByWhite)
-    const lost = describeCaptures(material.capturedByBlack)
-    // A position set up from a FEN can start uneven with nothing captured, and
-    // "up 5, having taken nothing" reads as a contradiction rather than a fact
-    // about where the game began.
-    if (!taken && !lost) return lead
-    return `${lead} White has taken ${taken || 'nothing'}; Black has taken ${lost || 'nothing'}.`
-  }, [material, materialLeader])
   const currentMoveQuality = gameTree.current.quality
   /**
    * The same control on both analysis tabs.
@@ -8330,6 +8325,7 @@ function App() {
                     ))}
                   </div>
                 </div>
+                <PieceSetPicker value={pieceSetId} onChange={setPieceSetId} theme={boardTheme} />
                 <div className="board-theme-row">
                   <span className="board-theme-label" id="app-theme-label">Theme</span>
                   <div className="analysis-mode-pills" role="group" aria-labelledby="app-theme-label">
@@ -8994,14 +8990,7 @@ function App() {
                   Preview · {linePreview.label}
                 </span>
               )}
-              {!reviewPractice && materialLeader && materialDetail && (
-                <span className="board-meta-material" title={materialDetail}>
-                  <span aria-hidden="true">
-                    {materialLeader === 'w' ? 'White' : 'Black'} {materialAdvantageLabel(material.delta, materialLeader)}
-                  </span>
-                  <span className="visually-hidden">{materialDetail}</span>
-                </span>
-              )}
+              {!reviewPractice && <MaterialCount material={material} art={pieceArt} />}
               {!reviewPractice && importedPlayers && (
                 <span className="board-meta-game" title={importedGameTitle}>
                   {importedResult && <strong>{importedResult}</strong>}
@@ -9152,6 +9141,7 @@ function App() {
                     width={renderedBoardWidth}
                     notationFontSize={notationFontSize}
                     theme={boardTheme}
+                    pieces={pieceArt?.board}
                     previewMove={linePreview?.uci}
                     lastMove={reviewPracticeChecking?.move ?? currentBoardMove}
                     premove={premove}
@@ -9190,7 +9180,7 @@ function App() {
                           title={`Promote to ${option.label} (${option.piece.toUpperCase()})`}
                         >
                           <span className="promotion-glyph" aria-hidden="true">
-                            {PROMOTION_GLYPHS[promotionColor][option.piece]}
+                            {pieceImage(pieceArt, `${promotionColor}${option.piece.toUpperCase()}` as PieceCode)}
                           </span>
                           <span className="promotion-label">{option.label}</span>
                           <kbd aria-hidden="true">{option.piece.toUpperCase()}</kbd>
@@ -10177,6 +10167,7 @@ function App() {
                       orientation={orientation}
                       lastMove={currentBoardMove}
                       theme={boardTheme}
+                      pieceArt={pieceArt}
                       moveLabel={pinnedReviewMove}
                       quality={pinnedReviewRow?.quality ?? null}
                       nextMoveLabel={pinnedNextFault ? reviewMoveLabel(pinnedNextFault) : null}

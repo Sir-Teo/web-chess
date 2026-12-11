@@ -12844,7 +12844,7 @@ async function checkPreviewMaterial(browser) {
         const material = page.locator('.board-meta-material')
         const assertMaterial = async (label, stage) => {
           if (label === null) assert(await material.count() === 0, `${stage}: equal material still shows an advantage`)
-          else assert(await material.count() === 1 && (await material.locator('[aria-hidden="true"]').textContent()).trim() === label,
+          else assert(await material.count() === 1 && (await material.locator('.board-meta-material-label').textContent()).trim() === label,
             `${stage}: material does not describe the displayed board (expected ${label}, found ${(await material.allTextContents()).join(' ') || 'none'})`)
         }
         await assertMaterial(original, 'initial position')
@@ -14015,6 +14015,178 @@ async function checkAnArchiveFetchBringsBackTheGames(browser) {
   )
 
   console.log(`  archive fetch: Lichess brought back ${fetched} games in one request, chess.com ${fetchedCom} across two`)
+}
+
+/**
+ * Piece sets, and the captured pieces beside the material count (F5).
+ *
+ * The board draws with react-chessboard's own set unless the reader picks
+ * another in Settings; the others are SVG files in chunks of their own, each
+ * credited with its author and licence. Asserted: the picker and its credit,
+ * the licence text it links to, every piece on the board in the chosen set,
+ * the promotion chooser and the material strip in the same set, a reload that
+ * never shows the standard pieces first, the position picture drawn in the
+ * set, and the set still there offline. The strip shows the captures that do
+ * not cancel out -- a knight "for" a pawn -- and on a phone drops the word.
+ */
+async function checkPieceSetsAndCapturedPieces(browser) {
+  const FRIED_LIVER = ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'd5', 'exd5', 'Nxd5', 'Nxf7', 'Kxf7']
+  const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+  const playLine = async page => {
+    await page.getByRole('button', { name: 'Pass and play', exact: true }).click()
+    await page.locator('.move-entry summary').click()
+    const input = page.locator('.move-entry input')
+    for (const move of FRIED_LIVER) { await input.fill(move); await input.press('Enter') }
+    await page.locator('.board-meta-material-label').waitFor()
+  }
+  const pieceSources = page => page.evaluate(() => [...document.querySelectorAll('[data-piece]')].map(piece => {
+    const image = piece.querySelector(':scope > img')
+    return image ? decodeURIComponent(image.src.split(',')[1] || '') : piece.querySelector(':scope > svg') ? 'standard' : 'none'
+  }))
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  try {
+    await page.addInitScript(fakeEngineScript())
+    // Whether the standard pieces were ever drawn, from the first paint on.
+    await page.addInitScript(() => {
+      window.__standardPiecesSeen = false
+      new MutationObserver(() => {
+        if (document.querySelector('[data-piece] > svg')) window.__standardPiecesSeen = true
+      }).observe(document, { subtree: true, childList: true })
+    })
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-piece]').first().waitFor()
+    assert((await pieceSources(page)).every(source => source === 'standard'), 'a new reader does not start with the standard pieces')
+
+    // The picker: three sets, the standard one chosen, and a credit for the others.
+    await openSettings(page)
+    const group = page.getByRole('group', { name: 'Pieces', exact: true })
+    const options = group.getByRole('button')
+    assert(await options.count() === 3, `the picker offers ${await options.count()} sets`)
+    assert(await group.getByRole('button', { name: 'Standard pieces', exact: true }).getAttribute('aria-pressed') === 'true', 'the standard set is not marked as chosen')
+    assert(await page.locator('.piece-set-credit').count() === 0, 'the standard set carries a credit it does not need')
+    await waitForAsyncCondition(page, () => document.querySelectorAll('.piece-set-chip img').length === 4, null, { message: 'the picker never showed the other sets’ knights' })
+    await group.getByRole('button', { name: 'Chessnut pieces', exact: true }).click()
+    assert(await group.getByRole('button', { name: 'Chessnut pieces', exact: true }).getAttribute('aria-pressed') === 'true', 'Chessnut is not marked as chosen')
+    const credit = page.locator('.piece-set-credit')
+    assert((await credit.textContent()).trim() === 'Chessnut pieces by Alexis Luengas, Apache 2.0', `the credit reads ${await credit.textContent()}`)
+    const licenceHref = await credit.getByRole('link').getAttribute('href')
+    assert(licenceHref === '/web-chess/pieces/chessnut/LICENSE.txt', `the licence link is ${licenceHref}`)
+    const licence = await page.evaluate(async href => { const response = await fetch(href); return { status: response.status, text: await response.text() } }, licenceHref)
+    assert(licence.status === 200 && licence.text.includes('Apache License') && licence.text.includes('Version 2.0'), 'the linked licence text is not served')
+    await closeSettings(page)
+
+    // Every piece on the board in the set, the white king the set's own.
+    await waitForAsyncCondition(page, () => document.querySelectorAll('[data-piece] > img').length === 32, null, { message: 'the board did not change to the chosen set' })
+    const onBoard = await pieceSources(page)
+    assert(onBoard.every(source => source.includes('<svg')), 'some pieces are not drawn from the set')
+    assert(await page.evaluate(() => decodeURIComponent(document.querySelector('[data-square="e1"] [data-piece] > img').src.split(',')[1])).then(svg => svg.includes('white_king')),
+      'the king on e1 is not the set’s white king')
+    assert(await page.evaluate(() => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1')).pieceSetId) === 'chessnut', 'the choice was not saved')
+
+    // The material count: Black is a knight up for a pawn.
+    await playLine(page)
+    const material = page.locator('.board-meta-material')
+    assert((await material.locator('.board-meta-material-label').textContent()).trim() === 'Black +2', `the strip says ${await material.textContent()}`)
+    assert(await material.getAttribute('title') === 'Black is up 2. White has taken two pawns; Black has taken a knight and a pawn.', `the strip’s sentence is ${await material.getAttribute('title')}`)
+    const drawn = await material.evaluate(element => [...element.querySelectorAll('.board-meta-material-visual > *')].map(part =>
+      part.classList.contains('material-pieces')
+        ? [...part.querySelectorAll('img')].map(image => decodeURIComponent(image.src.split(',')[1]).match(/id="(white|black)_(\w+)"/)?.slice(1).join(' ') || '?').join(',')
+        : part.textContent.trim()))
+    assert(JSON.stringify(drawn) === JSON.stringify(['Black +2', 'white knight', 'for', 'black pawn']), `the strip draws ${JSON.stringify(drawn)}`)
+    assert(await material.locator('.material-for').isVisible(), 'the word "for" is hidden on a wide screen')
+
+    // The promotion chooser draws the same set.
+    await page.goto(`${BASE}#fen=${encodeURIComponent('8/1P6/8/k7/8/8/8/7K w - - 0 1')}`, { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-square="b7"] [data-piece]').waitFor()
+    await page.locator('[data-square="b7"]').click()
+    await page.locator('[data-square="b8"]').click()
+    const chooser = page.locator('.promotion-chooser')
+    await chooser.waitFor()
+    const promotions = await chooser.locator('.promotion-glyph img').evaluateAll(images =>
+      images.map(image => decodeURIComponent(image.src.split(',')[1]).match(/id="white_(\w+)"/)?.[1]))
+    assert(JSON.stringify(promotions) === JSON.stringify(['queen', 'rook', 'bishop', 'knight']), `the chooser draws ${JSON.stringify(promotions)}`)
+    await page.keyboard.press('Escape')
+    await chooser.waitFor({ state: 'detached' })
+
+    // A reload starts in the set: the standard pieces are never drawn.
+    await page.goto(`${BASE}#fen=${encodeURIComponent(START)}`, { waitUntil: 'domcontentloaded' })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.locator('[data-piece]').first().waitFor()
+    await page.waitForTimeout(300)
+    assert(await page.evaluate(() => window.__standardPiecesSeen) === false, 'after a reload the standard pieces were drawn before the chosen set')
+    assert((await pieceSources(page)).every(source => source.includes('<svg')), 'after a reload the board is not in the chosen set')
+
+    // The position picture is drawn in the set: Firi's black king is gold.
+    await openSettings(page)
+    await page.getByRole('group', { name: 'Pieces', exact: true }).getByRole('button', { name: 'Firi pieces', exact: true }).click()
+    assert((await page.locator('.piece-set-credit').textContent()).trim() === 'Firi pieces by James Faure, CC BY 4.0', 'Firi is not credited')
+    await closeSettings(page)
+    await waitForAsyncCondition(page, () => [...document.querySelectorAll('[data-piece] > img')].length === 32
+      && decodeURIComponent(document.querySelector('[data-square="e8"] [data-piece] > img').src.split(',')[1]).includes('linearGradient'), null, { message: 'the board did not change to Firi' })
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+    await page.locator('.command-palette').waitFor()
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-command-id="download-position-image"] button').click()])
+    const bytes = fs.readFileSync(await download.path())
+    const gold = await page.evaluate(async base64 => {
+      const image = new Image()
+      image.src = `data:image/png;base64,${base64}`
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const context = canvas.getContext('2d')
+      context.drawImage(image, 0, 0)
+      // e8, seen from White: column 4, row 0.
+      const { data } = context.getImageData(4 * 90, 0, 90, 90)
+      let count = 0
+      for (let index = 0; index < data.length; index += 4) {
+        const [r, g, b] = [data[index], data[index + 1], data[index + 2]]
+        if (r > 150 && g > 100 && b < 90 && r - b > 90) count += 1
+      }
+      return count / (90 * 90)
+    }, bytes.toString('base64'))
+    assert(gold > 0.03, `the picture’s black king is not Firi’s gold one (${(gold * 100).toFixed(1)}% gold pixels)`)
+
+    // Offline, once the worker has stored the build, the set is still drawn.
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 30000 })
+    await waitForAsyncCondition(page, async () => {
+      const list = await (await fetch('build-files.json', { cache: 'no-store' })).json()
+      const cache = await caches.open('web-chess-v1:runtime')
+      for (const file of list.files) if (!(await cache.match(new URL(file, location.href).href, { ignoreVary: true }))) return false
+      return true
+    }, null, { timeout: 20000, message: 'the worker had not stored the build' })
+    await context.setOffline(true)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitForAsyncCondition(page, () => document.querySelectorAll('[data-piece] > img').length === 32, null, { message: 'offline, the board lost the chosen set' })
+    await context.setOffline(false)
+    assert(errors.length === 0, `the page threw: ${errors.join('; ')}`)
+  } finally {
+    await context.setOffline(false).catch(() => {})
+    await context.close()
+  }
+
+  // A phone: the two groups of pieces stay, the word goes.
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 } })
+  const small = await phone.newPage()
+  try {
+    await small.addInitScript(fakeEngineScript())
+    await small.addInitScript(() => localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ pieceSetId: 'chessnut' })))
+    await small.goto(BASE, { waitUntil: 'domcontentloaded' })
+    await playLine(small)
+    const material = small.locator('.board-meta-material')
+    assert(await material.locator('.material-pieces img').count() === 2, 'on a phone the captured pieces are not drawn')
+    assert(!(await material.locator('.material-for').isVisible()), 'on a phone the strip still spends room on "for"')
+    const height = await small.locator('.board-meta-strip').evaluate(element => element.getBoundingClientRect().height)
+    await small.evaluate(() => { for (const part of document.querySelectorAll('.material-pieces')) part.style.display = 'none' })
+    const without = await small.locator('.board-meta-strip').evaluate(element => element.getBoundingClientRect().height)
+    assert(Math.abs(height - without) < 0.5, `the captured pieces make the strip ${height - without}px taller`)
+  } finally {
+    await phone.close()
+  }
+  console.log('  piece sets: picker, credit and licence, board, strip, promotion, no flash on reload, picture and offline; captured pieces on a phone')
 }
 
 /**
@@ -26000,6 +26172,7 @@ async function main() {
       'only-what-applies': checkTheFirstScreenShowsOnlyWhatApplies,
       'engine-prefetch': checkTheEngineDownloadsBeforeItIsAskedFor,
       'share-target': checkTheAppOpensWhatIsSharedWithIt,
+      'piece-sets': checkPieceSetsAndCapturedPieces,
       'lookup-failures': checkAFailedLookupSaysSoPlainly,
       'graph-guide': checkGraphEstimateGuide,
       'board-canvas': checkBoardCanvas,
@@ -27010,6 +27183,7 @@ async function main() {
       checkTheFirstScreenShowsOnlyWhatApplies,
       checkTheEngineDownloadsBeforeItIsAskedFor,
       checkTheAppOpensWhatIsSharedWithIt,
+      checkPieceSetsAndCapturedPieces,
       checkAFailedLookupSaysSoPlainly,
       checkTheLibrarySurvivesABackup,
       checkLibraryBackupLimits,

@@ -1,5 +1,6 @@
 import { memo, type Ref } from 'react'
-import { defaultPieces } from 'react-chessboard'
+import type { PieceCode } from '../engine/pieceSets'
+import { pieceImage, type PieceArt } from './pieceArt'
 import { lastMoveSquareStyle } from '../engine/boardMarks'
 import { piecesFromFen } from '../engine/fenPieces'
 import type { BoardTheme } from '../engine/boardThemes'
@@ -12,6 +13,8 @@ type Props = {
   orientation: 'white' | 'black'
   lastMove: { from: string; to: string } | null
   theme: BoardTheme
+  /** The chosen piece set; the board's own when null or absent. */
+  pieceArt?: PieceArt | null
   /** The move that led here, as the move list prints it ("17. Rd8#"). */
   moveLabel: string | null
   quality: ReviewLabel | null
@@ -59,7 +62,7 @@ function CaptionRow({ label, quality, prefix, className }: {
 }
 
 export const PinnedReviewBoard = memo(function PinnedReviewBoard({
-  fen, orientation, lastMove, theme, moveLabel, quality, nextMoveLabel = null, nextQuality = null, sticky = true, ref,
+  fen, orientation, lastMove, theme, pieceArt = null, moveLabel, quality, nextMoveLabel = null, nextQuality = null, sticky = true, ref,
 }: Props) {
   const pieces = piecesFromFen(fen)
   const ranks = orientation === 'white' ? [8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8]
@@ -77,7 +80,6 @@ export const PinnedReviewBoard = memo(function PinnedReviewBoard({
           // a1 is dark: file index plus rank is odd on the dark squares.
           const dark = (FILES.indexOf(file) + rank) % 2 === 1
           const piece = pieces[square]
-          const Piece = piece ? defaultPieces[piece] : undefined
           const moved = lastMove && (lastMove.from === square || lastMove.to === square)
           return (
             <span
@@ -85,7 +87,7 @@ export const PinnedReviewBoard = memo(function PinnedReviewBoard({
               className="pinned-review-square"
               style={{ backgroundColor: dark ? theme.dark : theme.light, ...(moved ? LAST_MOVE : {}) }}
             >
-              {Piece && <Piece svgStyle={{ width: '100%', height: '100%' }} />}
+              {piece && pieceImage(pieceArt, piece as PieceCode)}
             </span>
           )
         }))}

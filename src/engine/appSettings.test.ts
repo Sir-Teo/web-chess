@@ -210,6 +210,16 @@ describe('the three settings added in one session, which is why this file exists
     expect(loadPersistedSettings().boardThemeId).toBe(DEFAULT_PERSISTED_SETTINGS.boardThemeId)
   })
 
+  it('keeps a piece set it ships and refuses one it does not', () => {
+    installStorage(stored({ pieceSetId: 'chessnut' }))
+    expect(loadPersistedSettings().pieceSetId).toBe('chessnut')
+    // A set that has since been removed, or a typo, falls back to the board's own.
+    installStorage(stored({ pieceSetId: 'neon' }))
+    expect(loadPersistedSettings().pieceSetId).toBe('standard')
+    installStorage(stored({}))
+    expect(loadPersistedSettings().pieceSetId).toBe('standard')
+  })
+
   it('keeps a time control it offers and refuses one it does not', () => {
     installStorage(stored({ timeControlId: '3+2' }))
     expect(loadPersistedSettings().timeControlId).toBe('3+2')
@@ -290,6 +300,7 @@ describe('writing settings out', () => {
       ...DEFAULT_PERSISTED_SETTINGS,
       workspaceMode: 'analysis',
       boardThemeId: 'ocean',
+      pieceSetId: 'firi',
       timeControlId: '5+0',
       soundEnabled: false,
       multiPv: 5,

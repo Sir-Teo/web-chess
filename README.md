@@ -13,6 +13,8 @@ Live at <https://teozeng.dev/web-chess/>.
   either colour, with clocks, premoves, hints and take-backs.
 - Pass-and-play and engine-vs-engine modes.
 - A Coach warns after a blunder while it can still be taken back.
+- The material count beside the board, with the captures that have not
+  been traded back drawn as pieces.
 
 **Analyze**
 - Cloud evaluation first, then the local engine: MultiPV lines, WDL, threats,
@@ -43,8 +45,8 @@ Live at <https://teozeng.dev/web-chess/>.
 
 **Everywhere**
 - Keyboard play and navigation, a command palette, light and dark themes,
-  board themes, blindfold mode, and layouts tested from 320 px phones to
-  desktops at 200% text.
+  board themes, three piece sets, blindfold mode, and layouts tested from
+  320 px phones to desktops at 200% text.
 - Installable, and offline once loaded.
 
 ## Develop

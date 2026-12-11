@@ -37,6 +37,10 @@ it under budget):
   and the picture of a position (`components/positionImage.ts`). Only reading
   the shared fields off the address (`engine/shareTargetUrl.ts`, with
   `hooks/useAppLaunches.ts`) is in the entry.
+- The piece sets other than the board's own (`assets/pieces/<set>/`), one
+  chunk each, through `components/pieceArt.tsx`. A reader who chose one gets
+  it before the first render (`main.tsx` waits up to 1.5 s for it), so the
+  standard pieces never show first.
 
 The Analysis tabs are fetched in idle time once Analysis is on screen, and
 the graphs in idle time in either mode, so opening one rarely waits. Their
