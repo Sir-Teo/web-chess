@@ -267,6 +267,25 @@ export function pickVarietyMove(
     return alternatives[index]!.move
 }
 
+/**
+ * What the opponent's search says the position is worth once it has played
+ * `played`: that move's own line, or the best line when the search reported
+ * none for it. The Coach's nudge measures the human's next move from here.
+ *
+ * Not the best line: at the weak levels the opponent plays a weaker move on
+ * purpose, and measuring from the best line credited the human with ground
+ * the opponent gave away, so a human who handed it straight back was never
+ * told. Learner, which varies most, warned least.
+ */
+export function readingForPlayedMove(
+    lines: AiSearchLine[],
+    played: string | null,
+): { cp?: number; mate?: number } | null {
+    const line = (played ? lines.find(candidate => candidate.move === played) : undefined)
+        ?? lines.find(candidate => candidate.multipv === 1)
+    return line ? { cp: line.cp, mate: line.mate } : null
+}
+
 export function pickExactTablebaseMove(result: TablebaseResult | null): string | null {
     return result?.moves[0]?.uci ?? null
 }
@@ -612,13 +631,15 @@ export function useAiPlayer(enabled = true) {
                     const bestMove = move === '(none)' ? null : move
                     const searchLines = [...searchLinesRef.current.values()]
                         .map(held => ({ multipv: held.multipv, cp: held.cp, mate: held.mate, move: held.pv[0]! }))
-                    // What the position was worth, by the engine's own account,
-                    // for the nudge that compares one search with the next.
-                    const first = searchLinesRef.current.get(1)
-                    lastSearchRef.current = first
-                        ? { fen: searchFenRef.current, cp: first.cp, mate: first.mate }
+                    const played = pickVarietyMove(difficultyRef.current, searchLines, bestMove)
+                    // What the position is worth after the move actually
+                    // played, by the engine's own account, for the nudge that
+                    // compares one search with the next.
+                    const reading = readingForPlayedMove(searchLines, played)
+                    lastSearchRef.current = reading
+                        ? { fen: searchFenRef.current, cp: reading.cp, mate: reading.mate }
                         : null
-                    finishRequest(pickVarietyMove(difficultyRef.current, searchLines, bestMove), 'ready')
+                    finishRequest(played, 'ready')
                 }
             }
         }

@@ -199,10 +199,13 @@ export type MoveJudgement = {
  * a mistake or worse is reported -- a game is not the place to be told about
  * every inaccuracy.
  *
- * One property makes this safe at the weak levels, where the engine chooses
- * a worse move on purpose: the first reading is the engine's *best* line, so
- * if it then played something weaker the human's true loss is larger than
- * the gap, never smaller. The nudge can miss a mistake; it cannot invent one.
+ * The first reading is the line of the move the engine actually played
+ * (`readingForPlayedMove`), not its best line. At the weak levels it plays a
+ * worse move on purpose; measured from the best line, a human who took the
+ * gift and handed it straight back had lost nothing, so Learner, which varies
+ * most, warned least. Where the search reported no line for the move played,
+ * the best line stands in: the human's true loss is then larger than the gap,
+ * never smaller, so the nudge can miss a mistake but cannot invent one.
  */
 export function judgeMoveBetweenSearches(
   previous: AiSearchReading,

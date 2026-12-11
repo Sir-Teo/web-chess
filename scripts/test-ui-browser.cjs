@@ -280,6 +280,12 @@ const SCENARIO = ${JSON.stringify(scenario)};
       if (SCENARIO === 'blunder-nudge') {
         return this.searches >= 2 ? { cp: 330, move: 'b8c6' } : { cp: 30, move: 'e7e5' };
       }
+      // An opponent that reads +0.30 for e5 but plays f6, its -1.50 second
+      // line, the way a strength-limited Stockfish does; after the human's
+      // next move it reads +0.30 again.
+      if (SCENARIO === 'gift-handed-back') {
+        return this.searches >= 2 ? { cp: 30, move: 'b8c6' } : { cp: 30, move: 'e7e5', weakerPlayed: 'f7f6' };
+      }
       // A legal Black reply: this scenario is an opponent answering 1. e4,
       // and the default e2e4 is not one.
       if (SCENARIO === 'slow-boot') return { cp: 30, move: 'e7e5' };
@@ -342,6 +348,8 @@ const SCENARIO = ${JSON.stringify(scenario)};
       if (SCENARIO === 'board-canvas') {
         this.send('info depth 22 multipv 2 score cp ' + (window.__boardArrowPhase ? -200 : 30) + ' nodes 400000 time 420 pv g1f3 d7d5');
       }
+      const weaker = this.scriptedLine().weakerPlayed;
+      if (weaker) this.send('info depth ' + deep + ' multipv 2 score cp -150 nodes 400000 time 420 pv ' + weaker + ' d2d4');
       if (SCENARIO === 'bounded-last') {
         // A fail-high re-search at the same depth, with more nodes behind it,
         // arriving after the exact line and before the search is stopped. This
@@ -360,7 +368,8 @@ const SCENARIO = ${JSON.stringify(scenario)};
       }
       if (this.finishTimer) { clearTimeout(this.finishTimer); this.finishTimer = null; }
       window.__uciBestmoves += 1;
-      this.send('bestmove ' + this.scriptedLine().move + ' ponder e7e5');
+      const line = this.scriptedLine();
+      this.send('bestmove ' + (line.weakerPlayed || line.move) + ' ponder e7e5');
     }
     postMessage(command) {
       const text = String(command);
@@ -14368,6 +14377,42 @@ async function checkBlunderIsPointedOut(browser) {
 
 
 /**
+ * The nudge measures the human's move from the opponent's *played* move. At
+ * the weaker levels the opponent plays a worse line on purpose; here it reads
+ * +0.30 for 1...e5 and plays 1...f6 at -1.50 instead, and the human's next
+ * move takes it back to +0.30. That hands back 1.8 pawns, a mistake. Measured
+ * from the best line, as it was, nothing had been lost, and the gentlest
+ * levels, which vary most, warned least.
+ */
+async function checkGiftHandedBackIsPointedOut(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const page = await context.newPage()
+  try {
+    await page.addInitScript(fakeEngineScript('gift-handed-back'))
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    const startFresh = page.getByRole('button', { name: /start fresh/i })
+    if (await startFresh.count()) await startFresh.first().click()
+    await page.getByRole('button', { name: 'Play', exact: true }).first().click()
+    await startGameMode(page, 'Human vs AI')
+    await page.waitForFunction(() => /ready to play/.test(document.body.innerText), null, { timeout: 20000 })
+    const play = async (from, to) => {
+      await page.click(`#chessboard-square-${from}`)
+      await page.click(`#chessboard-square-${to}`)
+    }
+    await play('e2', 'e4')
+    await page.waitForFunction(() => /f6/.test(document.querySelector('.mtree-scroll')?.textContent || ''), null, { timeout: 10000 })
+    await play('a2', 'a3')
+    await page.waitForFunction(() => /Nc6/.test(document.querySelector('.mtree-scroll')?.textContent || ''), null, { timeout: 10000 })
+    const nudge = await page.locator('.blunder-nudge').textContent({ timeout: 5000 }).catch(() => null)
+    assert(nudge && /a3 looks like a mistake/.test(nudge), `handing back the opponent's gift was not pointed out: ${nudge}`)
+    assert(/1\.8 pawns/.test(nudge), `the nudge did not measure from the move the opponent played: ${nudge}`)
+    console.log('  nudge: measured from the opponent\'s played move, so a gift handed straight back is pointed out')
+  } finally {
+    await context.close()
+  }
+}
+
+/**
  * A finished review is a report, and a report does not move while you read it.
  *
  * It did. Stepping back through one real game's faults turned nought blunders
@@ -24831,6 +24876,7 @@ async function main() {
       'archive-link': checkArchiveLinksFillTheImport,
       learner: checkLearnerLevelIsWeakerThanBeginner,
       'nudge': checkBlunderIsPointedOut,
+      'nudge-gift': checkGiftHandedBackIsPointedOut,
       'import-sweep': checkAnImportSweepRunsToTheEnd,
       'hint-copy': checkAHintSaysWhereToLookOnlyIfItIsDrawn,
       'library-backup': checkTheLibrarySurvivesABackup,
@@ -25625,6 +25671,7 @@ async function main() {
     await checkAHintSaysWhereToLookOnlyIfItIsDrawn(browser)
     await checkAnImportSweepRunsToTheEnd(browser)
     await checkBlunderIsPointedOut(browser)
+    await checkGiftHandedBackIsPointedOut(browser)
     await checkReviewReportHoldsStill(browser)
     await checkTheReviewOfferFollowsTheGame(browser)
     await checkImportAndReviewIsOnePress(browser)
