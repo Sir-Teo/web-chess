@@ -151,7 +151,7 @@ describe('a pooled engine that gives out', () => {
     worker.emit('uciok')
     await vi.waitFor(() => expect(worker.sent).toContain('isready'))
     worker.emit('readyok')
-    await vi.waitFor(() => expect(worker.sent).toContain('go depth 16'))
+    await vi.waitFor(() => expect(worker.sent).toContain('go depth 16 movetime 10000'))
     for (const line of SEARCH) worker.emit(line)
     await run.done
     expect(onResult).toHaveBeenCalledWith('startpos-fen', expect.objectContaining({

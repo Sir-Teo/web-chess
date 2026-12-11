@@ -4,10 +4,11 @@ import { scoreToCp } from './analysis'
 import type { BatchReviewTarget } from './batchReview'
 import type { EngineProfile } from './profiles'
 import { createStockfishWorker } from './stockfishWorker'
-import { buildPositionCommand } from './uci'
+import { buildGoCommand, buildPositionCommand } from './uci'
 import { splitReviewQueue, type ReviewPoolPlan } from './reviewPool'
 import { engineStartupTimeoutMs } from './engineStartup'
 import { evaluationEngine, type EvaluationEngine } from './evaluationSource'
+import { REVIEW_SEARCH_CAP_MS, withSearchCap } from './searchCaps'
 
 /**
  * Running a game review across several engines at once.
@@ -23,8 +24,12 @@ import { evaluationEngine, type EvaluationEngine } from './evaluationSource'
  * `splitReviewQueue` preserves inside each block, for the transposition table.
  */
 
-/** A single depth-16 search is well under a second; this is a stuck engine, not a slow one. */
-const SEARCH_TIMEOUT_MS = 60_000
+/**
+ * Every search carries its own `movetime` cap (see `searchCaps.ts`), so the
+ * engine answers by then even on a position whose depth target never
+ * completes. Silence well past the cap is a stuck or dead engine.
+ */
+export const SEARCH_TIMEOUT_MS = REVIEW_SEARCH_CAP_MS + 20_000
 
 export type ReviewPoolCallbacks = {
   /** One position finished. Called once per target, in whatever order they land. */
@@ -226,7 +231,7 @@ export function runReviewPool(input: {
       if (cancelled) return
       engine.lines.length = 0
       engine.send(buildPositionCommand(target.fen, target.historyMoves, target.rootFen))
-      engine.send(`go depth ${input.depth}`)
+      engine.send(buildGoCommand('custom', withSearchCap({ depth: input.depth }, REVIEW_SEARCH_CAP_MS)))
       await engine.await(line => line.startsWith('bestmove '), SEARCH_TIMEOUT_MS, `bestmove for ${target.fen}`)
       if (cancelled) return
 

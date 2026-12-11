@@ -189,6 +189,7 @@ import {
 } from './engine/touchDraw'
 import { coachReadingSource, describeCoachDepth, isExactTablebaseCoachMove, selectCoachBestMove, selectCoachLineSource } from './engine/coach'
 import { isReviewPracticeAnswer } from './engine/reviewPractice'
+import { AUTOMATIC_SEARCH_CAP_MS, REVIEW_SEARCH_CAP_MS, withSearchCap } from './engine/searchCaps'
 import {
   type DrillLine,
   drillProgress,
@@ -1942,7 +1943,7 @@ function App() {
       fen: nextTarget.fen,
       purpose: 'batch-review',
       mode: 'review',
-      limits: { depth: session.settings.depth },
+      limits: withSearchCap({ depth: session.settings.depth }, REVIEW_SEARCH_CAP_MS),
       multiPv: 1,
       hashMb: session.settings.hashMb,
       showWdl: session.settings.showWdl,
@@ -2358,14 +2359,16 @@ function App() {
     // Until the board moves, or to the slider's depth: see `continuousAnalysis`.
     const autoLimits: UciGoLimits = keepSearching
       ? { infinite: true }
-      : { depth: searchDepth }
+      : withSearchCap({ depth: searchDepth }, AUTOMATIC_SEARCH_CAP_MS)
 
     if (pendingPonderFen && pendingPonderFen === fen) {
       analyze({
         fen,
         purpose: 'review-ponder',
         mode: keepSearching ? 'infinite' : 'custom',
-        limits: keepSearching ? autoLimits : { depth: Math.max(searchDepth, MOVE_PONDER_MIN_DEPTH) },
+        limits: keepSearching
+          ? autoLimits
+          : withSearchCap({ depth: Math.max(searchDepth, MOVE_PONDER_MIN_DEPTH) }, AUTOMATIC_SEARCH_CAP_MS),
         multiPv,
         hashMb,
         showWdl,

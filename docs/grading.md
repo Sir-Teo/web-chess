@@ -33,6 +33,11 @@ slip at +9 is not called a blunder.
 The winning-chances thresholds are the centipawn thresholds measured from a
 level position on the curve above, so the two ladders are one ladder.
 
+Each position is searched to the review depth (16 by default) or for 10
+seconds, whichever comes first. A search that hits the time limit keeps the
+deepest reading it reached, which still grades from depth 10. The limit exists
+because some positions never finish a fixed-depth search.
+
 ## Accuracy weights sharp moments and does not let one disaster vanish
 
 Each move scores from 0 to 100 by the winning chances it gave up, with

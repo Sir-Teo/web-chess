@@ -1065,7 +1065,8 @@ async function checkQueuedAnalysisSurvivesFallback(browser) {
         const searches = commands.filter(line => /^go\s/.test(line))
         assert(searches.length === (kind === 'cancelled' ? 0 : 1), `queued ${kind} request did not survive fallback exactly once: ${JSON.stringify(searches)}`)
         if (kind !== 'cancelled') {
-          assert(searches[0] === (kind === 'hidden' ? 'go infinite' : 'go depth 6'), 'fallback changed the requested limit')
+          // Automatic searches carry the 30 s ceiling from searchCaps.ts; one the reader started does not.
+          assert(searches[0] === (kind === 'hidden' ? 'go infinite' : manual ? 'go depth 6' : 'go depth 6 movetime 30000'), 'fallback changed the requested limit')
           const position = commands.filter(line => line.startsWith('position fen')).at(-1)
           assert(manual ? position.endsWith(`moves e2e4 e7e5 g1f3${kind === 'latest' ? ' b8c6' : ''}`) : position.endsWith(' w KQkq - 0 1'), 'fallback searched an obsolete position or lost its history')
           for (const command of ['setoption name Hash value 96', 'setoption name MultiPV value 3', 'setoption name UCI_ShowWDL value true']) assert(commands.includes(command), `fallback lost ${command}`)
@@ -1158,7 +1159,7 @@ async function checkEngineProfileAutomaticAnalysis(browser) {
           const expected = autoAnalyze && mode !== 'released' ? 1 : 0
           assert(searches.length === expected, `profile ${profile}, Auto ${autoAnalyze}, ${mode}: expected ${expected} new search, received ${JSON.stringify(searches)}`)
           if (expected) {
-            assert(searches[0] === (mode === 'hidden' ? 'go infinite' : 'go depth 6'), 'profile change lost the automatic search limit')
+            assert(searches[0] === (mode === 'hidden' ? 'go infinite' : 'go depth 6 movetime 30000'), 'profile change lost the automatic search limit')
             assert(sent.some(line => line.startsWith('position fen') && line.endsWith('moves e2e4 e7e5 g1f3')), 'profile analysis lost board history')
             for (const command of ['setoption name Hash value 96', 'setoption name MultiPV value 3', 'setoption name UCI_ShowWDL value true']) assert(sent.includes(command), `profile analysis lost ${command}`)
           }
@@ -1314,7 +1315,7 @@ async function checkEngineRetry(browser, { viaCommand = false, layouts = [[1280,
           await waitStatus('ready')
         }
         const sent = await page.evaluate(count => window.__uciCommands.slice(count), before.commands)
-        assert(sent.filter(line => /^go\s/.test(line)).length === 1 && sent.includes(kind === 'hidden' ? 'go infinite' : 'go depth 6'), 'retry did not run exactly one intended search')
+        assert(sent.filter(line => /^go\s/.test(line)).length === 1 && sent.includes(kind === 'hidden' ? 'go infinite' : 'go depth 6 movetime 30000'), 'retry did not run exactly one intended search')
         assert(sent.some(line => line.startsWith('position fen') && line.endsWith('moves e2e4 e7e5 g1f3')), 'retry lost the current position history')
         for (const command of ['setoption name Hash value 96', 'setoption name MultiPV value 3', 'setoption name UCI_ShowWDL value true']) assert(sent.includes(command), `retry lost ${command}`)
         assert(await page.evaluate(made => window.__engineCount === made + 1, before.made), 'one retry created multiple replacement workers')
@@ -13856,7 +13857,7 @@ async function checkKeepSearchingIsUnbounded(browser) {
   }
 
   const bounded = await goAfterMove(false)
-  assert(/^go depth \d+$/.test(bounded), `with the switch off the move was searched as "${bounded}"`)
+  assert(/^go depth \d+ movetime 30000$/.test(bounded), `with the switch off the move was searched as "${bounded}"`)
   const unbounded = await goAfterMove(true)
   assert(unbounded === 'go infinite', `with the switch on the move was searched as "${unbounded}"`)
   console.log(`  keep searching: off asks for "${bounded}", on asks for "${unbounded}"`)
