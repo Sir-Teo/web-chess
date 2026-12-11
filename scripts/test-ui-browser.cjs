@@ -1320,7 +1320,7 @@ async function checkEngineRetry(browser, { viaCommand = false, layouts = [[1280,
           await waitStatus('ready')
         }
         const sent = await page.evaluate(count => window.__uciCommands.slice(count), before.commands)
-        assert(sent.filter(line => /^go\s/.test(line)).length === 1 && sent.includes(kind === 'hidden' ? 'go infinite' : 'go depth 6 movetime 30000'), 'retry did not run exactly one intended search')
+        assert(sent.filter(line => /^go\s/.test(line)).length === 1 && sent.includes(kind === 'hidden' ? 'go infinite' : autoAnalyze ? 'go depth 6 movetime 30000' : 'go depth 6'), `retry did not run exactly one intended search: ${JSON.stringify(sent.filter(line => /^go\s/.test(line)))}`)
         assert(sent.some(line => line.startsWith('position fen') && line.endsWith('moves e2e4 e7e5 g1f3')), 'retry lost the current position history')
         for (const command of ['setoption name Hash value 96', 'setoption name MultiPV value 3', 'setoption name UCI_ShowWDL value true']) assert(sent.includes(command), `retry lost ${command}`)
         assert(await page.evaluate(made => window.__engineCount === made + 1, before.made), 'one retry created multiple replacement workers')
