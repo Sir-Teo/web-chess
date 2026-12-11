@@ -332,6 +332,18 @@ const SCENARIO = ${JSON.stringify(scenario)};
       }, 0);
     }
     emitInfo() {
+      // Practice's judge: one search restricted to the engine's move and the
+      // reader's, which scores both with MultiPV 2. \`__judgeScores\` says
+      // what each move is worth; a move it leaves out gets no line at all,
+      // which is a search that did not score it.
+      const restricted = /\\bsearchmoves (.+)$/.exec(this.goCommand || '')?.[1]?.trim().split(/\\s+/);
+      if (restricted && window.__judgeScores) {
+        restricted.filter(uci => uci in window.__judgeScores).forEach((uci, index) => {
+          this.send('info depth 18 seldepth 24 multipv ' + (index + 1) + ' score cp ' + window.__judgeScores[uci] +
+                    ' nodes 300000 nps 900000 time 330 pv ' + uci);
+        });
+        return;
+      }
       const { cp, move, depths } = this.scriptedLine();
       const pv = window.__previewEndingPv || move + ' e7e5';
       const [shallow, deep] = depths || [16, 22];
@@ -435,6 +447,7 @@ const SCENARIO = ${JSON.stringify(scenario)};
         this.searching = true;
         if (SCENARIO === 'blunder-nudge' && window.__holdPremoveReply) window.__premoveReplyEngine = this;
         if (SCENARIO === 'slow-boot' && window.__holdStepBootReply) window.__stepBootReplyEngine = this;
+        if (window.__holdJudgeSearch && text.includes('searchmoves')) window.__judgeEngine = this;
         this.searches += 1;
         if (window.__withholdEngineInfo) return;
         if (SCENARIO === 'review-source' && this.ordinal === window.__failReviewWorker && this.searches === 2) {
@@ -448,6 +461,7 @@ const SCENARIO = ${JSON.stringify(scenario)};
         if (SCENARIO !== 'hold-search' && !(SCENARIO === 'hold-infinite' && text === 'go infinite')
           && !(SCENARIO === 'blunder-nudge' && window.__holdPremoveReply)
           && !(SCENARIO === 'slow-boot' && window.__holdStepBootReply)
+          && !(window.__holdJudgeSearch && text.includes('searchmoves'))
           && !(SCENARIO === 'console-search' && this.fen.includes('rnb1kbnr'))) {
           this.finishTimer = setTimeout(() => this.finishSearch(), 15);
         }
@@ -22642,6 +22656,8 @@ async function checkPracticeOwnsTheBoard(browser) {
       await page.addInitScript(fakeEngineScript('practice-ownership'))
       await page.addInitScript(({ theme, readings }) => {
         window.__practiceReadings = readings
+        // The judge's verdict on the wrong answer this check plays: well short of e4.
+        window.__judgeScores = { e2e4: 0, d2d4: -300 }
         localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, theme }))
       }, { theme, readings })
       await page.goto(BASE, { waitUntil: 'domcontentloaded' })
@@ -22698,6 +22714,9 @@ async function checkPracticeOwnsTheBoard(browser) {
       await page.waitForFunction(() => document.querySelector('[data-review-practice] [role="status"]')?.getAttribute('aria-label')?.startsWith('Not quite.'))
       await page.locator('#chessboard-square-d2 [data-piece="wP"]').waitFor()
       await play('d2', 'd4')
+      // A miss is judged before it counts, so the second one lands a search later.
+      await page.waitForFunction(() => document.querySelector('[data-review-practice] [role="status"]')?.getAttribute('aria-label')?.includes('Attempt 2.'), null, { timeout: 3000 })
+        .catch(() => fail('two practice misses did not reveal the answer'))
       const revealed = await prompt.getByRole('status').getAttribute('aria-label')
       assert(revealed.includes('The best move is e4.'), 'two practice misses did not reveal the answer')
       await play('d2', 'd4')
@@ -22786,6 +22805,148 @@ async function checkPracticeOwnsTheBoard(browser) {
       assert(errors.length === 0, `practice ownership errors: ${errors.join('; ')}`)
       assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'practice handoff overflows')
       console.log(`  practice ownership (${width}×${height}, ${scale}x, ${theme}): drill, replay${touch ? ' and marking' : ''} yield to e4 practice; card/Commands hint preserve attempts, stop replay and focus the board; disabled reasons and fresh questions remain correct; original line/one solution variation retained; a new shared game releases old grading even at the same FEN and accepts d4`)
+    } finally { await context.close() }
+  }
+}
+
+/**
+ * Practice asked for the engine's move and nothing else, so a reader who
+ * found an equally good one was told "Not quite" and sent back. A move other
+ * than the engine's is now checked by a search that scores both, and is
+ * accepted when the review would grade it Excellent or better.
+ *
+ * The judge's search is held so the in-between can be looked at: the move is
+ * on the board, nothing else can be played, and nothing is recorded until the
+ * verdict. A refused move leaves no trace in the tree; one the engine could
+ * not judge is not counted against the reader; and a verdict that arrives
+ * after the reader has left the question changes nothing.
+ */
+async function checkPracticeJudgesAnotherMove(browser) {
+  const { Chess } = require('chess.js')
+  const game = new Chess(), readings = { byFen: {}, byMoves: {} }, moves = []
+  const sans = ['f3', 'e5', 'g4', 'Qh4#'], best = ['e2e4', 'e7e5', 'g2g3', 'd8h4', '0000'], scores = [0, 900, -900, 2000, 0]
+  for (let index = 0; index <= sans.length; index += 1) {
+    const reading = { cp: scores[index], move: best[index], depths: [16, 22] }
+    readings.byFen[game.fen()] = reading; readings.byMoves[moves.join(' ')] = reading
+    if (index < sans.length) {
+      const move = game.move(sans[index])
+      moves.push(move.from + move.to + (move.promotion || ''))
+    }
+  }
+  // Nf3 is 10cp short of e4: Excellent. f4 is 250cp short: a mistake.
+  const judgeScores = { e2e4: 0, g1f3: -10, f2f4: -250 }
+  for (const [width, height, theme] of [[1280, 900, 'dark'], [375, 812, 'light']]) {
+    const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce', hasTouch: width <= 900 })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript('practice-ownership'))
+      await page.addInitScript(({ theme, readings, judgeScores }) => {
+        window.__practiceReadings = readings
+        window.__judgeScores = judgeScores
+        window.__holdJudgeSearch = true
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, theme }))
+      }, { theme, readings, judgeScores })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
+      await page.locator('.pgn-dialog textarea').fill('1. f3 e5 2. g4 Qh4# 0-1')
+      await page.getByRole('button', { name: 'Import & Analyze', exact: true }).click()
+      await page.getByRole('button', { name: 'Review', exact: true }).click()
+      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
+      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      const practice = page.getByRole('button', { name: 'Practice the position before 1. f3', exact: true })
+      await practice.waitFor()
+      const prompt = page.locator('[data-review-practice]')
+      const status = prompt.getByRole('status')
+      const label = () => status.getAttribute('aria-label')
+      const play = async (from, to) => {
+        await page.locator(`#chessboard-square-${from}`).click()
+        await page.locator(`#chessboard-square-${to}`).click()
+      }
+      const judgeCommands = () => page.evaluate(() => window.__uciCommands.filter(command => command.includes('searchmoves')))
+      const release = () => page.evaluate(() => {
+        const engine = window.__judgeEngine
+        window.__judgeEngine = null
+        engine.finishSearch()
+      })
+      const variations = () => page.locator('.mtree-chip').count()
+
+      await practice.click()
+      await prompt.waitFor()
+      const chipsBefore = await variations()
+
+      // Accepted: Nf3 is checked, shown while it is, then recorded as the answer.
+      await play('g1', 'f3')
+      await status.filter({ hasText: 'Checking Nf3…' }).waitFor({ timeout: 3000 })
+      assert(await label() === 'Checking Nf3 against the engine\'s move.', `checking read "${await label()}"`)
+      await page.locator('#chessboard-square-f3 [data-piece="wN"]').waitFor()
+      assert(await prompt.getByRole('button', { name: 'Show move', exact: true }).count() === 0, 'Show move was offered while a move was being checked')
+      await page.waitForFunction(() => Boolean(window.__judgeEngine))
+      const [judged] = await judgeCommands()
+      assert(/^go depth \d+ movetime 3000 searchmoves e2e4 g1f3$/.test(judged), `the judge searched "${judged}"`)
+      // One move at a time: the board is the move being checked.
+      await play('d2', 'd4')
+      await page.waitForTimeout(150)
+      assert((await judgeCommands()).length === 1, 'a second move was judged while the first was being checked')
+      await page.locator('#chessboard-square-d2 [data-piece="wP"]').waitFor()
+      assert(await variations() === chipsBefore, 'a move being checked was recorded before its verdict')
+      await release()
+      await prompt.getByRole('button', { name: 'Done', exact: true }).waitFor({ timeout: 3000 })
+      assert(await label() === 'Correct. Nf3 is as good as the engine\'s move, e4.', `an accepted Nf3 read "${await label()}"`)
+      assert((await status.innerText()).startsWith('Correct · Nf3'), `an accepted Nf3 showed "${await status.innerText()}"`)
+      await page.locator('#chessboard-square-f3 [data-piece="wN"]').waitFor()
+      assert(await variations() === chipsBefore + 1, 'the accepted move was not recorded as one variation')
+      await prompt.getByRole('button', { name: 'Done', exact: true }).click()
+      await prompt.waitFor({ state: 'detached' })
+      await page.locator('#chessboard-square-g1 [data-piece="wN"]').waitFor()
+
+      // Refused: f4 is a mistake by the review's ladder, counted, and gone.
+      await practice.click()
+      await prompt.waitFor()
+      await play('f2', 'f4')
+      await status.filter({ hasText: 'Checking f4…' }).waitFor({ timeout: 3000 })
+      await page.waitForFunction(() => Boolean(window.__judgeEngine))
+      await release()
+      await page.waitForFunction(() => document.querySelector('[data-review-practice] [role="status"]')?.getAttribute('aria-label')?.startsWith('Not quite.'))
+      assert((await label()).includes('Attempt 1.'), `a refused f4 read "${await label()}"`)
+      await page.locator('#chessboard-square-f2 [data-piece="wP"]').waitFor()
+      assert(await variations() === chipsBefore + 1, 'a refused move was left in the tree')
+
+      // Unjudged: a search that does not score the move is not a verdict on it.
+      await page.evaluate(() => { delete window.__judgeScores.b1c3 })
+      await play('b1', 'c3')
+      await page.waitForFunction(() => Boolean(window.__judgeEngine))
+      await release()
+      await status.filter({ hasText: 'Couldn’t check · try again' }).waitFor({ timeout: 3000 })
+      assert((await label()).startsWith('Nc3 could not be checked, so it does not count.'), `an unjudged Nc3 read "${await label()}"`)
+      await page.locator('#chessboard-square-b1 [data-piece="wN"]').waitFor()
+      await play('f2', 'f4')
+      await page.waitForFunction(() => Boolean(window.__judgeEngine))
+      await release()
+      await page.waitForFunction(() => document.querySelector('[data-review-practice] [role="status"]')?.getAttribute('aria-label')?.startsWith('Try again. The best move is e4. Attempt 2.'))
+      // With the answer shown, practice asks for it and judges nothing else.
+      const judgedSoFar = (await judgeCommands()).length
+      await play('f2', 'f4')
+      await page.waitForFunction(() => document.querySelector('[data-review-practice] [role="status"]')?.getAttribute('aria-label')?.includes('Attempt 3.'))
+      assert((await judgeCommands()).length === judgedSoFar, 'a move was judged after the answer was shown')
+      await prompt.getByRole('button', { name: 'Exit', exact: true }).click()
+      await prompt.waitFor({ state: 'detached' })
+
+      // Left behind: Exit while Nf3 is checked, and its verdict finds nothing to answer.
+      await practice.click()
+      await prompt.waitFor()
+      await play('g1', 'f3')
+      await page.waitForFunction(() => Boolean(window.__judgeEngine))
+      await prompt.getByRole('button', { name: 'Exit', exact: true }).click()
+      await prompt.waitFor({ state: 'detached' })
+      await page.locator('#chessboard-square-g1 [data-piece="wN"]').waitFor()
+      await release()
+      await page.waitForTimeout(200)
+      assert(await page.locator('#chessboard-square-g1 [data-piece="wN"]').count() === 1, 'a verdict after Exit played its move')
+      assert(await prompt.count() === 0, 'a verdict after Exit brought the question back')
+      assert(await variations() === chipsBefore + 1, 'a verdict after Exit recorded its move')
+      assert(errors.length === 0, `practice judging raised page errors: ${errors.join(' | ')}`)
+      console.log(`  practice judge (${width}×${height}, ${theme}): an equally good move is checked on the board and accepted; a worse one is refused and left out of the tree; an unjudged one does not count; a late verdict changes nothing`)
     } finally { await context.close() }
   }
 }
@@ -24833,6 +24994,7 @@ async function main() {
       'drill-hints': checkDrillHiddenHints,
       'drill-return': checkReturnToDrill,
       'practice-ownership': checkPracticeOwnsTheBoard,
+      'practice-judge': checkPracticeJudgesAnotherMove,
       'viewport-gesture': checkViewportResizePreservesGesture,
       'library-sorting': checkLibrarySorting,
       'library-lock-fallback': checkLibraryLockFallback,
@@ -25682,6 +25844,7 @@ async function main() {
     await checkArchiveLinksFillTheImport(browser)
     await checkLearnerLevelIsWeakerThanBeginner(browser)
     await checkPracticeOwnsTheBoard(browser)
+    await checkPracticeJudgesAnotherMove(browser)
     await checkReturnToDrill(browser)
     await checkDrillHiddenHints(browser)
     await checkDrillRevealAction(browser)

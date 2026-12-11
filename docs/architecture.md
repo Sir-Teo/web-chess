@@ -40,6 +40,11 @@ flowchart LR
   engine per usable thread, up to 4, each given a contiguous block of the game
   so its hash stays warm, with the reader's Hash divided between them. The
   pool lives exactly as long as the review.
+- Review practice judges a move other than the engine's with an engine of its
+  own (`engine/practiceJudge.ts`, over the same `engine/engineProcess.ts` the
+  pool uses). It boots when a practice question opens and lives while the
+  Review tab does. Until the verdict arrives the board shows the move and
+  takes no other; nothing is recorded unless the move is accepted.
 
 ## Evaluations and review
 

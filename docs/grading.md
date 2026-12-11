@@ -53,6 +53,25 @@ The game's figure is Lichess's published aggregate:
 The shape is Lichess's; the figures have not been checked against Lichess's
 output move by move. See `src/engine/accuracyAggregate.ts` for the details.
 
+## Practice accepts any move the review would grade Excellent
+
+A practice question asks for a better move than the one played. The engine's
+move is the answer, but not the only one. Any other move is checked by one
+search of the position restricted to the two moves (`searchmoves` with
+MultiPV 2), to the review's depth or for 3 seconds, whichever comes first.
+The move is accepted when it gives up at most 20 centipawns or 1.8% winning
+chances to the engine's move, which is the review's Excellent rung; any mate
+counts as a mate, as it does in the review. Practice then says it is as good
+as the engine's move, and names that move too.
+
+Both moves are scored by the same search, at the same depth. Two separate
+searches of the same position routinely differ by a few dozen centipawns,
+which is a whole rung of the ladder.
+
+A move the search did not score, or a check the engine could not run, is not
+counted against the reader. Once the answer has been shown, practice asks for
+that move and judges no other. The code is `src/engine/practiceJudge.ts`.
+
 ## Coach notes appear in Coach view only and change no count
 
 Readers arriving from Chess.com expect Brilliant, Great and Miss. Chess.com

@@ -30,7 +30,8 @@ Live at <https://teozeng.dev/web-chess/>.
 - Saved reviews you can reopen, compare and export.
 
 **Practice**
-- Drill a line from memory, and replay your own critical moments.
+- Drill a line from memory, and replay your own critical moments. Any move
+  the review would grade Excellent counts, not only the engine's.
 
 **Library and sharing**
 - Import PGN or FEN, a whole database, or recent games by Lichess or

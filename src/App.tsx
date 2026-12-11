@@ -189,6 +189,7 @@ import {
 } from './engine/touchDraw'
 import { coachReadingSource, describeCoachDepth, isExactTablebaseCoachMove, selectCoachBestMove, selectCoachLineSource } from './engine/coach'
 import { isReviewPracticeAnswer } from './engine/reviewPractice'
+import { createPracticeJudge, type PracticeJudge, type PracticeVerdict } from './engine/practiceJudge'
 import { AUTOMATIC_SEARCH_CAP_MS, REVIEW_SEARCH_CAP_MS, withSearchCap } from './engine/searchCaps'
 import {
   type DrillLine,
@@ -283,8 +284,19 @@ type ReviewPracticeState = {
   moveLabel: string
   attempts: number
   hintRequested: boolean
-  status: 'ready' | 'retry' | 'correct'
+  /** The review's depth, which the judge of another move searches to. */
+  depth: number
+  status: 'ready' | 'checking' | 'retry' | 'correct'
+  /**
+   * A move other than the engine's, shown on the board while the judge
+   * decides whether it is as good. Nothing is recorded until it is.
+   */
+  checking?: { uci: string; move: Move; fen: string }
+  /** What the judge made of the last move it was asked about, and which move that was. */
+  lastCheck?: { kind: 'rejected' | 'unknown'; san: string }
   solvedFen?: string
+  /** The move that solved it, when that was not the engine's own. */
+  solvedSan?: string
 }
 
 // Classic scrollbars take layout width from the stacked mobile layout; overlay
@@ -903,6 +915,11 @@ function App() {
   const [reviewPractice, setReviewPractice] = useState<ReviewPracticeState | null>(null)
   const reviewPracticeAwaitingAnswer = Boolean(reviewPractice && reviewPractice.status !== 'correct'
     && !reviewPractice.hintRequested && reviewPractice.attempts < 2)
+  const reviewPracticeChecking = reviewPractice?.status === 'checking' ? reviewPractice.checking ?? null : null
+  /** Practice's own engine, for judging a move other than the engine's; kept while the review tab is open. */
+  const practiceJudgeRef = useRef<{ profileId: string; judge: PracticeJudge } | null>(null)
+  /** The move the judge just accepted, which `applyHumanMove` then records as the answer. */
+  const practiceAcceptedRef = useRef<{ beforeFen: string; uci: string } | null>(null)
 
   // ── What a running review hands back ─────────────────
   const reviewSessionRef = useRef<ReviewSession | null>(null)
@@ -3378,7 +3395,27 @@ function App() {
   useEffect(() => {
     if (workspaceMode === 'analysis' && analysisTab === 'review') return
     setReviewPractice(previous => previous ? null : previous)
+    practiceJudgeRef.current?.judge.dispose()
+    practiceJudgeRef.current = null
   }, [analysisTab, workspaceMode])
+
+  useEffect(() => () => {
+    practiceJudgeRef.current?.judge.dispose()
+    practiceJudgeRef.current = null
+  }, [])
+
+  /**
+   * The judge for the engine the review ran on, booted on first use: a move
+   * is held to the same network that graded the game.
+   */
+  const practiceJudge = useCallback(() => {
+    const held = practiceJudgeRef.current
+    if (held?.profileId === activeProfile.id) return held.judge
+    held?.judge.dispose()
+    const judge = createPracticeJudge(activeProfile)
+    practiceJudgeRef.current = { profileId: activeProfile.id, judge }
+    return judge
+  }, [activeProfile])
 
   // ── Derived move data ─────────────────────────────────
   const mainLineNodes = useStableNodeList(useMemo(() => gameTree.mainLine(), [gameTree]))
@@ -4573,8 +4610,43 @@ function App() {
         : drill.revealed ? 'The move is already shown' : null
   const practiceRevealReason = !reviewPractice ? 'Start a review practice question first'
     : reviewPractice.status === 'correct' ? 'This practice question is already solved'
+      : reviewPractice.status === 'checking' ? 'Your move is being checked'
       : reviewPractice.beforeFen !== fen ? 'The practice position has changed'
         : !reviewPracticeAwaitingAnswer ? 'The practice move is already shown' : null
+
+  const reviewPracticeRef = useRef(reviewPractice)
+  useEffect(() => { reviewPracticeRef.current = reviewPractice }, [reviewPractice])
+  const applyHumanMoveRef = useRef<(from: Square, to: Square, promotion?: PromotionPiece) => boolean>(() => false)
+
+  /**
+   * The judge's answer about a move other than the engine's. Only the attempt
+   * still on the board is answered: Exit, another question or a move through
+   * the game in the meantime has already put it away.
+   */
+  const settlePracticeCheck = useCallback((beforeFen: string, uci: string, verdict: PracticeVerdict) => {
+    const current = reviewPracticeRef.current
+    const attempt = current?.status === 'checking' && current.beforeFen === beforeFen ? current.checking : null
+    if (!attempt || attempt.uci !== uci) return
+    if (verdict.kind === 'accepted') {
+      practiceAcceptedRef.current = { beforeFen, uci }
+      try {
+        applyHumanMoveRef.current(attempt.move.from, attempt.move.to, attempt.move.promotion as PromotionPiece | undefined)
+      } finally {
+        practiceAcceptedRef.current = null
+      }
+      return
+    }
+    setReviewPractice(previous => previous?.status === 'checking' && previous.beforeFen === beforeFen && previous.checking?.uci === uci
+      ? {
+        ...previous,
+        status: 'retry',
+        checking: undefined,
+        // A move the engine could not judge is not held against the reader.
+        attempts: verdict.kind === 'rejected' ? previous.attempts + 1 : previous.attempts,
+        lastCheck: { kind: verdict.kind, san: attempt.move.san },
+      }
+      : previous)
+  }, [])
 
   const applyHumanMove = useCallback(
     (from: Square, to: Square, promotion?: PromotionPiece) => {
@@ -4612,13 +4684,32 @@ function App() {
         && reviewPractice.status !== 'correct'
         ? reviewPractice
         : null
-      if (activePractice && !isReviewPracticeAnswer(activePractice.expectedUci, move)) {
+      const practiceAccepted = activePractice
+        && practiceAcceptedRef.current?.beforeFen === beforeFen
+        && isReviewPracticeAnswer(practiceAcceptedRef.current.uci, move)
+      if (activePractice && !practiceAccepted && (activePractice.status === 'checking'
+        || !isReviewPracticeAnswer(activePractice.expectedUci, move))) {
+        const attempt = { uci: `${move.from}${move.to}${move.promotion ?? ''}`, move, fen: game.fen() }
         game.undo()
-        setReviewPractice(previous => previous && previous.beforeFen === beforeFen
-          ? { ...previous, attempts: previous.attempts + 1, status: 'retry' }
-          : previous)
         clearBoardSelection()
         setPendingPromotion(null)
+        // One move at a time: the board is the attempt being checked.
+        if (activePractice.status === 'checking') return false
+        // Another move can be as good as the engine's, and the review would
+        // grade it Excellent or Best. Practice asks the engine before saying
+        // "Not quite". Once the answer is shown, it asks for that move.
+        if (!activePractice.hintRequested && activePractice.attempts < 2) {
+          setReviewPractice(previous => previous && previous.beforeFen === beforeFen && previous.status !== 'correct'
+            ? { ...previous, status: 'checking', checking: attempt }
+            : previous)
+          void practiceJudge()
+            .judge({ fen: beforeFen, expectedUci: activePractice.expectedUci, attemptUci: attempt.uci, depth: activePractice.depth })
+            .then(verdict => settlePracticeCheck(beforeFen, attempt.uci, verdict))
+          return false
+        }
+        setReviewPractice(previous => previous && previous.beforeFen === beforeFen
+          ? { ...previous, attempts: previous.attempts + 1, status: 'retry', lastCheck: undefined }
+          : previous)
         return false
       }
 
@@ -4649,12 +4740,15 @@ function App() {
       })
       registerMovePlayed(move, now)
       if (activePractice) {
+        const solvedSan = isReviewPracticeAnswer(activePractice.expectedUci, move) ? undefined : move.san
         setReviewPractice(previous => previous && previous.beforeFen === beforeFen
           ? {
             ...previous,
             attempts: previous.attempts + 1,
             status: 'correct',
+            checking: undefined,
             solvedFen: newFen,
+            solvedSan,
           }
           : previous)
       }
@@ -4674,8 +4768,9 @@ function App() {
       setPendingPromotion(null)
       return true
     },
-    [cancelStaleBackgroundAnalysis, clearBoardSelection, drill, game, gameTree, playDrillMoves, readBoardEnding, registerMovePlayed, reviewPractice, stop, workspaceMode],
+    [cancelStaleBackgroundAnalysis, clearBoardSelection, drill, game, gameTree, playDrillMoves, practiceJudge, readBoardEnding, registerMovePlayed, reviewPractice, settlePracticeCheck, stop, workspaceMode],
   )
+  useEffect(() => { applyHumanMoveRef.current = applyHumanMove }, [applyHumanMove])
 
   /**
    * Play the queued premove, the moment the position it was waiting for exists.
@@ -4934,6 +5029,8 @@ function App() {
 
   const onSquareClick = useCallback((square: Square) => {
     if (pendingPromotion) return
+    // The board shows the move being checked, and the game is a move behind it.
+    if (reviewPracticeChecking) return
     if (premoveAllowed) {
       // Same two-tap shape as an ordinary move, so the gesture does not change
       // just because it is the engine's turn.
@@ -5001,6 +5098,7 @@ function App() {
     pendingPromotion,
     playerColor,
     premoveAllowed,
+    reviewPracticeChecking,
     selectedSquare,
     workspaceMode,
   ])
@@ -6415,6 +6513,7 @@ function App() {
     endedOffBoard: Boolean(endedOffBoard),
   })
   const moveEntryDisabledReason = pendingPromotion ? 'Choose a promotion piece on the board.'
+    : reviewPracticeChecking ? `Checking ${reviewPracticeChecking.move.san}.`
     : isAiThinking ? 'Waiting for the engine’s move.'
       : aiPlayerStatus === 'error' ? 'The opponent is unavailable. Retry the opponent below, start a new game or switch to Analysis.'
         : aiPlayerStatus === 'loading' ? 'The opponent is loading. Move entry opens on your turn.'
@@ -6426,7 +6525,7 @@ function App() {
     : workspaceMode === 'play' && (isGameOver || endedOffBoard)
       ? 'The game has ended. Switch to Analysis to explore.'
       : !hasLegalMove ? 'This position has no legal moves.'
-        : boardInputLocked || pendingPromotion ? moveEntryDisabledReason : null
+        : boardInputLocked || pendingPromotion || reviewPracticeChecking ? moveEntryDisabledReason : null
   const requestMoveEntry = useCallback(() => {
     // This explicit destination supersedes pending board/panel reveals.
     handledBoardRevealRef.current = boardRevealTick
@@ -6783,6 +6882,7 @@ function App() {
     expectedUci: string,
     expectedSan: string,
     moveLabel: string,
+    depth: number,
   ) => {
     // The new exercise owns the board; a prepared line must not judge its
     // answers, and replay/drawing must not take its input away.
@@ -6798,12 +6898,15 @@ function App() {
       moveLabel,
       attempts: 0,
       hintRequested: false,
+      depth,
       status: 'ready',
     })
+    // Booted now, while the reader thinks, so the first move judged does not wait for it.
+    practiceJudge().warm()
     navigateAndPonder(chess)
     requestBoardReveal()
     boardStageRef.current?.focus({ preventScroll: true })
-  }, [endTouchDrawing, navigateAndPonder, requestBoardReveal])
+  }, [endTouchDrawing, navigateAndPonder, practiceJudge, requestBoardReveal])
 
   /**
    * Leave the exercise.
@@ -8440,24 +8543,36 @@ function App() {
                     role="status"
                     aria-live="polite"
                     aria-label={reviewPractice.status === 'correct'
-                      ? `Correct. The best move was ${reviewPractice.expectedSan}.`
-                      : !reviewPracticeAwaitingAnswer
-                        ? reviewPractice.status === 'retry'
-                          ? `Try again. The best move is ${reviewPractice.expectedSan}. Attempt ${reviewPractice.attempts}.`
-                          : `The best move is ${reviewPractice.expectedSan}. Play it on the board.`
-                        : reviewPractice.status === 'retry'
-                          ? `Not quite. The position was reset; try another move. Attempt ${reviewPractice.attempts}.`
-                          : `Practice the position before ${reviewPractice.moveLabel}. Find a better move.`}
+                      ? reviewPractice.solvedSan
+                        ? `Correct. ${reviewPractice.solvedSan} is as good as the engine's move, ${reviewPractice.expectedSan}.`
+                        : `Correct. The best move was ${reviewPractice.expectedSan}.`
+                      : reviewPracticeChecking
+                        ? `Checking ${reviewPracticeChecking.move.san} against the engine's move.`
+                        : !reviewPracticeAwaitingAnswer
+                          ? reviewPractice.status === 'retry'
+                            ? `Try again. The best move is ${reviewPractice.expectedSan}. Attempt ${reviewPractice.attempts}.`
+                            : `The best move is ${reviewPractice.expectedSan}. Play it on the board.`
+                          : reviewPractice.status === 'retry'
+                            ? reviewPractice.lastCheck?.kind === 'unknown'
+                              ? `${reviewPractice.lastCheck.san} could not be checked, so it does not count. The position was reset; try again.`
+                              : `Not quite. The position was reset; try another move. Attempt ${reviewPractice.attempts}.`
+                            : `Practice the position before ${reviewPractice.moveLabel}. Find a better move.`}
                   >
                     {reviewPractice.status === 'correct'
-                      ? `Correct · ${reviewPractice.expectedSan}`
-                      : !reviewPracticeAwaitingAnswer
-                        ? `Answer · ${reviewPractice.expectedSan}`
-                        : reviewPractice.status === 'retry'
-                          ? 'Not quite · try again'
-                          : `Practice · improve on ${reviewPractice.moveLabel}`}
+                      ? reviewPractice.solvedSan
+                        ? `Correct · ${reviewPractice.solvedSan} · engine ${reviewPractice.expectedSan}`
+                        : `Correct · ${reviewPractice.expectedSan}`
+                      : reviewPracticeChecking
+                        ? `Checking ${reviewPracticeChecking.move.san}…`
+                        : !reviewPracticeAwaitingAnswer
+                          ? `Answer · ${reviewPractice.expectedSan}`
+                          : reviewPractice.status === 'retry'
+                            ? reviewPractice.lastCheck?.kind === 'unknown'
+                              ? 'Couldn’t check · try again'
+                              : 'Not quite · try again'
+                            : `Practice · improve on ${reviewPractice.moveLabel}`}
                   </span>
-                  {reviewPracticeAwaitingAnswer && (
+                  {reviewPracticeAwaitingAnswer && !reviewPracticeChecking && (
                     <button type="button" onClick={revealPracticeMove}>
                       Show move
                     </button>
@@ -8640,13 +8755,13 @@ function App() {
                       a guard. */}
                   {renderedBoardWidth > 0 && (
                   <BoardCanvas
-                    position={linePreview ? linePreview.fen : fen}
+                    position={linePreview ? linePreview.fen : reviewPracticeChecking?.fen ?? fen}
                     orientation={orientation}
                     width={renderedBoardWidth}
                     notationFontSize={notationFontSize}
                     theme={boardTheme}
                     previewMove={linePreview?.uci}
-                    lastMove={currentBoardMove}
+                    lastMove={reviewPracticeChecking?.move ?? currentBoardMove}
                     premove={premove}
                     markedSquares={markedSquares}
                     selectedSquare={selectedSquare}
@@ -8654,7 +8769,7 @@ function App() {
                     showCheck={!blindfold}
                     arrows={boardArrows}
                     allowDrawingArrows={!isPreviewingLine}
-                    allowDragging={!isPreviewingLine && (!boardInputLocked || premoveAllowed)}
+                    allowDragging={!isPreviewingLine && !reviewPracticeChecking && (!boardInputLocked || premoveAllowed)}
                     reduceMotion={reduceMotion}
                     onPieceDrop={handleBoardDrop}
                     onSquareClick={onSquareClick}
@@ -8900,7 +9015,7 @@ function App() {
               )}
               {/* The field would only answer every entry with "not legal here". */}
               {workspaceMode === 'analysis' && analysisTab !== 'engine-lab' && hasLegalMove && (
-                <MoveEntry fen={fen} disabled={Boolean(pendingPromotion)}
+                <MoveEntry fen={fen} disabled={Boolean(pendingPromotion || reviewPracticeChecking)}
                   disabledReason={moveEntryDisabledReason}
                   onMove={move => applyHumanMove(move.from, move.to, move.promotion as PromotionPiece | undefined)} />
               )}
@@ -10001,6 +10116,7 @@ function App() {
                                         row.bestMove!,
                                         bestMoveLabel!,
                                         `${movePrefix} ${row.san}`,
+                                        currentReviewReport?.settings.depth ?? searchDepth,
                                       )
                                       return
                                     }
