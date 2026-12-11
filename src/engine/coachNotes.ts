@@ -33,7 +33,7 @@ export const COACH_NOTE_LABELS: Record<CoachNote, string> = {
 }
 
 /** Points per piece, the count every beginner's book uses. */
-const PIECE_POINTS: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 }
+export const PIECE_POINTS: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 }
 
 /** A sacrifice must offer at least this many points net: a minor for a pawn, or the exchange. */
 export const BRILLIANT_MIN_OFFER = 2

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import localStockfishBuild from './localStockfishBuild.json'
 import { snapshotFromSearchLines } from './reviewPoolRunner'
 import { REVIEW_REGIME } from './reviewPool'
+import { SNAPSHOT_LINE_PLIES } from './analysis'
 
 /**
  * The reading a pooled search leaves behind.
@@ -24,6 +25,12 @@ describe('the snapshot a pooled search leaves behind', () => {
   it('takes the deepest line, not the last one seen', () => {
     const snapshot = snapshotFromSearchLines(SEARCH, 1234)
     expect(snapshot).toMatchObject({ cp: 28, depth: 16, bestMove: 'd2d4', nodes: 900000, time: 750 })
+  })
+
+  it('keeps the head of the line it took, which the review\'s why-lines cite', () => {
+    expect(snapshotFromSearchLines(SEARCH, 0)?.line).toEqual(['d2d4', 'd7d5', 'c2c4'])
+    const long = [`info depth 12 multipv 1 score mate 6 pv ${'e2e4 e7e5 '.repeat(8).trim()}`]
+    expect(snapshotFromSearchLines(long, 0)?.line).toHaveLength(SNAPSHOT_LINE_PLIES)
   })
 
   it('files itself as the review searching, so the review pipeline trusts its depth', () => {

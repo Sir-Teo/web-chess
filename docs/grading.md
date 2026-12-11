@@ -137,3 +137,39 @@ Every note needs a full review search behind both moves it reads.
   line for every position.
 - A Miss is judged against the grade alone; it does not ask whether the chance
   was easy to see.
+
+## Every mistake and blunder says why, from engine facts only
+
+Standing at a mistake or a blunder, the Key moments card says why it was one in
+a single sentence, and cites a line you can play through. Point at or focus a
+move of the line to see where it lands. Press it to play the line on the board
+as a variation. Nothing is written freely: every sentence is a template, filled
+from the two readings that graded the move, and a template whose facts are not
+all there is skipped. Chess.com charges for its explanations; text from a
+language model gets 9–22% of its claims wrong (arXiv 2608.04240).
+
+The first rule that applies is used:
+
+| Sentence | When | The line cited |
+|---|---|---|
+| Mate in N was there | The reading before the move had mate for the mover, the move was not the engine's, and the reading after it no longer has mate for the mover. A slower mate is not a missed one. | The mate, from before the move. |
+| This allows mate in N | The reading after the move has mate for the opponent, and the mover was not already being mated. | The mate, from after the move. |
+| This leaves the knight on f6 to be taken | The move offers at least 2 points of material (the count Brilliant uses) and the engine's reply takes a piece other than a pawn. | The reply. |
+| 15. Nxd5 would have won the knight on d5 | The engine's move was a capture that nets at least 2 points: the piece taken, less the taker where it can be taken back ("would have won a rook for a bishop"). The move played took less. | The engine's move. |
+| This is stalemate, and the game is drawn | The move stalemates. | The engine's move. |
+| The reply leaves Black winning | Otherwise, read off the reading after the move: winning from 3 pawns up, clearly better from 1.5, better from 0.5. Less than that is "brings the game level", and a swing the other way "takes back much of White's advantage". | The reply. |
+| 15. Nxd5 was the move | No reading after the move to read a reply from. | The engine's move. |
+
+A cited line is the engine's principal variation as the review stored it: up to
+four plies, or the whole of a mate up to nine. It is checked move by move, and
+stops at the first move that is not legal. A review saved before December 2026
+kept only the first move, so it cites that.
+
+Coach view keeps the engine's move out of sight until it has been practised,
+and the lines follow the same rule: a line that starts where a practice
+question is asked is held back until the answer is shown. That is the engine's
+move from before a fault, and the reply to a blunder that the next move
+missed, which is the same move. The sentence is still said, without the move:
+"The knight on d5 could have been won".
+
+The code is `src/engine/whyLines.ts`.

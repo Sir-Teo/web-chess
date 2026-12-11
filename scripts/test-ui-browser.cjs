@@ -365,8 +365,10 @@ const SCENARIO = ${JSON.stringify(scenario)};
         });
         return;
       }
-      const { cp, move, depths } = this.scriptedLine();
-      const pv = window.__previewEndingPv || move + ' e7e5';
+      // A scripted \`pv\` is the whole line, from \`move\`; without one the
+      // line is \`move\` and a filler reply.
+      const { cp, move, depths, pv: scriptedPv } = this.scriptedLine();
+      const pv = window.__previewEndingPv || scriptedPv || move + ' e7e5';
       const [shallow, deep] = depths || [16, 22];
       const wdl = SCENARIO === 'review-source' && this.reviewProducer === 'full' ? '0 1000 0' : '400 400 200';
       // Counted here rather than in scriptedLine, which finishSearch also
@@ -5817,6 +5819,159 @@ async function checkAFinishedReviewLeadsWithItsKeyMoments(browser) {
       await card.getByRole('button', { name: /^(First|Next) key moment, / }).waitFor({ timeout: 30000 })
       assert(errors.length === 0, `(${label}) page errors: ${errors.join('; ')}`)
       console.log(`  key moments (${label}): landed on the card, "${summary}"; First/Next/Previous and a row each one press; practice ran 3 moments; Re-run quiet below`)
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
+ * A game short enough to read every reading of: 2...Qg5 puts the queen where
+ * the knight takes it, 3.d3 lets it go, and 3...Qg6 takes it home. One blunder that leaves a piece
+ * to be taken, cited from after it, and one that misses the win of it, cited
+ * from before -- the two sides of a why-line (`whyLines.ts`). The lines are
+ * scripted whole, so the cited moves are known.
+ */
+const QUEEN_LEFT_GAME = '1. e4 e5 2. Nf3 Qg5 3. d3 Qg6 *'
+
+function queenLeftReadings() {
+  const { Chess } = require('chess.js')
+  // Side to move's point of view, as the engine reports it.
+  const script = [
+    { cp: 30, move: 'e2e4' },
+    { cp: -30, move: 'e7e5' },
+    { cp: 30, move: 'g1f3' },
+    { cp: -30, move: 'b8c6', pv: 'b8c6 f1b5' },
+    { cp: 900, move: 'f3g5', pv: 'f3g5 g8f6 d2d3' },
+    { cp: 0, move: 'g5g6', pv: 'g5g6 b1c3' },
+    { cp: 30, move: 'b1c3' },
+  ]
+  const game = new Chess(), readings = { byFen: {}, byMoves: {} }, moves = []
+  const played = ['e2e4', 'e7e5', 'g1f3', 'd8g5', 'd2d3', 'g5g6']
+  script.forEach((reading, index) => {
+    const scripted = { ...reading, depths: [16, 22] }
+    readings.byFen[game.fen()] = scripted; readings.byMoves[moves.join(' ')] = scripted
+    const uci = played[index]
+    if (uci) { game.move({ from: uci.slice(0, 2), to: uci.slice(2, 4) }); moves.push(uci) }
+  })
+  return readings
+}
+
+/**
+ * Every mistake and blunder says why, in a sentence that cites a line.
+ *
+ * Standing at a fault -- before it, where "Next key moment" lands, or just
+ * after it, where a row of the move list goes -- the Key moments card reads
+ * the reason off the two readings that graded the move and prints the line
+ * they hold, each move a button that shows where it lands and plays the line
+ * on the board when pressed. Coach view keeps a line back while it would
+ * answer the practice question in front of the reader, the engine's move
+ * from before a fault, or the reply to a blunder the next move missed, and
+ * says the sentence without the move instead; showing the answer shows the
+ * line.
+ */
+async function checkAMistakeSaysWhy(browser) {
+  const readings = queenLeftReadings()
+  for (const [view, width, height, theme] of [['pro', 1280, 900, 'light'], ['beginner', 375, 812, 'dark']]) {
+    const touch = width <= 900
+    const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce', hasTouch: touch })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    const label = `${view}, ${width}px`
+    try {
+      await page.addInitScript(fakeEngineScript('practice-ownership'))
+      await page.addInitScript(({ view, readings, theme }) => {
+        window.__practiceReadings = readings
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', analysisExperience: view, autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, theme }))
+      }, { view, readings, theme })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
+      await page.locator('.pgn-dialog textarea').fill(QUEEN_LEFT_GAME)
+      await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      const card = page.getByTestId('key-moments')
+      await card.waitFor({ timeout: 30000 })
+      const summary = (await page.getByTestId('key-moments-summary').innerText()).trim()
+      // 3...Qg6, the engine's move straight after 3.d3, is Great.
+      assert(summary === '1 costly move · 1 missed chance · 1 good move', `(${label}) the summary reads "${summary}"`)
+
+      const whyLines = page.getByTestId('why-lines')
+      assert(await whyLines.getAttribute('aria-live') === 'polite', `(${label}) the why-lines are not read out as they change`)
+      // At the end of the game the board stands at no fault, and nothing is said.
+      assert(await page.getByTestId('why-line').count() === 0, `(${label}) a why-line shows away from any fault`)
+      const read = () => page.getByTestId('why-line').evaluateAll(lines => lines.map(line => ({
+        text: line.querySelector('.why-line-text').textContent.replace(/\s+/g, ' ').trim(),
+        moves: [...line.querySelectorAll('button.pv-move')].map(button => button.getAttribute('aria-label')),
+        overflow: line.scrollWidth - line.clientWidth,
+      })))
+      const line = ['Play this line up to 3. Nxg5', 'Play this line up to 3... Nf6', 'Play this line up to 4. d3']
+      const coach = view === 'beginner'
+
+      // Before 2...Qg5: why it was a blunder. Its line, the reply, is the move
+      // 3.d3 then missed, so Coach view says the sentence and keeps the line.
+      await card.getByRole('button', { name: 'First key moment, 2... Qg5', exact: true }).click()
+      await waitForBoardPiece(page, 'd8', 'Black queen')
+      const qg5 = coach
+        ? { text: '2... Qg5 · Blunder. This leaves the queen on g5 to be taken.', moves: [], overflow: 0 }
+        : { text: '2... Qg5 · Blunder. This leaves the queen on g5 to be taken:', moves: line, overflow: 0 }
+      let said = await read()
+      assert(JSON.stringify(said) === JSON.stringify([qg5]), `(${label}) before 2... Qg5 the card says ${JSON.stringify(said)}`)
+
+      // Before 3.d3, which is also just after 2...Qg5: both, in the order played.
+      await card.getByRole('button', { name: 'Next key moment, 3. d3', exact: true }).click()
+      await waitForBoardPiece(page, 'g5', 'Black queen')
+      const d3 = coach
+        ? { text: '3. d3 · Blunder · Miss. The queen on g5 could have been won.', moves: [], overflow: 0 }
+        : { text: '3. d3 · Blunder. 3. Nxg5 would have won the queen on g5:', moves: line, overflow: 0 }
+      said = await read()
+      assert(JSON.stringify(said) === JSON.stringify([qg5, d3]), `(${label}) before 3. d3 the card says ${JSON.stringify(said)}`)
+
+      if (coach) {
+        // Showing the answer shows the lines; the next question hides them again.
+        await card.getByRole('button', { name: 'Practice these 2 moments', exact: true }).click()
+        const prompt = page.locator('[data-review-practice]')
+        await prompt.locator('.practice-run-count').filter({ hasText: '1/2' }).waitFor()
+        said = await read()
+        assert(JSON.stringify(said) === JSON.stringify([qg5]), `(${label}) the first question shows a line: ${JSON.stringify(said)}`)
+        await prompt.getByRole('button', { name: 'Show move', exact: true }).click()
+        await page.getByTestId('why-line').locator('button.pv-move').first().waitFor()
+        said = await read()
+        assert(said.length === 1 && said[0].moves.join() === line.join() && /taken:$/.test(said[0].text),
+          `(${label}) the answer is shown and the line is not: ${JSON.stringify(said)}`)
+        await prompt.getByRole('button', { name: 'Next moment, 2 of 2', exact: true }).click()
+        await prompt.locator('.practice-run-count').filter({ hasText: '2/2' }).waitFor()
+        said = await read()
+        assert(JSON.stringify(said) === JSON.stringify([qg5, d3]), `(${label}) the second question shows a line: ${JSON.stringify(said)}`)
+        await prompt.getByRole('button', { name: 'Show move', exact: true }).click()
+        await page.getByTestId('why-line').nth(1).locator('button.pv-move').first().waitFor()
+        said = await read()
+        assert(said.map(entry => entry.moves.join()).join('|') === [line.join(), line.join()].join('|')
+          && said[1].text === '3. d3 · Blunder · Miss. 3. Nxg5 would have won the queen on g5:',
+        `(${label}) the second answer is shown and its lines are not: ${JSON.stringify(said)}`)
+      }
+      assert(said.every(entry => entry.overflow <= 0), `(${label}) a why-line spills out of its card: ${JSON.stringify(said)}`)
+
+      // A move of the line shows where it lands, without leaving the game.
+      const reply = page.getByTestId('why-line').nth(1).getByRole('button', { name: 'Play this line up to 3... Nf6', exact: true })
+      await reply.focus()
+      await page.locator('.board-meta-preview').filter({ hasText: '3... Nf6' }).waitFor()
+      await waitForBoardPiece(page, 'g5', 'White knight')
+      await waitForBoardPiece(page, 'f6', 'Black knight')
+      await reply.blur()
+      await page.locator('.board-meta-preview').waitFor({ state: 'detached' })
+      await waitForBoardPiece(page, 'g5', 'Black queen')
+
+      // And plays it on the board when pressed: a variation, as any engine
+      // line, and the end of the practice question it answers.
+      await page.getByTestId('why-line').nth(1).getByRole('button', { name: 'Play this line up to 4. d3', exact: true }).click()
+      if (coach) await page.locator('[data-review-practice]').waitFor({ state: 'detached' })
+      await waitForBoardPiece(page, 'g5', 'White knight')
+      await waitForBoardPiece(page, 'd3', 'White pawn')
+      await waitForBoardPiece(page, 'f6', 'Black knight')
+      const moves = await page.locator('.moves-list').first().innerText()
+      assert(/Nxg5/.test(moves) && /d3/.test(moves), `(${label}) the line did not land in the move list: ${moves}`)
+
+      assert(errors.length === 0, `(${label}) page errors: ${errors.join('; ')}`)
+      console.log(`  why-lines (${label}): "${qg5.text}" and "${d3.text}"; a move previews in place and plays as a variation${coach ? '; lines kept back until the answer shows' : ''}`)
     } finally {
       await context.close()
     }
@@ -25701,6 +25856,7 @@ async function main() {
       diagnostics: checkCopyDiagnostics,
       'coach-notes': checkCoachNotes,
       'key-moments': checkAFinishedReviewLeadsWithItsKeyMoments,
+      'why-lines': checkAMistakeSaysWhy,
       'lichess-login': checkLichessLogin,
       'archive-link': checkArchiveLinksFillTheImport,
       learner: checkLearnerLevelIsWeakerThanBeginner,
@@ -26501,6 +26657,7 @@ async function main() {
       checkCopyDiagnostics,
       checkCoachNotes,
       checkAFinishedReviewLeadsWithItsKeyMoments,
+      checkAMistakeSaysWhy,
       checkLichessLogin,
       checkArchiveLinksFillTheImport,
       checkLearnerLevelIsWeakerThanBeginner,

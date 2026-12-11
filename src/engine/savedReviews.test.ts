@@ -5,6 +5,7 @@ import { createReviewSession, recordReviewResult, snapshotReviewSession } from '
 import { createSavedReview, filterSavedReviewSummaries, readSavedReview, restoreSavedReview, reviewLineKey, savedReviewSummary } from './savedReviews'
 import { createReviewBackup, parseReviewBackup, planReviewImport } from './reviewBackup'
 import { REVIEW_REGIME } from './reviewPool'
+import { SNAPSHOT_LINE_PLIES } from './analysis'
 
 function fixture(moves = ['Nf3', 'Nf6', 'g3'], rootFen?: string, depth = 16) {
   const game = new Chess(rootFen)
@@ -66,6 +67,24 @@ describe('portable, isolated saved reviews', () => {
     restored.evaluations.delete(line[0].fen)
     expect(reopened.evaluations).toHaveLength(4)
     expect(report.evaluations.size).toBe(4)
+  })
+
+  it('keeps the line a why-line cites, and refuses one this app could not have written', () => {
+    const { saved } = fixture()
+    const withLine = (line: unknown) => ({
+      ...saved,
+      evaluations: saved.evaluations.map(([fen, reading], index) => [fen, index === 0
+        ? { ...reading, bestMove: 'g1f3', line }
+        : reading]),
+    })
+    const kept = readSavedReview(JSON.parse(JSON.stringify(withLine(['g1f3', 'g8f6', 'g2g3']))))
+    expect(kept?.evaluations[0]?.[1]).toMatchObject({ bestMove: 'g1f3', line: ['g1f3', 'g8f6', 'g2g3'] })
+    // Not starting with the best move, not UCI, empty, or longer than a reading keeps.
+    for (const line of [['e2e4', 'e7e5'], ['g1f3', 'Nf6'], [], Array(SNAPSHOT_LINE_PLIES + 1).fill('g1f3'), 'g1f3']) {
+      expect(readSavedReview(JSON.parse(JSON.stringify(withLine(line))))).toBeNull()
+    }
+    // A reading saved before lines were kept still opens, citing less.
+    expect(readSavedReview(JSON.parse(JSON.stringify(saved)))?.evaluations[0]?.[1].line).toBeUndefined()
   })
 
   it('round-trips a completed depth-6 report without discarding its readings', () => {

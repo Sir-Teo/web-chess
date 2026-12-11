@@ -70,6 +70,7 @@ import { libraryStorageIsDurable } from './engine/gameLibraryStorage'
 import { narrativeTagToneClass, narrativeTags } from './engine/narrativeTags'
 import type { ReviewPhaseFilter } from './engine/analysis'
 import { keyMoments } from './engine/keyMoments'
+import { explainFault, needsWhyLine, type WhyLine } from './engine/whyLines'
 import { KeyMoments } from './components/KeyMoments'
 import { isReviewFault, reviewFaults, stepToReviewFault } from './engine/reviewNavigation'
 import { normalizeSpinOptionInput } from './engine/options'
@@ -3662,6 +3663,26 @@ function App() {
     reportedReviewRows,
     reviewCoachNotes ?? readCoachNotes(reviewRows, ply => reviewLineNodes[ply]?.fen),
   ), [reportedReviewRows, reviewCoachNotes, reviewLineNodes, reviewRows])
+  /**
+   * Why each mistake and blunder was one (`whyLines.ts`), by ply: a sentence
+   * read off the two readings that graded the move, and a line from them that
+   * can be played through. Only for a finished report, whose readings are
+   * frozen; a live map changes with every search and has nothing to cite yet.
+   */
+  const showsReviewReport = currentReviewReport !== null && !isBatchReviewing
+  const reviewWhyLines = useMemo(() => {
+    const lines = new Map<number, WhyLine>()
+    if (!showsReviewReport) return lines
+    for (const row of reviewRows) {
+      if (!needsWhyLine(row)) continue
+      const before = reviewLineNodes[row.ply - 1]
+      const after = reviewLineNodes[row.ply]
+      if (!before || !after) continue
+      const why = explainFault(row, before.fen, after.fen, reviewEvaluations.get(before.fen), reviewEvaluations.get(after.fen))
+      if (why) lines.set(row.ply, why)
+    }
+    return lines
+  }, [reviewEvaluations, reviewLineNodes, reviewRows, showsReviewReport])
   const reviewAccuracy = useMemo(() => summarizeAccuracy(reportedReviewRows), [reportedReviewRows])
   // A review records the identity of the worker, which must have finished booting.
   const reviewGameDisabledReason = reviewLineNodes.length <= 1
@@ -7138,6 +7159,56 @@ function App() {
     navigateAndPonder(chess)
   }, [clearImportSweep, navigateAndPonder])
 
+  /**
+   * Point at or focus a move of a why-line: show where it lands. The line
+   * starts from the position before the fault or the one after it, wherever
+   * the board is, so the moves counted for the material readout are that
+   * position's path rather than the board's.
+   */
+  const showWhyLinePreview = useCallback((row: ReviewRow, why: WhyLine, step: PvMove) => {
+    const startIndex = why.from === 'before' ? row.ply - 1 : row.ply
+    const start = reviewLineNodesRef.current[startIndex]
+    if (start?.fen !== why.fen) return
+    setLinePreview({
+      fen: step.fenAfter, uci: step.uci, label: step.numbered,
+      moves: [
+        ...reviewLineNodesRef.current.slice(1, startIndex + 1).flatMap(node => node.move ? [node.move] : []),
+        ...why.steps.slice(0, step.index + 1),
+      ],
+    })
+  }, [])
+
+  /**
+   * Click a move of a why-line: walk the line onto the board from where it
+   * starts, up to that move, as clicking a move of any engine line does. It
+   * lands as a variation, or as the game itself where the game went that way,
+   * and ends a practice question the way stepping to a key moment does.
+   */
+  const playWhyLine = useCallback((row: ReviewRow, why: WhyLine, step: PvMove) => {
+    const start = reviewLineNodesRef.current[why.from === 'before' ? row.ply - 1 : row.ply]
+    if (start?.fen !== why.fen) return
+    setReviewPractice(null)
+    setPracticeRun(null)
+    setLinePreview(null)
+    clearImportSweep()
+    const chess = gameTreeRef.current.navigateTo(start.id)
+    let landed: Move | null = null
+    for (const move of why.steps.slice(0, step.index + 1)) {
+      let played: Move | null
+      try {
+        played = chess.move({ from: move.uci.slice(0, 2), to: move.uci.slice(2, 4), promotion: move.uci[4] })
+      } catch {
+        break
+      }
+      if (!played) break
+      gameTreeRef.current.addMove(played, chess.fen())
+      landed = played
+    }
+    if (landed) playMoveSound(landed)
+    navigateAndPonder(chess)
+    if (!pinnedReviewBoardShownRef.current) requestBoardReveal()
+  }, [clearImportSweep, navigateAndPonder, playMoveSound, requestBoardReveal])
+
   /** A key moment's own action: Coach practises the position, Pro plays the engine's move. */
   const keyMomentAction = useCallback((row: ReviewRow) => {
     const beforeNode = reviewLineNodesRef.current[row.ply - 1]
@@ -9988,7 +10059,7 @@ function App() {
                   {!reviewFinished && reviewGameButtonRow}
                   {/* The review's summary and the way back into it, first once
                       it has run: the moments are what a review is for. */}
-                  {currentReviewReport && !isBatchReviewing && (
+                  {showsReviewReport && (
                     <KeyMoments
                       moments={reviewKeyMoments}
                       boardNodeIndex={boardNodeIndex}
@@ -10001,6 +10072,10 @@ function App() {
                       onStep={row => goToKeyMoment(row, true)}
                       onRowAction={keyMomentAction}
                       onPractice={startPracticeRun}
+                      whyLines={reviewWhyLines}
+                      onWhyPreview={showWhyLinePreview}
+                      onWhyPreviewEnd={clearLinePreview}
+                      onWhyPlay={playWhyLine}
                       ref={keyMomentsRef}
                     />
                   )}

@@ -1,5 +1,5 @@
 import type { GameNode } from '../hooks/useGameTree'
-import { isReviewEvaluationSufficient, isTerminalPositionFen, type EvalSnapshot } from './analysis'
+import { isReviewEvaluationSufficient, isTerminalPositionFen, SNAPSHOT_LINE_PLIES, type EvalSnapshot } from './analysis'
 import { decodeEvaluationEngine, encodeEvaluationEngine, evaluationEngineLabel, sameEvaluationEngine } from './evaluationSource'
 import { flattenPgnMainLine, parsePgnMoveTree } from './pgn'
 import { exportReviewPgn } from './reviewPgn'
@@ -83,6 +83,8 @@ export function savedReviewSummary(value: unknown): SavedReviewSummary | null {
   }
 }
 
+const UCI_MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/
+
 function readingFrom(value: unknown, settings: ReviewSettings): EvalSnapshot | null {
   if (!object(value) || typeof value.cp !== 'number' || !Number.isFinite(value.cp)) return null
   if (!sameEvaluationEngine(settings.engine, object(value.engine) ? value.engine as ReviewSettings['engine'] : undefined)
@@ -93,8 +95,16 @@ function readingFrom(value: unknown, settings: ReviewSettings): EvalSnapshot | n
     reading.mate = value.mate
   }
   if (value.bestMove !== undefined) {
-    if (typeof value.bestMove !== 'string' || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(value.bestMove)) return null
+    if (typeof value.bestMove !== 'string' || !UCI_MOVE.test(value.bestMove)) return null
     reading.bestMove = value.bestMove
+  }
+  // A line is what a why-line cites, so one that does not start with the best
+  // move, or is longer than a reading keeps, is not one this app wrote.
+  if (value.line !== undefined) {
+    if (!Array.isArray(value.line) || value.line.length < 1 || value.line.length > SNAPSHOT_LINE_PLIES
+      || !value.line.every(move => typeof move === 'string' && UCI_MOVE.test(move))
+      || value.line[0] !== reading.bestMove) return null
+    reading.line = [...value.line]
   }
   if (value.wdl !== undefined) {
     if (!object(value.wdl)) return null

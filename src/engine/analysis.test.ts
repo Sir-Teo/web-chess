@@ -26,6 +26,7 @@ import {
   winPercentFromCp,
   recordEvaluation,
   engineLineToSnapshot,
+  SNAPSHOT_LINE_PLIES,
   pvLineMoves,
   pvToSan,
   describeAdvantage,
@@ -1177,6 +1178,12 @@ describe('turning an engine line into a snapshot', () => {
         expect(engineLineToSnapshot(line({ searchMoves: ['f2f3'], cp: -900, depth: 30 }), 'fen', 0)).toBeNull()
         expect(engineLineToSnapshot(line({ purpose: 'threat' }), 'fen', 0)).toBeNull()
         expect(engineLineToSnapshot(line({ searchMoves: [] }), 'fen', 0)?.snapshot.cp).toBe(35)
+    })
+
+    it('keeps the head of the line, as the pooled review does', () => {
+        expect(engineLineToSnapshot(line(), 'fen', 0)?.snapshot.line).toEqual(['e2e4', 'e7e5'])
+        expect(engineLineToSnapshot(line({ pv: Array(20).fill('e2e4') }), 'fen', 0)?.snapshot.line).toHaveLength(SNAPSHOT_LINE_PLIES)
+        expect(engineLineToSnapshot(line({ pv: [] }), 'fen', 0)?.snapshot.line).toBeUndefined()
     })
 
     it('carries the reading and its telemetry across', () => {

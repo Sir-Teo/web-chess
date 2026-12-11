@@ -1,6 +1,6 @@
 import { parseInfoLine, shouldReplaceLiveLine } from '../hooks/useStockfishEngine'
 import type { EvalSnapshot } from './analysis'
-import { scoreToCp } from './analysis'
+import { scoreToCp, snapshotLine } from './analysis'
 import type { BatchReviewTarget } from './batchReview'
 import type { EngineProfile } from './profiles'
 import { createEngineProcess, type EngineProcess } from './engineProcess'
@@ -104,6 +104,7 @@ export function snapshotFromSearchLines(lines: string[], searchedAt: number, eng
     mate: best.mate,
     scoreBound: best.scoreBound,
     bestMove: best.pv[0],
+    line: snapshotLine(best.pv),
     wdl: best.wdl,
     depth: best.depth,
     nodes: best.nodes,

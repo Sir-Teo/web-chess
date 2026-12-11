@@ -1,5 +1,5 @@
 import { useId, type Ref } from 'react'
-import type { ReviewRow } from '../engine/analysis'
+import type { PvMove, ReviewRow } from '../engine/analysis'
 import {
     KEY_MOMENT_GROUP_LABELS,
     describeKeyMoments,
@@ -12,6 +12,7 @@ import {
 import { COACH_NOTE_LABELS, type CoachNote } from '../engine/coachNotes'
 import { REVIEW_LABELS } from '../engine/reviewLabels'
 import { reviewImpactLabel } from '../engine/reviewImpact'
+import type { WhyLine } from '../engine/whyLines'
 import { IconAlert, IconChevronLeft, IconChevronRight, IconPlay } from './icons'
 
 /**
@@ -22,6 +23,9 @@ import { IconAlert, IconChevronLeft, IconChevronRight, IconPlay } from './icons'
  * moments below it are grouped as costly moves, missed chances and good moves,
  * each one press from the board; "Practice these N moments" asks the costly
  * ones and the missed ones in turn. See `keyMoments.ts` for the rules.
+ *
+ * Standing at a mistake or a blunder, the card says why it was one, with a
+ * line to play through (`whyLines.ts`).
  */
 
 type Props = {
@@ -46,6 +50,13 @@ type Props = {
     /** The row's own action: practice the position (Coach) or try the engine's move (Pro). */
     onRowAction: (row: ReviewRow) => void
     onPractice: () => void
+    /** Why each mistake and blunder was one, by ply (`whyLines.ts`). */
+    whyLines: ReadonlyMap<number, WhyLine>
+    /** Point at or focus a move of a why-line: show where it lands. */
+    onWhyPreview: (row: ReviewRow, why: WhyLine, step: PvMove) => void
+    onWhyPreviewEnd: () => void
+    /** Click a move of a why-line: walk the line onto the board, up to that move. */
+    onWhyPlay: (row: ReviewRow, why: WhyLine, step: PvMove) => void
     ref?: Ref<HTMLElement>
 }
 
@@ -59,7 +70,8 @@ const movePrefix = (row: ReviewRow) => (row.sideToMove === 'w' ? `${row.moveNumb
 const moveName = (row: ReviewRow) => `${movePrefix(row)} ${row.san}`
 
 export function KeyMoments({
-    moments, boardNodeIndex, reachable, experience, notes, hideAnswers, emptyCopy, onGoTo, onStep, onRowAction, onPractice, ref,
+    moments, boardNodeIndex, reachable, experience, notes, hideAnswers, emptyCopy, onGoTo, onStep, onRowAction, onPractice,
+    whyLines, onWhyPreview, onWhyPreviewEnd, onWhyPlay, ref,
 }: Props) {
     const headingId = useId()
     const summary = describeKeyMoments(moments)
@@ -67,6 +79,17 @@ export function KeyMoments({
     const previous = previousKeyMoment(moments.all, boardNodeIndex)
     const position = keyMomentPosition(moments.all, boardNodeIndex)
     const practicable = moments.practicable.length
+    // The faults the board stands at, before the move or just after it: the
+    // one Next lands on, and the one a row of the move list goes to. Both,
+    // where one fault answers another.
+    const explained = moments.all.filter(moment => (moment.ply - 1 === boardNodeIndex || moment.ply === boardNodeIndex)
+        && whyLines.has(moment.ply))
+    // Where a practice question is asked: the position before each fault with
+    // an engine move to find. A line that starts there plays that move, so
+    // while the answers are kept back it is kept back too -- the engine's own
+    // move from before a fault, and the reply to a blunder that the next move
+    // missed, which is the same move.
+    const questions = new Set(moments.practicable.map(moment => moment.ply - 1))
 
     const row = (moment: ReviewRow, group: KeyMomentGroup) => {
         const bestLabel = moment.bestMoveSan ?? moment.bestMove
@@ -145,6 +168,43 @@ export function KeyMoments({
                     {position && <span className="key-moment-count">Key moment {position.index} of {position.total}</span>}
                 </div>
             )}
+            {/* Polite, so stepping to a moment reads out why it was one. */}
+            <div className="why-lines" aria-live="polite" data-testid="why-lines">
+                {explained.map(moment => {
+                    const why = whyLines.get(moment.ply)!
+                    const note = notes?.get(moment.ply)
+                    const hidden = hideAnswers && questions.has(why.from === 'before' ? moment.ply - 1 : moment.ply)
+                    return (
+                        <div key={`${moment.ply}-${moment.uci}`} className={`why-line why-line-${why.kind} quality-${moment.quality}`} data-testid="why-line">
+                            <p className="why-line-text">
+                                <strong>{moveName(moment)} · {REVIEW_LABELS[moment.quality]}{note && ` · ${COACH_NOTE_LABELS[note]}`}.</strong>{' '}
+                                {hidden ? `${why.hint ?? why.text}.` : `${why.text}:`}
+                            </p>
+                            {!hidden && (
+                                <p className="pv-moves why-line-moves">
+                                    {why.steps.map(step => (
+                                        <button
+                                            key={`${step.index}-${step.uci}`}
+                                            type="button"
+                                            className="pv-move"
+                                            onClick={() => onWhyPlay(moment, why, step)}
+                                            onMouseEnter={() => onWhyPreview(moment, why, step)}
+                                            onMouseLeave={onWhyPreviewEnd}
+                                            onFocus={() => onWhyPreview(moment, why, step)}
+                                            onBlur={onWhyPreviewEnd}
+                                            title={`Point at ${step.san} to see the position; click to play the line on the board`}
+                                            aria-label={`Play this line up to ${step.numbered}`}
+                                        >
+                                            {step.prefix && <span className="pv-move-number">{step.prefix}</span>}
+                                            {step.san}
+                                        </button>
+                                    ))}
+                                </p>
+                            )}
+                        </div>
+                    )
+                })}
+            </div>
             {practicable > 0 && (
                 <button type="button" className="key-moments-practice" onClick={onPractice}>
                     <IconPlay aria-hidden="true" /> Practice {practicable === 1 ? 'this moment' : `these ${practicable} moments`}

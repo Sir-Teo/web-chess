@@ -17,6 +17,12 @@ export type EvalSnapshot = {
    */
   scoreBound?: 'upperbound' | 'lowerbound'
   bestMove?: string
+  /**
+   * The start of the engine's principal variation, as UCI; its first move is
+   * `bestMove`. At most `SNAPSHOT_LINE_PLIES`. What a review's why-lines cite
+   * (`whyLines.ts`), so a reading made before it was kept simply cites less.
+   */
+  line?: string[]
   wdl?: { w: number; d: number; l: number }
   depth?: number
   nodes?: number
@@ -559,6 +565,18 @@ export function terminalSnapshotForFen(fen: string): EvalSnapshot | null {
  *
  * Returns null when the line carries no usable score.
  */
+/**
+ * How much of a principal variation a reading keeps: enough for a mate in five
+ * and for the two or three plies a refutation needs, and about 40 bytes a
+ * position, which a saved review of 500 positions carries for 20 KB.
+ */
+export const SNAPSHOT_LINE_PLIES = 9
+
+/** The head of a principal variation, as a reading keeps it; undefined for an empty one. */
+export function snapshotLine(pv: readonly string[] | undefined): string[] | undefined {
+  return pv?.length ? pv.slice(0, SNAPSHOT_LINE_PLIES) : undefined
+}
+
 export function engineLineToSnapshot(
   line: EngineLine | undefined,
   fallbackFen: string,
@@ -578,6 +596,7 @@ export function engineLineToSnapshot(
       mate: line.mate,
       scoreBound: line.scoreBound,
       bestMove: line.pv[0],
+      line: snapshotLine(line.pv),
       wdl: line.wdl,
       depth: line.depth,
       nodes: line.nodes,

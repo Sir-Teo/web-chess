@@ -3726,6 +3726,44 @@ button.pv-move:focus-visible {
   }
 }
 
+/* Why the fault the board stands at was one: the sentence, then the line it
+   cites, whose moves are the Lines panel's buttons. The edge takes the grade's
+   colour from `.quality-*` below. Empty while the board is anywhere else, and
+   still there, because a live region has to be in the page before it changes
+   for the change to be read out. */
+.why-lines:not(:empty) {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: 0.55rem;
+}
+
+.why-line {
+  min-width: 0;
+  padding: 0.4rem 0.55rem 0.35rem;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+}
+
+.why-line-text {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.why-line-text strong {
+  color: var(--text-heading);
+  font-weight: 700;
+}
+
+/* The first move's button padding lines its text up with the sentence. */
+.why-line-moves {
+  margin: 0.15rem 0 0 -0.22rem;
+}
+
 .key-moment-group+.key-moment-group {
   margin-top: 0.55rem;
 }
