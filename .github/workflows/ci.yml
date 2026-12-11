@@ -1,11 +1,13 @@
 name: CI
 
-# Typecheck, lint, unit tests, build and bundle-size budget on pull requests
-# and pushes to main. Reports only: deploys are deliberately not gated.
+# Typecheck, lint, unit tests, build and bundle-size budget on pull requests,
+# and the dependency audit. Reports only. On main the same `npm run verify`
+# runs in deploy.yml, which deploys only what passes it; the weekly run here
+# keeps auditing main for advisories published since its last change.
 on:
   pull_request:
-  push:
-    branches: [main]
+  schedule:
+    - cron: '23 4 * * 1'
   workflow_dispatch:
 
 concurrency:
@@ -21,10 +23,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm

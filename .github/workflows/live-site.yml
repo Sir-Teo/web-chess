@@ -1,0 +1,56 @@
+name: Live site
+
+# Is the live site serving a whole build of main? After every deploy (called
+# from deploy.yml) and once a day, so a deploy that failed, or a site that
+# stopped serving its engine, shows up as a red run rather than not at all.
+# See scripts/check-live-site.ts.
+on:
+  schedule:
+    - cron: '41 10 * * *'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      url:
+        description: 'The site address; the Pages settings say it when empty.'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  pages: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Directories: cone mode takes no single files. The root's
+          # package.json comes with any, and says the script is a module.
+          sparse-checkout: |
+            scripts
+            src/engine
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Find the site's address
+        id: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIVEN_URL: ${{ inputs.url }}
+        run: |
+          if [ -n "$GIVEN_URL" ]; then url="$GIVEN_URL"; else url="$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url)"; fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      # The commit this run is for: the one just deployed, or main's latest on
+      # the daily run. The build writes the same seven characters.
+      - name: Check the live site
+        env:
+          SITE_URL: ${{ steps.site.outputs.url }}
+        run: node scripts/check-live-site.ts "$SITE_URL" --build "${GITHUB_SHA::7}"

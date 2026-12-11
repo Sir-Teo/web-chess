@@ -86,9 +86,12 @@ token lives in memory for the session. A personal token also works.
 
 ## Deploy
 
-Every push to `main` builds and deploys to GitHub Pages. CI runs `verify` and
-the browser suite on pull requests and on `main`; it reports but does not
-block deploys.
+Every push to `main` runs `npm run verify` and deploys the build that passed
+to GitHub Pages; a failing `verify` deploys nothing. After the deploy, and once
+a day, `scripts/check-live-site.ts` checks that the live site serves that
+commit's build whole: the page, every file it lists, the engine and the
+service worker. Pull requests run `verify` and the dependency audit, and the
+browser suite in four shards plus the real engine in Chromium and WebKit.
 
 ## Docs
 

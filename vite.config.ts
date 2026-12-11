@@ -25,10 +25,12 @@ function buildId(): string {
   }
 }
 
+const BUILD_ID = buildId()
+
 // https://vite.dev/config/
 export default defineConfig({
   define: {
-    'import.meta.env.VITE_WEB_CHESS_BUILD': JSON.stringify(buildId()),
+    'import.meta.env.VITE_WEB_CHESS_BUILD': JSON.stringify(BUILD_ID),
   },
   plugins: [react(), {
     // Lets the boot skeleton paint before the stylesheet lands.
@@ -38,11 +40,12 @@ export default defineConfig({
     // Every file under assets/, which public/sw.js reads to evict chunks from
     // older deploys. Vite's build.manifest omits the bundled review worker, and
     // its .vite/ folder may not be served, so the list is written at the root.
+    // With the build's commit, which scripts/check-live-site.ts compares.
     name: 'build-file-list',
     apply: 'build',
     async writeBundle(options, bundle) {
       const files = Object.keys(bundle).filter((file) => file.startsWith('assets/')).sort()
-      await writeFile(join(options.dir ?? 'dist', 'build-files.json'), `${JSON.stringify({ files }, null, 2)}\n`)
+      await writeFile(join(options.dir ?? 'dist', 'build-files.json'), `${JSON.stringify({ build: BUILD_ID, files }, null, 2)}\n`)
     },
   }],
   base: '/web-chess/',
