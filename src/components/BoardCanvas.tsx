@@ -8,10 +8,24 @@ import { moveHintStyle, notationHalo, type BoardTheme } from '../engine/boardThe
 import { CHECK_SQUARE_STYLE, MARK_COLORS, checkedKingSquare, lastMoveSquareStyle, selectedSquareStyle, squareMarkStyle, type SquareMarks } from '../engine/boardMarks'
 import type { Premove } from '../engine/premove'
 
+/**
+ * The same three colours a square mark takes, by `markColorForModifiers`'
+ * rule: Shift for the second, and Control, Command or Option for the third.
+ * react-chessboard 5.12 reads `colors` before the older single-colour props,
+ * and its defaults carry a `colors` of their own, so leaving it out would
+ * draw every arrow in the library's colours.
+ */
 const ARROW_OPTIONS = {
   ...defaultArrowOptions,
   arrowWidthDenominator: 7,
   arrowStartOffset: 0.32,
+  colors: {
+    default: MARK_COLORS.primary,
+    shift: MARK_COLORS.alternate,
+    ctrl: MARK_COLORS.tertiary,
+    alt: MARK_COLORS.tertiary,
+    meta: MARK_COLORS.tertiary,
+  },
   color: MARK_COLORS.primary,
   secondaryColor: MARK_COLORS.alternate,
   tertiaryColor: MARK_COLORS.tertiary,

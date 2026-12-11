@@ -6628,6 +6628,95 @@ async function checkAnEngineIsNotChargedForItsOwnBoot(browser) {
 }
 
 /**
+ * react-chessboard 5.10 added a page-wide `contextmenu` listener for every
+ * drag of a piece and never took it away (react-chessboard #233): a long
+ * game left hundreds of them on `window`, each one a closure over a finished
+ * drag. 5.12 removes it when the drag ends. Counted here by wrapping
+ * `window.addEventListener`, across drops that land and drops that bounce.
+ *
+ * 5.12 also reads arrow colours from a `colors` table before the older
+ * single-colour props, and its defaults bring their own: an upgrade that left
+ * the table out drew every right-drag arrow in the library's colours. Arrows
+ * take the colours a square mark takes, by the same rule -- Shift for the
+ * second, Control, Command or Option for the third.
+ */
+async function checkBoardDragsLeaveNoListeners(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const page = await context.newPage()
+  try {
+    await page.addInitScript(() => {
+      const live = new Set()
+      const add = window.addEventListener, remove = window.removeEventListener
+      window.addEventListener = function (type, listener, options) {
+        if (type === 'contextmenu') live.add(listener)
+        return add.call(this, type, listener, options)
+      }
+      window.removeEventListener = function (type, listener, options) {
+        if (type === 'contextmenu') live.delete(listener)
+        return remove.call(this, type, listener, options)
+      }
+      window.__contextMenuListeners = () => live.size
+    })
+    await page.addInitScript(fakeEngineScript())
+    await page.addInitScript(() => localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({
+      workspaceMode: 'analysis', analysisExperience: 'pro', analysisTab: 'analyze', autoAnalyze: false,
+    })))
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    const startFresh = page.getByRole('button', { name: /start fresh/i })
+    if (await startFresh.count()) await startFresh.first().click()
+    await page.locator('#chessboard-square-g1 [data-piece="wN"]').waitFor()
+    const centre = async square => {
+      const box = await page.locator(`#chessboard-square-${square}`).boundingBox()
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }
+    const drag = async (from, to, button = 'left') => {
+      const a = await centre(from), b = await centre(to)
+      await page.mouse.move(a.x, a.y)
+      await page.mouse.down({ button })
+      for (let step = 1; step <= 5; step += 1) await page.mouse.move(a.x + (b.x - a.x) * step / 5, a.y + (b.y - a.y) * step / 5)
+      await page.mouse.up({ button })
+    }
+    // The first mouse action also brings Playwright's own hit-target listener,
+    // so the count starts after one drag.
+    await drag('g1', 'g5')
+    await page.locator('#chessboard-square-g1 [data-piece="wN"]').waitFor()
+    const before = await page.evaluate(() => window.__contextMenuListeners())
+    // Six that bounce back to g1, then a move for each side.
+    for (let index = 0; index < 6; index += 1) {
+      await drag('g1', 'g5')
+      await page.locator('#chessboard-square-g1 [data-piece="wN"]').waitFor()
+    }
+    await drag('g1', 'f3')
+    await page.locator('#chessboard-square-f3 [data-piece="wN"]').waitFor()
+    await drag('g8', 'f6')
+    await page.locator('#chessboard-square-f6 [data-piece="bN"]').waitFor()
+    await page.waitForTimeout(200)
+    const after = await page.evaluate(() => window.__contextMenuListeners())
+    assert(after <= before, `eight drags left ${after - before} page-wide contextmenu listeners behind (${before} before, ${after} after)`)
+
+    const arrowColour = async (from, to, modifier) => {
+      if (modifier) await page.keyboard.down(modifier)
+      await drag(from, to, 'right')
+      if (modifier) await page.keyboard.up(modifier)
+      const arrow = page.locator(`.board-surface path[marker-end*="-${from}-${to}"]`)
+      // Attached, not visible: Playwright calls an SVG path hidden.
+      await arrow.waitFor({ state: 'attached', timeout: 3000 })
+      return (await arrow.getAttribute('stroke') || '').toLowerCase()
+    }
+    const colours = {
+      none: await arrowColour('e2', 'e4'),
+      Shift: await arrowColour('d2', 'd4', 'Shift'),
+      Control: await arrowColour('c2', 'c4', 'Control'),
+      Meta: await arrowColour('b1', 'c3', 'Meta'),
+      Alt: await arrowColour('a2', 'a4', 'Alt'),
+    }
+    const expected = { none: '#3b82f6', Shift: '#e879f9', Control: '#f8fafc', Meta: '#f8fafc', Alt: '#f8fafc' }
+    assert(JSON.stringify(colours) === JSON.stringify(expected), `right-drag arrows are not drawn in the mark colours: ${JSON.stringify(colours)}`)
+    console.log(`  board drags: ${before} page-wide contextmenu listener(s) before eight drags and ${after} after; arrows take the mark colours for no key, Shift, Control, Command and Option`)
+  } finally { await context.close() }
+}
+
+/**
  * The top-arrow slider does not promise arrows the board cannot draw.
  *
  * "Top arrows" sits directly under MultiPV in Settings and slices the
@@ -25005,6 +25094,7 @@ async function main() {
       'drill-return': checkReturnToDrill,
       'practice-ownership': checkPracticeOwnsTheBoard,
       'practice-judge': checkPracticeJudgesAnotherMove,
+      'board-drag-listeners': checkBoardDragsLeaveNoListeners,
       'viewport-gesture': checkViewportResizePreservesGesture,
       'library-sorting': checkLibrarySorting,
       'library-lock-fallback': checkLibraryLockFallback,
@@ -25855,6 +25945,7 @@ async function main() {
     await checkLearnerLevelIsWeakerThanBeginner(browser)
     await checkPracticeOwnsTheBoard(browser)
     await checkPracticeJudgesAnotherMove(browser)
+    await checkBoardDragsLeaveNoListeners(browser)
     await checkReturnToDrill(browser)
     await checkDrillHiddenHints(browser)
     await checkDrillRevealAction(browser)
