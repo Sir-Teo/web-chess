@@ -17088,7 +17088,12 @@ async function checkNormalizedConsoleHistory(browser) {
           engineProfile: 'lite-single-local', theme, labCommandHistory: [...Array(20).fill(' uci '), 'isready', ' position startpos ', null, 42, ''] }))
       }, theme)
       await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-      const ready = () => page.waitForFunction(() => document.querySelector('.bottom .status')?.textContent === 'ready')
+      // The engine and the Engine Lab arrive separately -- the tab is its own
+      // chunk -- so ready means both: the status says so and the console is drawn.
+      const ready = async () => {
+        await page.waitForFunction(() => document.querySelector('.bottom .status')?.textContent === 'ready')
+        await page.locator('.lab-history-list button').first().waitFor()
+      }
       await ready()
       await page.evaluate(scale => { document.documentElement.style.fontSize = `${scale * 100}%` }, scale)
       const command = page.getByRole('textbox', { name: 'UCI command', exact: true }), history = page.locator('.lab-history-list button')

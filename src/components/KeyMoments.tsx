@@ -1,4 +1,4 @@
-import { useId, type Ref } from 'react'
+import { useId, useMemo, type Ref } from 'react'
 import type { PvMove, ReviewRow } from '../engine/analysis'
 import {
     KEY_MOMENT_GROUP_LABELS,
@@ -12,7 +12,7 @@ import {
 import { COACH_NOTE_LABELS, type CoachNote } from '../engine/coachNotes'
 import { REVIEW_LABELS } from '../engine/reviewLabels'
 import { reviewImpactLabel } from '../engine/reviewImpact'
-import type { WhyLine } from '../engine/whyLines'
+import { explainFault, needsWhyLine, type WhyLine, type WhyReading } from '../engine/whyLines'
 import { IconAlert, IconChevronLeft, IconChevronRight, IconPlay } from './icons'
 
 /**
@@ -50,8 +50,12 @@ type Props = {
     /** The row's own action: practice the position (Coach) or try the engine's move (Pro). */
     onRowAction: (row: ReviewRow) => void
     onPractice: () => void
-    /** Why each mistake and blunder was one, by ply (`whyLines.ts`). */
-    whyLines: ReadonlyMap<number, WhyLine>
+    /**
+     * The reviewed line's positions, from its root, and the report's readings
+     * by position: what a why-line is read off (`whyLines.ts`).
+     */
+    positions: ReadonlyArray<{ fen: string }>
+    readings: ReadonlyMap<string, WhyReading>
     /** Point at or focus a move of a why-line: show where it lands. */
     onWhyPreview: (row: ReviewRow, why: WhyLine, step: PvMove) => void
     onWhyPreviewEnd: () => void
@@ -71,7 +75,7 @@ const moveName = (row: ReviewRow) => `${movePrefix(row)} ${row.san}`
 
 export function KeyMoments({
     moments, boardNodeIndex, reachable, experience, notes, hideAnswers, emptyCopy, onGoTo, onStep, onRowAction, onPractice,
-    whyLines, onWhyPreview, onWhyPreviewEnd, onWhyPlay, ref,
+    positions, readings, onWhyPreview, onWhyPreviewEnd, onWhyPlay, ref,
 }: Props) {
     const headingId = useId()
     const summary = describeKeyMoments(moments)
@@ -81,9 +85,15 @@ export function KeyMoments({
     const practicable = moments.practicable.length
     // The faults the board stands at, before the move or just after it: the
     // one Next lands on, and the one a row of the move list goes to. Both,
-    // where one fault answers another.
-    const explained = moments.all.filter(moment => (moment.ply - 1 === boardNodeIndex || moment.ply === boardNodeIndex)
-        && whyLines.has(moment.ply))
+    // where one fault answers another. Only these are explained.
+    const explained = useMemo(() => moments.all.flatMap(moment => {
+        if (!needsWhyLine(moment) || (moment.ply - 1 !== boardNodeIndex && moment.ply !== boardNodeIndex)) return []
+        const before = positions[moment.ply - 1]
+        const after = positions[moment.ply]
+        if (!before || !after) return []
+        const why = explainFault(moment, before.fen, after.fen, readings.get(before.fen), readings.get(after.fen))
+        return why ? [{ moment, why }] : []
+    }), [boardNodeIndex, moments.all, positions, readings])
     // Where a practice question is asked: the position before each fault with
     // an engine move to find. A line that starts there plays that move, so
     // while the answers are kept back it is kept back too -- the engine's own
@@ -170,8 +180,7 @@ export function KeyMoments({
             )}
             {/* Polite, so stepping to a moment reads out why it was one. */}
             <div className="why-lines" aria-live="polite" data-testid="why-lines">
-                {explained.map(moment => {
-                    const why = whyLines.get(moment.ply)!
+                {explained.map(({ moment, why }) => {
                     const note = notes?.get(moment.ply)
                     const hidden = hideAnswers && questions.has(why.from === 'before' ? moment.ply - 1 : moment.ply)
                     return (

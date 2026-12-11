@@ -12,11 +12,20 @@ import { gzipSync } from 'node:zlib'
 
 const KB = 1024
 const BUDGETS = {
-  // The app's own entry chunk, gzip.
-  entryJsGzip: 150 * KB,
+  // The app's own entry chunk, gzip. Rolldown moves modules the entry shares
+  // with a lazy chunk or a worker into chunks of their own, which shrinks this
+  // figure without anything loading later, so it is reported for continuity
+  // and the next budget is the one to watch.
+  entryJsGzip: 132 * KB,
+  // The app's own JavaScript that loads before React mounts: the entry and
+  // every chunk it preloads, less the library chunks (react, chess) and
+  // Rolldown's runtime. Chunking cannot flatter this one. 126.2 KB once the
+  // Review and Engine Lab tabs and the graphs load on demand; the milestone
+  // target is 120 KB.
+  appStartupJsGzip: 136 * KB,
   // Everything index.html makes the browser fetch before React can mount:
-  // entry, modulepreloads and stylesheet, gzip.
-  criticalPathGzip: 290 * KB,
+  // entry, modulepreloads and stylesheet, gzip (243.5 KB).
+  criticalPathGzip: 268 * KB,
   // Any single self-hosted engine binary, raw. The Stockfish 19 lite builds
   // are 1.7-1.8 MB (18's were 7.1-7.3 MB); the full builds (~100 MB) load from
   // a CDN and must never be copied into public/.
@@ -46,6 +55,9 @@ const check = (name, actual, budget) => {
 }
 
 check(`entry ${entry.split('/').pop()} (gzip)`, gzip(entry), BUDGETS.entryJsGzip)
+const libraryChunk = url => /\/assets\/(?:react|chess|rolldown-runtime)-[\w-]+\.js$/.test(url)
+const appStartup = critical.filter(url => url.endsWith('.js') && !libraryChunk(url))
+check(`app JS at startup, ${appStartup.length} files (gzip)`, appStartup.reduce((sum, url) => sum + gzip(url), 0), BUDGETS.appStartupJsGzip)
 check(`critical path, ${critical.length} files (gzip)`, critical.reduce((sum, url) => sum + gzip(url), 0), BUDGETS.criticalPathGzip)
 
 const engineDir = join(dist, 'engine')

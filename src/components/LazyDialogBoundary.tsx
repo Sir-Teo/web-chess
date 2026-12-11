@@ -1,7 +1,12 @@
 import { Component, type ReactNode } from 'react'
 import './LazyDialogBoundary.css'
 
-type Props = { children: ReactNode; onError?: () => void }
+type Props = {
+  children: ReactNode
+  onError?: () => void
+  /** What to say when the chunk fails. A lazily loaded panel says its own name. */
+  message?: string
+}
 
 type State = { failed: boolean }
 
@@ -34,8 +39,7 @@ export class LazyDialogBoundary extends Component<Props, State> {
     if (!this.state.failed) return this.props.children
     return (
       <div className="dialog-chunk-error" role="alert">
-        That dialog could not be loaded. Reload the page to get it back — the
-        game on the board is unaffected.
+        {this.props.message ?? 'That dialog could not be loaded. Reload the page to get it back — the game on the board is unaffected.'}
       </div>
     )
   }

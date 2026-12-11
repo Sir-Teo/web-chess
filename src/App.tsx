@@ -5,12 +5,9 @@ import type { PieceDropHandlerArgs } from 'react-chessboard'
 import { BoardCanvas } from './components/BoardCanvas'
 import { PinnedReviewBoard } from './components/PinnedReviewBoard'
 import { formatDiagnostics, serviceWorkerState, storageState } from './engine/diagnostics'
-import { COACH_NOTE_LABELS, coachNotes as readCoachNotes, countCoachNotes, type CoachNote } from './engine/coachNotes'
-import { GradingMethod } from './components/GradingMethod'
-import { formatReviewSearch, summarizeReviewSearch } from './engine/reviewSearchSummary'
+import { coachNotes as readCoachNotes, countCoachNotes, type CoachNote } from './engine/coachNotes'
 import { useLichessLogin } from './hooks/useLichessLogin'
 import { EngineDetails } from './components/EngineDetails'
-import { EngineConsoleOutput } from './components/EngineConsoleOutput'
 import { keepFocusedControlVisible, revealInViewport } from './components/keepFocusedControlVisible'
 import {
   buildWdlSeries,
@@ -67,12 +64,12 @@ import { pgnDownloadFilename } from './engine/pgnFilename'
 import { formatLocalDate } from './engine/localDate'
 import { type LibraryGame, extractLibraryMetadata, suggestGameName } from './engine/gameLibrary'
 import { libraryStorageIsDurable } from './engine/gameLibraryStorage'
-import { narrativeTagToneClass, narrativeTags } from './engine/narrativeTags'
+import { narrativeTags } from './engine/narrativeTags'
+import type { ReviewBookRow } from './engine/reviewBook'
 import type { ReviewPhaseFilter } from './engine/analysis'
 import { keyMoments } from './engine/keyMoments'
-import { explainFault, needsWhyLine, type WhyLine } from './engine/whyLines'
+import type { WhyLine } from './engine/whyLines'
 import { engineFileUrls, scheduleEnginePrefetch } from './engine/enginePrefetch'
-import { KeyMoments } from './components/KeyMoments'
 import { isReviewFault, reviewFaults, stepToReviewFault } from './engine/reviewNavigation'
 import { normalizeSpinOptionInput } from './engine/options'
 import { topArrowColor } from './engine/arrowColors'
@@ -80,15 +77,12 @@ import { bestMoveLabel, moveNumberPrefix, ponderMoveLabel } from './engine/moveL
 import {
   countLabel,
   engineTelemetryLabel,
-  formatAccuracyValue,
-  formatCentipawnLossValue,
   formatCloudNodes,
   knownPgnHeader,
   percentage,
 } from './engine/panelReadings'
 import { REVIEW_LABELS } from './engine/reviewLabels'
 import { LazyDialogBoundary } from './components/LazyDialogBoundary'
-import { PhaseAccuracy } from './components/PhaseAccuracy'
 import {
   type AutoSavedGame,
   type AutoSavedPlay,
@@ -116,12 +110,11 @@ import {
   parseIntegerInputValue,
   type NumericInputValue,
 } from './engine/numericInput'
-import { engineProfiles, type EngineProfileId } from './engine/profiles'
+import type { EngineProfileId } from './engine/profiles'
 import { evaluationEngine, evaluationSourceLabel, sameEvaluationEngine } from './engine/evaluationSource'
 import { createReviewSession, recordReviewResult, snapshotReviewSession, type ReviewSession, type ReviewSnapshot } from './engine/reviewSession'
 import { exportReviewPgn } from './engine/reviewPgn'
 import { restoreSavedReview, reviewLineKey, type SavedReview } from './engine/savedReviews'
-import { SavedReviews } from './components/SavedReviews'
 import { fetchSamplePgn } from './engine/samplePgn'
 import { buildFenShareUrl, hashCarriesShare, parseFenShareHash } from './engine/shareLink'
 import { hashCarriesArchiveLink, parseArchiveLinkHash, type ArchiveLink } from './engine/archiveLink'
@@ -243,11 +236,8 @@ import { WatchControls } from './components/WatchControls'
 import { AI_SPEED_MS, AUTOPLAY_MS, type AiSpeed } from './components/aiSpeed'
 import { WdlBar } from './components/WdlBar'
 import { HorizontalWdlBar } from './components/HorizontalWdlBar'
-import { EngineOptionControl } from './components/EngineOptionControl'
 import { MoveListTree } from './components/MoveListTree'
 import { MoveEntry } from './components/MoveEntry'
-import { ReviewMoveList } from './components/ReviewMoveList'
-import { MoveTimesGraph, WdlProgressGraph, WinrateGraph } from './components/TrendGraph'
 import { buildMoveTimeSeries, formatMoveTime, parseTimeControlTag } from './engine/moveTimes'
 import { useElementHeight } from './hooks/useElementWidth'
 import { useModalFocus } from './hooks/useModalFocus'
@@ -258,6 +248,7 @@ import { isCompositionKey, isPlainShortcut, isTypingTarget } from './components/
 import { CommandPaletteDialog } from './components/CommandPaletteDialog'
 import type { Command } from './components/commandPalette'
 import { COMMAND_PALETTE_ARIA_KEYSHORTCUTS, commandPaletteShortcutLabel, isCommandPaletteChord } from './components/commandPalette'
+import { lazyChunk } from './components/lazyChunk'
 import './App.css'
 
 const NewGameDialog = lazy(() =>
@@ -270,6 +261,36 @@ const PgnDialog = lazy(() =>
 const AUTO_SAVE_DEBOUNCE_MS = 700
 const ENGINE_CONSOLE_DOWNLOAD_ERROR = 'The console output could not be downloaded. Try Copy or select the output manually.'
 
+/**
+ * Engine Lab is a tab most readers never open, so it is fetched when it is
+ * first shown, or in idle time once Analysis is on screen.
+ */
+const engineLabChunk = lazyChunk(() => import('./components/EngineLabPanel'))
+const loadEngineLabPanel = engineLabChunk.load
+const EngineLabPanel = engineLabChunk.part(panel => panel.default)
+/**
+ * The trend graphs, which only Analysis shows: fetched as soon as it is on
+ * screen, and drawn meanwhile as an empty box of the same size, so nothing
+ * under them moves when they arrive.
+ */
+const trendGraphsChunk = lazyChunk(() => import('./components/TrendGraph'))
+const loadTrendGraphs = trendGraphsChunk.load
+const WinrateGraph = trendGraphsChunk.part(graphs => graphs.WinrateGraph)
+const WdlProgressGraph = trendGraphsChunk.part(graphs => graphs.WdlProgressGraph)
+const MoveTimesGraph = trendGraphsChunk.part(graphs => graphs.MoveTimesGraph)
+function GraphPlaceholder() {
+  return <div className="graph-wrap" aria-busy="true"><div className="graph-scroll"><div className="winrate-graph" /></div></div>
+}
+
+/** The Review tab's own parts, in one chunk, fetched the same way. */
+const reviewTabChunk = lazyChunk(() => import('./components/reviewTabParts'))
+const loadReviewTabParts = reviewTabChunk.load
+const KeyMoments = reviewTabChunk.part(parts => parts.KeyMoments)
+const SavedReviews = reviewTabChunk.part(parts => parts.SavedReviews)
+const ReviewReport = reviewTabChunk.part(parts => parts.ReviewReport)
+const ReviewBookCard = reviewTabChunk.part(parts => parts.ReviewBookCard)
+const ReviewRunNotes = reviewTabChunk.part(parts => parts.ReviewRunNotes)
+const ReviewMoveList = reviewTabChunk.part(parts => parts.ReviewMoveList)
 const LibraryDialog = lazy(() =>
   import('./components/LibraryDialog').then(module => ({ default: module.LibraryDialog })),
 )
@@ -365,7 +386,6 @@ const AUTO_ANALYZE_DEBOUNCE_MS = 140
 // analysis is only interrupted for a moment.
 const THREAT_MOVETIME_MS = 700
 const REVIEW_BOOK_PREFETCH_LIMIT = 30
-const REVIEW_BOOK_VISIBLE_LIMIT = 14
 const SEARCH_MOVES_HELP_ID = 'search-moves-help'
 
 const analyzePresets: Array<{ id: AnalyzePresetId; label: string; summary: string }> = [
@@ -375,11 +395,6 @@ const analyzePresets: Array<{ id: AnalyzePresetId; label: string; summary: strin
   { id: 'mate-hunt', label: 'Mate Hunt', summary: 'Prioritize forced mating lines.' },
 ]
 
-const REVIEW_SIDE_FILTERS: Array<{ id: ReviewSideFilter; label: string }> = [
-  { id: 'both', label: 'Both' },
-  { id: 'white', label: 'White' },
-  { id: 'black', label: 'Black' },
-]
 
 
 type AnalysisTarget = {
@@ -705,6 +720,11 @@ function App() {
   const [analysisExperience, setAnalysisExperience] = useState<AnalysisExperience>(persistedSettings.analysisExperience)
   const [reviewSideFilter, setReviewSideFilter] = useState<ReviewSideFilter>('both')
   const [reviewPhaseFilter, setReviewPhaseFilter] = useState<ReviewPhaseFilter>('all')
+  /** A side's report starts from its whole game: a phase picked for both sides may hold none of its moves. */
+  const chooseReviewSide = useCallback((side: ReviewSideFilter) => {
+    setReviewSideFilter(side)
+    setReviewPhaseFilter('all')
+  }, [])
   const [activePreset, setActivePreset] = useState<AnalyzePresetId | null>(persistedSettings.activePreset)
   const [analyzeMode, setAnalyzeMode] = useState<AnalyzeMode>(persistedSettings.analyzeMode)
   const [showAdvancedAnalyze, setShowAdvancedAnalyze] = useState(persistedSettings.showAdvancedAnalyze)
@@ -721,8 +741,6 @@ function App() {
   const [movesToGo, setMovesToGo] = useState<NumericInputValue>(persistedSettings.movesToGo ?? '')
   const [engineLabCommand, setEngineLabCommand] = useState('')
   const [engineLabError, setEngineLabError] = useState<string | null>(null)
-  const engineLabErrorId = useId()
-  const labCommandHelpId = useId()
   const labCommandInputRef = useRef<HTMLInputElement>(null)
   const [labHistoryRecallTick, setLabHistoryRecallTick] = useState(0)
   // A completed command owns only its original draft, including when the
@@ -740,6 +758,8 @@ function App() {
     setEngineLabCommand(value)
     setEngineLabError(null)
   }, [])
+  /** A command was recalled into the console field: select it once it is there. */
+  const recallLabCommand = useCallback(() => setLabHistoryRecallTick(tick => tick + 1), [])
   useLayoutEffect(() => {
     if (!labHistoryRecallTick) return
     labCommandInputRef.current?.focus()
@@ -1637,6 +1657,26 @@ function App() {
     const urls = engineFileUrls(analysisEngineProfile)
     return urls.length ? scheduleEnginePrefetch(urls) : undefined
   }, [analysisEngineProfile, engineEnabled])
+  /**
+   * The parts that load on demand, fetched in idle time so that showing one
+   * does not wait for the network: the graphs in any mode, since Play shows
+   * move times too, and the Analysis tabs once Analysis is on screen.
+   */
+  useEffect(() => {
+    const analysisShown = workspaceMode === 'analysis'
+    const preload = () => {
+      void loadTrendGraphs().catch(() => undefined)
+      if (!analysisShown) return
+      void loadReviewTabParts().catch(() => undefined)
+      void loadEngineLabPanel().catch(() => undefined)
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      const handle = window.requestIdleCallback(preload, { timeout: 5000 })
+      return () => window.cancelIdleCallback(handle)
+    }
+    const timer = window.setTimeout(preload, 1500)
+    return () => window.clearTimeout(timer)
+  }, [workspaceMode])
   // These three UCI options are also inputs to every app analysis request.
   // Show and edit their persisted values in both places so a later search
   // cannot silently restore a different setting.
@@ -1961,6 +2001,12 @@ function App() {
         setBatchReviewTick(tick => tick + 1)
       })
   }, [activeProfile, announce, capabilities, clearBatchReview, clearImportSweep, engineEnabled, engineName, finishBatchReview, flushReviewResults, frozenReview, loadEngine, reviewMaxWorkers, reviewThreadBudget, scheduleReviewFlush, searchDepth, showWdl, status, stop])
+  /** Re-run the review deep enough to grade every move, and keep that depth for later searches. */
+  const deepenReview = useCallback(() => {
+    setSearchDepth(MIN_REVIEW_GRADING_DEPTH)
+    setActivePreset(null)
+    startBatchReview({ depth: MIN_REVIEW_GRADING_DEPTH })
+  }, [startBatchReview])
 
   useEffect(() => {
     if (!isBatchReviewing) return
@@ -3593,15 +3639,6 @@ function App() {
       : evaluationsByFen
   }, [currentReviewReport, evaluationsByFen, isBatchReviewing, reviewLineNodes, runningReviewEvaluations])
 
-  const reviewSourceLabels = useMemo(() => [...new Set(reviewLineNodes.flatMap(node => {
-    const evaluation = reviewEvaluations.get(node.fen)
-    return evaluation ? [evaluationSourceLabel(evaluation)] : []
-  }))], [reviewEvaluations, reviewLineNodes])
-
-  const reviewSearchSummary = useMemo(
-    () => summarizeReviewSearch(reviewLineNodes.map(node => reviewEvaluations.get(node.fen))),
-    [reviewEvaluations, reviewLineNodes],
-  )
   const reviewRows = useMemo(
     () => buildReviewRows(reviewLineMoves, reviewEvaluations, currentRootFen, { isBookPosition }),
     [currentRootFen, isBookPosition, reviewEvaluations, reviewLineMoves],
@@ -3675,26 +3712,7 @@ function App() {
     reportedReviewRows,
     reviewCoachNotes ?? readCoachNotes(reviewRows, ply => reviewLineNodes[ply]?.fen),
   ), [reportedReviewRows, reviewCoachNotes, reviewLineNodes, reviewRows])
-  /**
-   * Why each mistake and blunder was one (`whyLines.ts`), by ply: a sentence
-   * read off the two readings that graded the move, and a line from them that
-   * can be played through. Only for a finished report, whose readings are
-   * frozen; a live map changes with every search and has nothing to cite yet.
-   */
   const showsReviewReport = currentReviewReport !== null && !isBatchReviewing
-  const reviewWhyLines = useMemo(() => {
-    const lines = new Map<number, WhyLine>()
-    if (!showsReviewReport) return lines
-    for (const row of reviewRows) {
-      if (!needsWhyLine(row)) continue
-      const before = reviewLineNodes[row.ply - 1]
-      const after = reviewLineNodes[row.ply]
-      if (!before || !after) continue
-      const why = explainFault(row, before.fen, after.fen, reviewEvaluations.get(before.fen), reviewEvaluations.get(after.fen))
-      if (why) lines.set(row.ply, why)
-    }
-    return lines
-  }, [reviewEvaluations, reviewLineNodes, reviewRows, showsReviewReport])
   const reviewAccuracy = useMemo(() => summarizeAccuracy(reportedReviewRows), [reportedReviewRows])
   // A review records the identity of the worker, which must have finished booting.
   const reviewGameDisabledReason = reviewLineNodes.length <= 1
@@ -3914,7 +3932,7 @@ function App() {
     }
   }, [analysisExperience, analysisTab, currentRootFen, hasOpeningExplorerToken, openingAuthToken, openingRatings, openingSource, openingSpeeds, reviewBookPrefixLength, reviewLineUciMoves, workspaceMode])
 
-  const reviewBookRows = useMemo(() => {
+  const reviewBookRows = useMemo((): ReviewBookRow[] => {
     void openingPrefetchTick
     const maxRows = reviewBookPrefixLength
     return reviewLineUciMoves.slice(0, maxRows).map((uci, index) => {
@@ -4007,19 +4025,6 @@ function App() {
     const side = reviewSideFilter === 'white' ? 'w' : 'b'
     return reviewBookRows.filter(row => row.sideToMove === side)
   }, [reviewBookRows, reviewSideFilter])
-  const reviewBookRowsAllAwaitingToken = visibleReviewBookRows.length > 0
-    && visibleReviewBookRows.slice(0, REVIEW_BOOK_VISIBLE_LIMIT).every(row => row.status === 'auth-required')
-
-  const reviewBookSummary = useMemo(() => {
-    const inBook = visibleReviewBookRows.filter(row => row.status === 'in-book').length
-    const outOfBook = visibleReviewBookRows.filter(row => row.status === 'out-of-book').length
-    const loading = visibleReviewBookRows.filter(row => row.status === 'loading').length
-    const afterNovelty = visibleReviewBookRows.filter(row => row.status === 'after-novelty').length
-    const authRequired = visibleReviewBookRows.filter(row => row.status === 'auth-required').length
-    const failed = visibleReviewBookRows.filter(row => row.status === 'error').length
-    const firstOutOfBook = visibleReviewBookRows.find(row => row.status === 'out-of-book') ?? null
-    return { inBook, outOfBook, loading, afterNovelty, authRequired, failed, firstOutOfBook }
-  }, [visibleReviewBookRows])
 
   // Both trend graphs navigate identically; they had a character-identical copy
   // of this closure each.
@@ -8659,13 +8664,13 @@ function App() {
                     ) : <span>Analyze this position to see White's expected score.</span>}
                     <small>Analyze another move to see a trend.</small>
                   </div>
-                ) : <WinrateGraph
+                ) : <Suspense fallback={<GraphPlaceholder />}><WinrateGraph
                   points={winratePoints}
                   positionLabels={graphPositionLabels}
                   currentIndex={currentPathNodes.length - 1}
                   lastPlyIndex={currentLineMoves.length}
                   onNavigate={navigateToGraphPoint}
-                />}
+                /></Suspense>}
                 {winratePoints.length > 1 && currentWinratePoint && (
                   <div className="graph-legend">
                     <span title="Wins plus half of draws; estimated from the score when WDL is unavailable">White expected score</span>
@@ -8685,13 +8690,13 @@ function App() {
                     ) : <span>Analyze this position to see win, draw, and loss chances.</span>}
                     <small>Analyze another move to see a trend.</small>
                   </div>
-                ) : <WdlProgressGraph
+                ) : <Suspense fallback={<GraphPlaceholder />}><WdlProgressGraph
                   points={wdlPoints}
                   positionLabels={graphPositionLabels}
                   currentIndex={currentPathNodes.length - 1}
                   lastPlyIndex={currentLineMoves.length}
                   onNavigate={navigateToGraphPoint}
-                />}
+                /></Suspense>}
                 {wdlPoints.length > 1 && currentWdlPoint && (
                   <div className="graph-legend wdl">
                     <span className="wdl-white-label">White {currentWdlPoint.white.toFixed(1)}%</span>
@@ -8714,6 +8719,7 @@ function App() {
                       <strong title={`Longest think: ${longestThink.label}`}>{formatMoveTime(longestThink.seconds)}</strong>
                     )}
                   </header>
+                  <Suspense fallback={<GraphPlaceholder />}>
                   <MoveTimesGraph
                     points={moveTimePoints}
                     positionLabels={graphPositionLabels}
@@ -8721,6 +8727,7 @@ function App() {
                     lastPlyIndex={currentLineMoves.length}
                     onNavigate={navigateToGraphPoint}
                   />
+                  </Suspense>
                   <div className="graph-legend wdl">
                     <span className="wdl-white-label">White up</span>
                     <span className="wdl-black-label">Black down</span>
@@ -10053,7 +10060,9 @@ function App() {
               )}
 
               {workspaceMode === 'analysis' && analysisTab === 'review' && (
-                <>
+                <LazyDialogBoundary message="The review could not be loaded. Reload the page to get it back — the game on the board is unaffected.">
+                  {/* Outside the Suspense: the layout effect that measures it
+                      runs when it is shown, and must find it mounted. */}
                   {pinnedReviewBoardShown && (
                     <PinnedReviewBoard
                       ref={pinnedReviewBoardRef}
@@ -10068,6 +10077,7 @@ function App() {
                       nextQuality={pinnedNextFault?.quality ?? null}
                     />
                   )}
+                <Suspense fallback={<p className="panel-copy small" role="status">Loading the review…</p>}>
                   {!reviewFinished && reviewGameButtonRow}
                   {/* The review's summary and the way back into it, first once
                       it has run: the moments are what a review is for. */}
@@ -10084,7 +10094,8 @@ function App() {
                       onStep={row => goToKeyMoment(row, true)}
                       onRowAction={keyMomentAction}
                       onPractice={startPracticeRun}
-                      whyLines={reviewWhyLines}
+                      positions={reviewLineNodes}
+                      readings={reviewEvaluations}
                       onWhyPreview={showWhyLinePreview}
                       onWhyPreviewEnd={clearLinePreview}
                       onWhyPlay={playWhyLine}
@@ -10125,157 +10136,31 @@ function App() {
                         headers={{ ...pgnHeaders, Result: reviewsAVariation ? '*' : pgnHeaders.Result ?? '*' }}
                         qualities={reviewRows.map(row => row.quality)} busy={isBatchReviewing} onOpen={openSavedReview} onNavigate={navigateReviewNode} />
                     )}
-                    {currentReviewReport && !isBatchReviewing && (
-                      <p className="panel-copy small" data-testid="review-run-summary">
-                        {currentReviewReport.complete ? 'Completed review' : 'Partial review'}
-                        {analysisExperience === 'pro' && ` · Target depth ${currentReviewReport.settings.depth} · ${currentReviewReport.reused} positions reused`}
-                        {!currentReviewReport.complete && '. Run Review Game to finish the remaining positions.'}
-                      </p>
-                    )}
-                    {/* What the searches reached, which the target alone does not
-                        say: the same target stops at different depths on
-                        different devices, and the builds use different nets. */}
-                    {analysisExperience === 'pro' && currentReviewReport && !isBatchReviewing && reviewSearchSummary && (
-                      <p className="panel-copy small" data-testid="review-search-summary">
-                        {formatReviewSearch(reviewSearchSummary)}
-                      </p>
-                    )}
-                    {currentReviewReport && !isBatchReviewing && reviewRows.some(row => row.confidence === 'shallow') && (
-                      <div className="review-depth-guidance">
-                        <p className="panel-copy small" data-testid="review-depth-guidance">
-                          Scores are available. Some readings are too shallow for move grades and accuracy.
-                          {' '}Review at depth {MIN_REVIEW_GRADING_DEPTH} or higher to grade those moves.
-                        </p>
-                        <div className="review-report-actions">
-                          <button type="button" disabled={Boolean(reviewGameDisabledReason)}
-                            onClick={() => {
-                              setSearchDepth(MIN_REVIEW_GRADING_DEPTH)
-                              setActivePreset(null)
-                              startBatchReview({ depth: MIN_REVIEW_GRADING_DEPTH })
-                            }}>
-                            Deepen review
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    {analysisExperience === 'pro' && reviewSourceLabels.length > 0 && (
-                      <p className="panel-copy small evaluation-source" data-testid="review-engine-source">
-                        {reviewSourceLabels.length > 1 ? 'Mixed evaluation sources: ' : 'Evaluation source: '}
-                        {reviewSourceLabels.join('; ')}.
-                      </p>
-                    )}
-                    {/* The reviewed line is the branch on the board, and when
-                        that is not the main line the reader has to be told --
-                        the accuracy, the critical moments and the graphs are
-                        all about a line the game does not contain. */}
-                    {reviewsAVariation && (
-                      <p className="panel-copy small warning-copy" role="status">
-                        Reviewing the variation you are standing in, not the game's main line.
-                        Promote it in the move list below to make it the game.
-                      </p>
-                    )}
-                    <div className="review-filter-row" role="group" aria-label="Review side filter">
-                      {REVIEW_SIDE_FILTERS.map(filter => (
-                        <button
-                          key={filter.id}
-                          type="button"
-                          className={`mode-pill ${reviewSideFilter === filter.id ? 'active' : ''}`}
-                          aria-pressed={reviewSideFilter === filter.id}
-                          onClick={() => {
-                            setReviewSideFilter(filter.id)
-                            setReviewPhaseFilter('all')
-                          }}
-                        >
-                          {filter.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="accuracy-summary" role="group" aria-label="Accuracy summary">
-                      <div>
-                        <span>Overall</span>
-                        <strong>{formatAccuracyValue(reviewAccuracy.overall)}</strong>
-                      </div>
-                      <div>
-                        <span>White</span>
-                        <strong>{formatAccuracyValue(reviewAccuracy.white)}</strong>
-                      </div>
-                      <div>
-                        <span>Black</span>
-                        <strong>{formatAccuracyValue(reviewAccuracy.black)}</strong>
-                      </div>
-                      {/* Average centipawn loss is a number you have to already
-                          know to read, and the three accuracy percentages beside
-                          it say the same thing in a scale a beginner has. Same
-                          split Analyze already makes with MultiPV and WDL. */}
-                      {analysisExperience === 'pro' && (
-                        <div>
-                          <span>ACPL</span>
-                          <strong>{formatCentipawnLossValue(reviewAccuracy.averageCentipawnLoss)}</strong>
-                        </div>
-                      )}
-                      <div>
-                        <span>Evaluated</span>
-                        <strong>{reviewAccuracy.evaluatedMoves}/{reportedReviewRows.length}</strong>
-                      </div>
-                    </div>
-                    <PhaseAccuracy
-                      rows={visibleReviewRows}
-                      formatAccuracy={formatAccuracyValue}
-                      selected={reviewPhaseFilter}
-                      onSelect={setReviewPhaseFilter}
+                    <ReviewRunNotes
+                      report={currentReviewReport}
+                      busy={isBatchReviewing}
+                      pro={analysisExperience === 'pro'}
+                      positions={reviewLineNodes}
+                      readings={reviewEvaluations}
+                      shallow={reviewRows.some(row => row.confidence === 'shallow')}
+                      deepenDisabled={Boolean(reviewGameDisabledReason)}
+                      onDeepen={deepenReview}
+                      variation={reviewsAVariation}
                     />
-                    {reviewAccuracy.pendingMoves > 0 && (
-                      <p className="panel-copy small command-summary">
-                        {/* Before anything is scored, "still need deeper evaluation"
-                            describes a review that has not begun. */}
-                        {reviewAccuracy.evaluatedMoves === 0 && !isBatchReviewing
-                          ? `Review Game scores ${reviewAccuracy.pendingMoves === 1 ? 'this move' : `these ${reviewAccuracy.pendingMoves} moves`}.`
-                          : `${reviewAccuracy.pendingMoves} move${reviewAccuracy.pendingMoves === 1 ? '' : 's'} still need${reviewAccuracy.pendingMoves === 1 ? 's' : ''} deeper evaluation before accuracy is final.`}
-                      </p>
-                    )}
-                    <div className="review-chips">
-                      <span className="chip-book">Book {reviewSummary.book}</span>
-                      <span className="chip-best">Best {reviewSummary.best}</span>
-                      <span className="chip-excellent">Excellent {reviewSummary.excellent}</span>
-                      <span className="chip-good">Good {reviewSummary.good}</span>
-                      <span className="chip-inaccuracy">Inaccuracy {reviewSummary.inaccuracy}</span>
-                      <span className="chip-mistake">Mistake {reviewSummary.mistake}</span>
-                      <span className="chip-blunder">Blunder {reviewSummary.blunder}</span>
-                      <span className="chip-pending">Pending {reviewSummary.pending}</span>
-                    </div>
-                    {reportedCoachNoteCounts && Object.values(reportedCoachNoteCounts).some(count => count > 0) && (
-                      <p className="review-coach-notes" data-testid="review-coach-notes">
-                        <span>Coach notes</span>
-                        {(Object.keys(COACH_NOTE_LABELS) as CoachNote[]).filter(note => reportedCoachNoteCounts[note] > 0).map(note => (
-                          <span key={note} className={`coach-note coach-note-${note}`}>
-                            {COACH_NOTE_LABELS[note]} {reportedCoachNoteCounts[note]}
-                          </span>
-                        ))}
-                      </p>
-                    )}
-                    <GradingMethod />
-                    {gameNarrativeTags.length > 0 && (
-                      <div className="review-chips" role="group" aria-label="Game summary">
-                        {gameNarrativeTags.map(tag => (
-                          <span key={tag.id} className={narrativeTagToneClass(tag.tone)} title={tag.title}>
-                            {tag.label}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {/* The sentence behind the label, where there is no hover to
-                        reveal it. "Wire-to-wire" and "Missed win" are the
-                        review's headline and they are jargon; the sentence in
-                        the tooltip is the story, and it names the side —
-                        "White led from the opening on" — which the label never
-                        does. A `title` is nothing at all on a touch screen, so
-                        on one the sentence is simply written down, the same
-                        fine/coarse pair the board's gestures already use. */}
-                    {gameNarrativeTags.length > 0 && (
-                      <p className="review-chip-notes pointer-coarse-only">
-                        {gameNarrativeTags.map(tag => tag.title).join(' ')}
-                      </p>
-                    )}
+                    <ReviewReport
+                      sideFilter={reviewSideFilter}
+                      onSideFilter={chooseReviewSide}
+                      sideRows={visibleReviewRows}
+                      phaseFilter={reviewPhaseFilter}
+                      onPhaseFilter={setReviewPhaseFilter}
+                      reportedCount={reportedReviewRows.length}
+                      accuracy={reviewAccuracy}
+                      grades={reviewSummary}
+                      coachNoteCounts={reportedCoachNoteCounts}
+                      narrativeTags={gameNarrativeTags}
+                      pro={analysisExperience === 'pro'}
+                      busy={isBatchReviewing}
+                    />
                     {reportedReviewRows.length > 0 ? (
                       <ReviewMoveList
                         rows={reportedReviewRows}
@@ -10295,72 +10180,13 @@ function App() {
                   </div>
                   {isMobileLayout && playFromHereRow}
                   {isMobileLayout && drillRow}
-                  {/* Pro only, like Opening Intel and Cloud Eval on the Analyze
-                      tab, and for the same reason: it is a Lichess explorer
-                      panel that needs a personal API token, and Coach mode
-                      never offers the token field. */}
                   {analysisExperience === 'pro' && (
-                  <div className="opening-intel-card review-book-card">
-                    <h3><span className="section-icon"><IconSearch /></span> Book vs Engine</h3>
-                    <p className="panel-copy small command-summary">
-                      First {reviewBookPrefixLength} {reviewBookPrefixLength === 1 ? 'ply' : 'plies'} · In book {reviewBookSummary.inBook} · Out of book {reviewBookSummary.outOfBook}
-                      {reviewBookSummary.loading > 0 ? ` · checking ${reviewBookSummary.loading}` : ''}
-                      {reviewBookSummary.afterNovelty > 0 ? ` · after novelty ${reviewBookSummary.afterNovelty}` : ''}
-                      {reviewBookSummary.authRequired > 0 ? ' · token needed' : ''}
-                      {reviewBookSummary.failed > 0 ? ' · book unavailable' : ''}
-                    </p>
-                    {reviewBookError && reviewBookSummary.failed > 0 && (
-                      <p className="panel-copy small error-copy">Book lookup: {reviewBookError}</p>
-                    )}
-                    {reviewBookSummary.firstOutOfBook && (
-                      <p className="panel-copy small">
-                        First novelty: ply {reviewBookSummary.firstOutOfBook.ply} ({reviewBookSummary.firstOutOfBook.san})
-                      </p>
-                    )}
-                    {reviewBookSummary.authRequired > 0 && (
-                      <>
-                        <p className="panel-copy small warning-copy">
-                          Add a session-only Lichess token in Pro Opening Intel to compare the line against cloud book stats.
-                        </p>
-                        <button
-                          type="button"
-                          className="review-book-token-btn"
-                          onClick={openOpeningIntel}
-                        >
-                          <span className="btn-icon"><IconBarChart /></span>
-                          Open Opening Intel
-                        </button>
-                      </>
-                    )}
-                    {/* With nothing to compare against, every row says "Token" —
-                        the summary, the explanation and the button above have
-                        said it already, once each. */}
-                    {!reviewBookRowsAllAwaitingToken && (
-                    <div className="review-book-list">
-                      {visibleReviewBookRows.slice(0, REVIEW_BOOK_VISIBLE_LIMIT).map(row => (
-                        <div key={`${row.ply}-${row.uci}`} className={`review-book-row ${row.status}`}>
-                          <span>#{row.ply}</span>
-                          <strong>{row.san}</strong>
-                          <span>
-                            {row.status === 'in-book' && typeof row.popularityPct === 'number'
-                              ? `${row.popularityPct.toFixed(1)}%`
-                              : row.status === 'out-of-book'
-                                ? 'Novelty'
-                                : row.status === 'loading'
-                                  ? '...'
-                                  : row.status === 'auth-required'
-                                    ? 'Token'
-                                    : row.status === 'error'
-                                      ? 'Error'
-                                      : row.status === 'after-novelty'
-                                        ? 'After novelty'
-                                        : 'n/a'}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                    )}
-                  </div>
+                    <ReviewBookCard
+                      rows={visibleReviewBookRows}
+                      prefixLength={reviewBookPrefixLength}
+                      error={reviewBookError}
+                      onOpenOpeningIntel={openOpeningIntel}
+                    />
                   )}
                   <div className="right-section">
                     <h3><span className="section-icon"><IconSwords /></span> Moves</h3>
@@ -10370,247 +10196,66 @@ function App() {
                       onNavigate={navigateMoveListAndPonder}
                     />
                   </div>
-                </>
+                </Suspense>
+                </LazyDialogBoundary>
               )}
 
               {workspaceMode === 'analysis' && analysisTab === 'engine-lab' && (
-                <>
-                  <div className="engine-lab-card">
-                    <h3><span className="section-icon"><IconSettings /></span> Runtime</h3>
-                    <label className="engine-option-row profile-picker">
-                      <span>Engine profile</span>
-                      <select
-                        aria-label="Engine profile in Engine Lab"
-                        value={engineProfile}
-                        onChange={e => {
-                          cancelStaleBackgroundAnalysis()
-                          skipFullAnalyzeFenRef.current = null
-                          setEngineProfile(e.target.value as EngineProfileId)
-                        }}>
-                        <option value="auto">Auto (recommended)</option>
-                        {engineProfiles.map(p => (
-                          <option key={p.id} value={p.id}>{p.name}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <p className="panel-copy small">
-                      Isolation: {capabilities.crossOriginIsolated ? 'yes' : 'no'} / SharedArrayBuffer:{' '}
-                      {capabilities.sharedArrayBuffer ? 'yes' : 'no'} / Cores: {capabilities.hardwareConcurrency}
-                    </p>
-                    <div className="inline-actions">
-                      <button type="button" className="copy-diagnostics-btn" onClick={() => void copyDiagnostics()}>
-                        {diagnosticsCopied ? 'Diagnostics copied' : 'Copy diagnostics'}
-                      </button>
-                    </div>
-                    <p className="panel-copy small">
-                      For a bug report: the build, the browser, what it supports and the engine settings.
-                      No games, names or tokens, and nothing is sent anywhere.
-                    </p>
-                    {diagnosticsText !== null && (
-                      <>
-                        <p className="panel-copy small error-copy" role="alert">
-                          Clipboard access failed. Select the text below and copy it.
-                        </p>
-                        <textarea
-                          className="diagnostics-text"
-                          aria-label="Diagnostics"
-                          readOnly
-                          rows={8}
-                          value={diagnosticsText}
-                          onFocus={event => event.currentTarget.select()}
-                        />
-                      </>
-                    )}
-                    <p className="panel-copy small command-summary">
-                      {status === 'unloaded' ? 'Engine released. Load it again when needed.' : <>Loaded: <strong>{activeProfile.name}</strong> · {profileMessage}</>}
-                    </p>
-                    <div className="inline-actions engine-resource-actions">
-                      {status === 'unloaded'
-                        ? <button type="button" onClick={loadEngine}>Load engine</button>
-                        : <button type="button" disabled={Boolean(engineReleaseDisabledReason)} title={engineReleaseDisabledReason ?? 'Release the idle engine and its memory while keeping your analysis.'} onClick={releaseAnalysisEngine}>Release engine</button>}
-                    </div>
-                    <p className="panel-copy small">
-                      Releasing frees engine memory. Saved games, readings and analysis settings stay. Engine hash, console position and session-only options reset when loaded again.
-                    </p>
-                    <p className="panel-copy small command-summary">
-                      Active: {activeGoCommand || 'none'}
-                    </p>
-                    <label className="switch-control expert-toggle">
-                      <input
-                        type="checkbox"
-                        aria-label="Enable expert engine commands"
-                        checked={expertModeEnabled}
-                        onChange={e => setExpertModeEnabled(e.target.checked)}
-                      />
-                      <span>Enable expert commands (perft/unbounded go)</span>
-                    </label>
-                    <p className="panel-copy small">
-                      Searches run until their UCI limit or Stop. Unbounded console searches pause while this tab is hidden and resume when you return. Stop cancels them.
-                    </p>
-                    {consoleSearchPaused && <p className="panel-copy small" role="status">Console search paused while this tab is hidden.</p>}
-                    {openingExplorer.data && !drillAwaitingAnswer && (
-                      <div className="engine-lab-inline">
-                        <p className="panel-copy small">
-                          Book moves available: {openingExplorer.data.moves.length} · games {openingTotalGames.toLocaleString()}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={analyzeTopBookMoves}
-                          disabled={openingTopMoves.length === 0}
-                          title={openingTopMoves.length === 0 ? 'No book moves are ranked at this position.' : undefined}
-                        >
-                          Analyze top book moves
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="engine-lab-card">
-                    <h3><span className="section-icon"><IconPlay /></span> UCI Console</h3>
-                    {engineLabError && <p id={engineLabErrorId} className="panel-copy small error-copy" role="alert">{engineLabError}</p>}
-                    <form
-                      className="engine-lab-console"
-                      onKeyDown={event => {
-                        if (event.key === 'Enter' && (event.repeat || isCompositionKey(event.nativeEvent))) event.preventDefault()
+                <LazyDialogBoundary message="Engine Lab could not be loaded. Reload the page to get it back — the game on the board is unaffected.">
+                  <Suspense fallback={<p className="panel-copy small" role="status">Loading Engine Lab…</p>}>
+                    <EngineLabPanel
+                      engineProfile={engineProfile}
+                      onEngineProfileChange={profile => {
+                        cancelStaleBackgroundAnalysis()
+                        skipFullAnalyzeFenRef.current = null
+                        setEngineProfile(profile)
                       }}
-                      onSubmit={(e) => {
-                        e.preventDefault()
-                        void runLabCommand(engineLabCommand)
-                      }}
-                    >
-                      <input
-                        ref={labCommandInputRef}
-                        type="text"
-                        aria-label="UCI command"
-                        aria-describedby={[engineLabError && engineLabErrorId, labCommandHistory.length > 0 && labCommandHelpId].filter(Boolean).join(' ') || undefined}
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        autoComplete="off"
-                        spellCheck={false}
-                        enterKeyHint="send"
-                        value={engineLabCommand}
-                        onChange={e => updateLabCommandDraft(e.target.value)}
-                        onKeyDown={e => {
-                          if (!isPlainShortcut(e.nativeEvent) || isCompositionKey(e.nativeEvent)
-                            || !labCommandHistory.length || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
-                          const cursor = labHistoryCursorRef.current
-                          if (cursor === null && e.key === 'ArrowDown') return
-                          e.preventDefault()
-                          if (cursor === null) labHistoryDraftRef.current = engineLabCommand
-                          const next = e.key === 'ArrowUp' ? Math.min((cursor ?? -1) + 1, labCommandHistory.length - 1)
-                            : cursor !== null && cursor > 0 ? cursor - 1 : null
-                          updateLabCommandDraft(next === null ? labHistoryDraftRef.current : labCommandHistory[next])
-                          labHistoryCursorRef.current = next
-                          labHistorySelectRef.current = next !== null
-                          setLabHistoryRecallTick(tick => tick + 1)
-                        }}
-                        placeholder="go depth 16"
-                      />
-                      <button type="submit">Send</button>
-                      <button type="button" aria-label="Stop engine search" disabled={status !== 'analyzing'} title={status !== 'analyzing' ? 'No engine search is running.' : undefined} onClick={stop}>Stop</button>
-                      <button
-                        type="button"
-                        onClick={() => void copyLabConsole()}
-                        disabled={!engineLabOutputLines.length}
-                      >
-                        {engineLabCopiedText !== null && engineLabCopiedText === engineLabOutputLines.join('\n') ? 'Copied' : 'Copy'}
-                      </button>
-                      <button type="button" onClick={clearLabConsole}>Clear</button>
-                      <button type="button" className="engine-console-download" aria-label="Download console output"
-                        disabled={!engineLabOutputLines.length} onClick={downloadLabConsole}>
-                        Download
-                      </button>
-                    </form>
-                    {labCommandHistory.length > 0 && <p id={labCommandHelpId} className="panel-copy small">
-                      Up/Down recall commands; Down past the newest restores your draft.
-                    </p>}
-                    {lastLabRun && (
-                      <p className="panel-copy small command-summary">
-                        Last run: <strong>{lastLabRun.command}</strong> ({lastLabRun.durationMs} ms)
-                      </p>
-                    )}
-                    <div className="inline-actions diagnostics-actions">
-                      <button
-                        type="button"
-                        aria-label="Run display board command"
-                        disabled={Boolean(engineBusyDisabledReason)}
-                        title={engineBusyDisabledReason ?? undefined}
-                        onClick={() => void runLabCommand('d')}
-                      >
-                        d
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Run static evaluation command"
-                        disabled={Boolean(engineBusyDisabledReason)}
-                        title={engineBusyDisabledReason ?? undefined}
-                        onClick={() => void runLabCommand('eval')}
-                      >
-                        eval
-                      </button>
-                      <button
-                        type="button"
-                        disabled={Boolean(engineBusyDisabledReason)}
-                        title={engineBusyDisabledReason ?? 'Search the current console position for five seconds (go movetime 5000).'}
-                        onClick={() => void runLabCommand('go movetime 5000')}
-                      >
-                        5s search
-                      </button>
-                      <button
-                        type="button"
-                        className="danger-lite"
-                        disabled={!expertModeEnabled || Boolean(engineBusyDisabledReason)}
-                        title={expertCommandDisabledReason ?? 'Count legal move paths three plies deep at the current console position (go perft 3).'}
-                        onClick={() => void runLabCommand('go perft 3')}
-                      >
-                        perft 3
-                      </button>
-                    </div>
-                    {/* Replacing the bounded text buffer in a live region would
-                        reannounce all 300 lines on each update. Search start/end
-                        remain announced by the separate status region. */}
-                    <EngineConsoleOutput lines={engineLabOutputLines} session={labConsoleSession} />
-                    {engineLabOutputLines.length === ENGINE_CONSOLE_LINE_LIMIT && (
-                      <p className="panel-copy small">Showing the latest {ENGINE_CONSOLE_LINE_LIMIT} output lines. Copy and Download use these visible lines.</p>
-                    )}
-                    {labCommandHistory.length > 0 && (
-                      <div className="lab-history">
-                        <div className="lab-history-heading">
-                          <h4>History</h4>
-                          <button type="button" aria-label="Clear command history" onClick={clearLabHistory}>Clear</button>
-                        </div>
-                        <div className="lab-history-list">
-                          {labCommandHistory.map(item => (
-                            <button key={item} type="button" onClick={() => {
-                              updateLabCommandDraft(item)
-                              setLabHistoryRecallTick(tick => tick + 1)
-                            }}>
-                              {item}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="engine-lab-card">
-                    <h3><span className="section-icon"><IconSettings /></span> Engine options</h3>
-                    <div className="engine-options">
-                      {labOptions.map(option => (
-                        <EngineOptionControl
-                          key={option.name}
-                          option={option}
-                          disabled={Boolean(engineBusyDisabledReason)}
-                          onSetOption={setLabOption}
-                        />
-                      ))}
-                    </div>
-                    <p className="panel-copy small">
-                      Press Enter or leave a field to apply its value. Hash (16–512 MB), MultiPV (1–5), and UCI_ShowWDL share your saved analysis settings. Other options apply to this engine session.
-                      {status === 'analyzing' && ' Locked while a search is running.'}
-                    </p>
-                  </div>
-                </>
+                      capabilities={capabilities}
+                      diagnosticsCopied={diagnosticsCopied}
+                      diagnosticsText={diagnosticsText}
+                      onCopyDiagnostics={() => void copyDiagnostics()}
+                      status={status}
+                      activeProfileName={activeProfile.name}
+                      profileMessage={profileMessage}
+                      onLoadEngine={loadEngine}
+                      onReleaseEngine={releaseAnalysisEngine}
+                      releaseDisabledReason={engineReleaseDisabledReason}
+                      activeGoCommand={activeGoCommand}
+                      expertModeEnabled={expertModeEnabled}
+                      onExpertModeChange={setExpertModeEnabled}
+                      consoleSearchPaused={consoleSearchPaused}
+                      book={openingExplorer.data && !drillAwaitingAnswer ? {
+                        moves: openingExplorer.data.moves.length,
+                        games: openingTotalGames,
+                        ranked: openingTopMoves.length,
+                        onAnalyzeTop: analyzeTopBookMoves,
+                      } : null}
+                      error={engineLabError}
+                      command={engineLabCommand}
+                      history={labCommandHistory}
+                      outputLines={engineLabOutputLines}
+                      session={labConsoleSession}
+                      copiedText={engineLabCopiedText}
+                      lastRun={lastLabRun}
+                      inputRef={labCommandInputRef}
+                      historyCursorRef={labHistoryCursorRef}
+                      historyDraftRef={labHistoryDraftRef}
+                      historySelectRef={labHistorySelectRef}
+                      onRun={command => void runLabCommand(command)}
+                      onDraftChange={updateLabCommandDraft}
+                      onRecall={recallLabCommand}
+                      onStop={stop}
+                      onCopy={() => void copyLabConsole()}
+                      onClear={clearLabConsole}
+                      onDownload={downloadLabConsole}
+                      onClearHistory={clearLabHistory}
+                      busyDisabledReason={engineBusyDisabledReason}
+                      expertCommandDisabledReason={expertCommandDisabledReason}
+                      options={labOptions}
+                      onSetOption={setLabOption}
+                    />
+                  </Suspense>
+                </LazyDialogBoundary>
               )}
             </div>
           </div>

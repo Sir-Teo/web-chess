@@ -23,6 +23,25 @@ flowchart LR
   library, Lichess login.
 - `src/components/` — panels and dialogs.
 
+What the first screen does not show loads on demand, so the entry chunk
+holds only the board and its panels (`scripts/check-bundle-size.js` keeps
+it under budget):
+
+- The dialogs (new game, import, library), each its own chunk.
+- The Review tab's parts (`components/reviewTabParts.ts`): key moments,
+  the report, the run notes, the book card, the move list and saved
+  reviews, in one chunk.
+- The Engine Lab tab (`components/EngineLabPanel.tsx`).
+- The trend graphs, drawn meanwhile as empty boxes of the same height.
+
+The Analysis tabs are fetched in idle time once Analysis is on screen, and
+the graphs in idle time in either mode, so opening one rarely waits. Their
+wrappers come from `components/lazyChunk.ts`: once a chunk is in memory, a
+part that mounts for the first time renders at once instead of suspending
+for a frame, which would otherwise hide the whole tab behind its "Loading…"
+fallback. A chunk that fails to load shows `LazyDialogBoundary`'s message
+instead of the part.
+
 ## Engine
 
 - `useStockfishEngine` is a UCI client with a command queue. `info` lines are
