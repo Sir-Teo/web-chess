@@ -59,9 +59,12 @@ npm run dev
 | `npm run test:ui:browser` | Build, serve and drive Chromium through every workflow, with a simulated engine |
 | `npm run sync:stockfish` | Copy the installed `stockfish` package's lite builds into `public/engine` |
 
-Run part of the browser suite with `UI_TEST_ONLY=name,name`; the names are the
-keys of `focusedChecks` in `scripts/test-ui-browser.cjs`. Install its browser
-once with `npm run test:ui:install`.
+The browser suite runs every check and lists the failures together at the end.
+`UI_TEST_ONLY=name,name` runs named checks: a key of `focusedChecks` in
+`scripts/test-ui-browser.cjs`, or a check's function name.
+`UI_TEST_SHARD=2/4` runs a quarter of them, as CI does, and
+`UI_TEST_FAIL_FAST=1` stops at the first failure. Install its browser once with
+`npm run test:ui:install`.
 
 With a dev server on port 4324 (`npm run dev -- --host 127.0.0.1 --port 4324`):
 

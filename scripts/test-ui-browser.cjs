@@ -24951,8 +24951,119 @@ async function checkCommandPaletteLayout(browser) {
   }
 }
 
+/*
+ * How the checks are run.
+ *
+ * Every check runs, and the failures are listed together at the end. The
+ * suite used to stop at the first one, so a single failing check on main hid
+ * whatever else was broken behind it -- about 260 checks, the last time -- and
+ * each fix bought one more 40-minute run to find the next. A check that fails
+ * leaves its browser contexts behind, so they are closed here before the next
+ * check starts; one that hangs is given up on after CHECK_TIMEOUT_MS.
+ *
+ *   UI_TEST_ONLY=engine-crash,checkThreatInterruptionRecovery
+ *     runs those checks: a key of focusedChecks or a check's function name.
+ *   UI_TEST_SHARD=2/4
+ *     runs every fourth check, starting with the second, so CI can split the
+ *     run across machines. Round-robin rather than in blocks, because the slow
+ *     checks sit together (the engine and review ones).
+ *   UI_TEST_FAIL_FAST=1
+ *     stops at the first failure.
+ */
+const CHECK_TIMEOUT_MS = Number(process.env.UI_TEST_CHECK_TIMEOUT_MS) || 15 * 60_000
+
+function parseShard(value) {
+  if (!value) return { index: 1, count: 1 }
+  const match = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(value)
+  const index = match ? Number(match[1]) : 0
+  const count = match ? Number(match[2]) : 0
+  if (!match || count < 1 || index < 1 || index > count) fail(`UI_TEST_SHARD must look like 2/4, not "${value}"`)
+  return { index, count }
+}
+
+function shardOf(sequence, shard) {
+  return sequence.filter((_, position) => position % shard.count === shard.index - 1)
+}
+
+function shardLabel(shard) {
+  return shard && shard.count > 1 ? ` (shard ${shard.index} of ${shard.count})` : ''
+}
+
+function selectChecks(only, focusedChecks, sequence) {
+  const names = [...new Set(only.split(',').map(name => name.trim()).filter(Boolean))]
+  if (!names.length) fail('UI_TEST_ONLY needs at least one check name')
+  const byName = new Map(sequence)
+  return names.map(name => {
+    const check = focusedChecks[name] || byName.get(name)
+    if (!check) fail(`Unknown UI_TEST_ONLY: ${name}. Name a key of focusedChecks or a check function, such as ${sequence[1][0]}.`)
+    return [name, check]
+  })
+}
+
+async function runChecks(checks, session, { failFast }) {
+  const failures = []
+  for (const [position, [label, check]] of checks.entries()) {
+    const browser = session.browser
+    const before = new Set(browser.contexts())
+    const started = Date.now()
+    let timer
+    console.log(`[${position + 1}/${checks.length}] ${label}`)
+    try {
+      await Promise.race([
+        check(browser),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`did not finish within ${CHECK_TIMEOUT_MS / 60_000} minutes`)), CHECK_TIMEOUT_MS)
+        }),
+      ])
+    } catch (error) {
+      failures.push({ label, error })
+      console.error(`✗ ${label} failed after ${((Date.now() - started) / 1000).toFixed(1)}s`)
+      console.error((error && error.stack) || String(error))
+    } finally {
+      clearTimeout(timer)
+      for (const context of browser.contexts()) {
+        if (!before.has(context)) await context.close().catch(() => {})
+      }
+    }
+    if (failures.length && failFast) break
+    if (!session.browser.isConnected()) {
+      console.error(`  the browser closed during ${label}; starting another for the checks that are left`)
+      session.browser = await session.launch()
+    }
+  }
+  return failures
+}
+
+// GitHub's workflow commands: https://docs.github.com/actions/reference/workflow-commands-for-github-actions
+const escapeCommandData = text => text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
+const escapeCommandProperty = text => escapeCommandData(text).replace(/:/g, '%3A').replace(/,/g, '%2C')
+
+function reportChecks(checks, failures, shard) {
+  const firstLine = error => String((error && error.message) || error).split('\n')[0]
+  const where = shardLabel(shard)
+  if (failures.length) {
+    console.error(`\n${failures.length} of ${checks.length} browser checks failed${where}:`)
+    for (const { label, error } of failures) console.error(`  ✗ ${label}: ${firstLine(error)}`)
+  }
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    for (const { label, error } of failures) {
+      console.log(`::error title=${escapeCommandProperty(label)}::${escapeCommandData(firstLine(error))}`)
+    }
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const cell = text => text.replace(/\|/g, '\\|')
+    const summary = failures.length
+      ? [`### ${failures.length} of ${checks.length} browser checks failed${where}`, '', '| Check | Failure |', '|---|---|',
+          ...failures.map(({ label, error }) => `| \`${label}\` | ${cell(firstLine(error))} |`)]
+      : [`### ${checks.length} browser checks passed${where}`]
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary.join('\n')}\n`)
+  }
+}
+
 async function main() {
 
+  // Read before the build, so a mistyped shard fails in a second, not a minute.
+  const shard = parseShard(process.env.UI_TEST_SHARD)
   const browserName = process.env.UI_TEST_BROWSER || 'chromium'
   if (!['chromium', 'firefox', 'webkit'].includes(browserName)) fail(`Unknown UI_TEST_BROWSER: ${browserName}`)
   const browserType = require('playwright')[browserName]
@@ -24983,32 +25094,38 @@ async function main() {
   preview.stdout.on('data', chunk => previewLog.push(String(chunk)))
   preview.stderr.on('data', chunk => previewLog.push(String(chunk)))
 
-  let browser
+  // `session.browser` is replaced if a check takes the browser down with it.
+  let session
   try {
     await waitForHttp(BASE, 30000)
-    browser = await browserType.launch({ executablePath: EXECUTABLE_PATH })
-    /*
-     * Give the other engines longer than Playwright's 30s default.
-     *
-     * Three checks -- the engine release, the evaluation provenance and the
-     * saved reviews -- fail a Firefox run about one time in four, always on a
-     * timeout, and every one of them passes when run on its own. That is what
-     * "this engine is slower" looks like from inside a suite written against
-     * the fastest one: the work is the same, the deadline is not.
-     *
-     * Applied by wrapping `newContext` rather than by touching the hundred
-     * places that call it, so there is one number and one place to find it.
-     * Chromium keeps the 30s default, so a check that hangs there still fails
-     * in the time it always did.
-     */
-    if (BROWSER_NAME !== 'chromium') {
-      const nativeNewContext = browser.newContext.bind(browser)
-      browser.newContext = async options => {
-        const context = await nativeNewContext(options)
-        context.setDefaultTimeout(90_000)
-        return context
+    const launch = async () => {
+      const browser = await browserType.launch({ executablePath: EXECUTABLE_PATH })
+      /*
+       * Give the other engines longer than Playwright's 30s default.
+       *
+       * Three checks -- the engine release, the evaluation provenance and the
+       * saved reviews -- fail a Firefox run about one time in four, always on a
+       * timeout, and every one of them passes when run on its own. That is what
+       * "this engine is slower" looks like from inside a suite written against
+       * the fastest one: the work is the same, the deadline is not.
+       *
+       * Applied by wrapping `newContext` rather than by touching the hundred
+       * places that call it, so there is one number and one place to find it.
+       * Chromium keeps the 30s default, so a check that hangs there still fails
+       * in the time it always did.
+       */
+      if (BROWSER_NAME !== 'chromium') {
+        const nativeNewContext = browser.newContext.bind(browser)
+        browser.newContext = async options => {
+          const context = await nativeNewContext(options)
+          context.setDefaultTimeout(90_000)
+          return context
+        }
       }
+      return browser
     }
+    session = { browser: await launch(), launch }
+
     const focusedChecks = {
       startup: checkEngineStartupTimeout,
       autosave: checkAutosaveFailure,
@@ -25273,926 +25390,932 @@ async function main() {
       'hidden-analysis': checkHiddenAnalysisPausesAndResumes,
       'opening-boot': checkOpeningTableStaysOutOfBoot,
     }
-    if (process.env.UI_TEST_ONLY) {
-      const selected = [...new Set(process.env.UI_TEST_ONLY.split(',').map(name => name.trim()).filter(Boolean))]
-      if (!selected.length) throw new Error('UI_TEST_ONLY needs at least one check name')
-      for (const name of selected) {
-        if (!focusedChecks[name]) throw new Error(`Unknown UI_TEST_ONLY: ${name}`)
-      }
-      for (const name of selected) await focusedChecks[name](browser)
-      console.log('Focused browser UI checks passed.')
-      return
-    }
 
-    const scenario = 'normal'
-    // Landscape phone is included because it is the size layouts break at and
-    // the one nobody looks at: the board has to stay square while three columns
-    // share 390px of height. It was checked by hand across all three sibling
-    // apps once; this is that check kept.
-    const viewports = [
-      { width: 1280, height: 800, name: 'desktop' },
-      { width: 375, height: 812, name: 'mobile' },
-      { width: 844, height: 390, name: 'mobile landscape' },
-    ]
-    for (const viewport of viewports) {
-      const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } })
-      const page = await context.newPage()
+    // Boot, the engine handshake and the layout at three sizes.
+    const checkStartupAtEveryViewport = async browser => {
+      const scenario = 'normal'
+      // Landscape phone is included because it is the size layouts break at and
+      // the one nobody looks at: the board has to stay square while three columns
+      // share 390px of height. It was checked by hand across all three sibling
+      // apps once; this is that check kept.
+      const viewports = [
+        { width: 1280, height: 800, name: 'desktop' },
+        { width: 375, height: 812, name: 'mobile' },
+        { width: 844, height: 390, name: 'mobile landscape' },
+      ]
+      for (const viewport of viewports) {
+        const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } })
+        const page = await context.newPage()
 
-      const pageErrors = []
-      page.on('pageerror', error => pageErrors.push(String(error)))
-      page.on('console', message => {
-        if (message.type() === 'error') pageErrors.push(`console: ${message.text()}`)
-      })
-
-      await page.addInitScript(fakeEngineScript(scenario))
-      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-
-      // A previous run's auto-save would otherwise open a dialog over everything.
-      const startFresh = page.getByRole('button', { name: /start fresh/i })
-      if (await startFresh.count()) await startFresh.first().click()
-
-      // The app opens in Play mode with the engine on standby, so nothing
-      // constructs a worker until Analysis is chosen. Clicking it is the point:
-      // this is the first test here that drives the app the way a reader does.
-      await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
-
-      // Then wait for the handshake rather than for any particular pixel.
-      await page.waitForFunction(() => (window.__uciCommands || []).includes('uciok') ||
-                                       (window.__uciCommands || []).includes('uci'),
-                                 null, { timeout: 20000 }).catch(() => {})
-
-      const commands = await page.evaluate(() => window.__uciCommands || [])
-      if (!commands.includes('uci')) {
-        const debug = await page.evaluate(() => ({
-          workers: window.__workerUrls || [],
-          isolated: self.crossOriginIsolated,
-          sw: navigator.serviceWorker ? navigator.serviceWorker.controller ? 'controlled' : 'registered-or-none' : 'unsupported',
-          status: document.body.innerText.split('\n').filter(l => /engine|ready|loading|error/i.test(l)).slice(0, 5),
-        }))
-        console.error('  debug:', JSON.stringify(debug))
-      }
-      assert(commands.includes('uci'), `${viewport.name}: the app never sent "uci" to the engine`)
-      assert(commands.includes('isready'), `${viewport.name}: the app never sent "isready"`)
-
-      assert(pageErrors.length === 0, `${viewport.name}: page errors: ${pageErrors.join(' | ')}`)
-
-      // Nothing may stick out sideways at either size.
-      const overflows = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
-      assert(!overflows, `${viewport.name}: the page scrolls horizontally`)
-
-      // Every visible control has a name a screen reader can read.
-      const unnamed = await page.evaluate(() => [...document.querySelectorAll('button')]
-        .filter(el => el.offsetParent !== null && el.getBoundingClientRect().width > 0)
-        .filter(el => !(el.getAttribute('aria-label') || el.textContent.trim() || el.title))
-        .map(el => el.className)
-        .slice(0, 5))
-      assert(unnamed.length === 0, `${viewport.name}: buttons with no accessible name: ${unnamed.join(', ')}`)
-
-      // And so does every square, before anything has been clicked.
-      //
-      // The board is a third party's DOM and the labels are written onto it
-      // afterwards, which used to be three fixed attempts racing the board's
-      // mount. When they lost, a screen reader found sixty-four anonymous divs
-      // and the only thing that would fix it was the interaction the labels
-      // exist to make possible. Asserted here rather than after the review,
-      // because "after a click" is exactly when it used to work.
-      //
-      // Honest about what it covers: a real browser wins that race, so this
-      // passes against the old three-attempt version too. It pins the property
-      // -- every square named, before anything is touched -- not the retry that
-      // makes the property hold on a slow or throttled paint.
-      const boardLabels = await page.evaluate(() => {
-        const squares = [...document.querySelectorAll('div[id^="chessboard-square-"]')]
-        return {
-          total: squares.length,
-          labelled: squares.filter(el => el.getAttribute('aria-label') || el.querySelector('button, [role="button"]')?.getAttribute('aria-label')).length,
-          sample: squares[0]?.getAttribute('aria-label') || squares[0]?.querySelector('button, [role="button"]')?.getAttribute('aria-label') || null,
-        }
-      })
-      assert(boardLabels.total === 64, `${viewport.name}: the board rendered ${boardLabels.total} squares`)
-      assert(boardLabels.labelled === 64,
-        `${viewport.name}: only ${boardLabels.labelled} of 64 squares are labelled before any interaction`)
-      assert(/^[a-h][1-8], /.test(boardLabels.sample || ''),
-        `${viewport.name}: a square label reads "${boardLabels.sample}"`)
-
-      /**
-       * And every piece's box is its square, which is not the same question as
-       * whether the art looks right.
-       *
-       * The board library leaves each piece's SVG `display: inline` inside the
-       * draggable wrapper it gives it, so the wrapper's box is a line box: the
-       * art plus the strut's descender under it. The art is square and
-       * top-aligned, so nothing looks wrong -- but the box is what the browser
-       * focuses and scrolls to, and it stood 7px past the bottom of its square
-       * at every board size, the leading coming from the font rather than the
-       * board.
-       *
-       * Two consequences, which is why this is measured on the running page
-       * rather than asserted over a stylesheet: the focus ring on a near-rank
-       * piece was clipped by the board's own edge, and tabbing to one scrolled
-       * the board's `overflow: hidden` grid down 7px to reveal a box that did
-       * not fit -- the whole board shifting under the reader, with the far rank
-       * sliced off the top.
-       *
-       * Asserted at every viewport because a board that agrees at one size can
-       * disagree at another: the overhang is a constant, so it is a larger share
-       * of a small square, and the landscape phone has the smallest squares the
-       * app draws.
-       */
-      const pieceBoxes = await page.evaluate(() => {
-        const off = []
-        for (const piece of document.querySelectorAll('[data-square] [data-piece]')) {
-          const square = piece.closest('[data-square]')
-          const sr = square.getBoundingClientRect()
-          const pr = piece.getBoundingClientRect()
-          const overhang = Math.max(Math.abs(pr.bottom - sr.bottom), Math.abs(pr.top - sr.top))
-          if (overhang > 0.5) off.push(`${square.getAttribute('data-square')} by ${overhang.toFixed(1)}px`)
-        }
-        const grid = document.querySelector('.board-surface')?.firstElementChild
-        return {
-          off: off.slice(0, 4),
-          counted: document.querySelectorAll('[data-square] [data-piece]').length,
-          spill: grid ? grid.scrollHeight - grid.clientHeight : null,
-        }
-      })
-      assert(pieceBoxes.counted === 32,
-        `${viewport.name}: ${pieceBoxes.counted} pieces on the board, not 32`)
-      assert(pieceBoxes.off.length === 0,
-        `${viewport.name}: pieces standing outside their square: ${pieceBoxes.off.join(', ')}`)
-      assert(pieceBoxes.spill === 0,
-        `${viewport.name}: the board clips ${pieceBoxes.spill}px of its own content`)
-
-      // Which the board proves by holding still while a near-rank piece takes
-      // focus -- the symptom a reader would actually have seen.
-      const shiftOnFocus = await page.evaluate(async () => {
-        const grid = document.querySelector('.board-surface').firstElementChild
-        const before = grid.scrollTop
-        document.querySelector('[data-square="a1"] [role="button"]')?.focus()
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-        const after = grid.scrollTop
-        document.activeElement?.blur()
-        return after - before
-      })
-      assert(shiftOnFocus === 0,
-        `${viewport.name}: focusing a near-rank piece scrolled the board ${shiftOnFocus}px`)
-
-      // The whole point of the tier: a review, driven through the UI, against
-      // an engine that answers the same way every time. Desktop only -- the
-      // mobile layout reaches the same code through a different set of taps,
-      // and one path proving the chain is what this is for.
-      if (viewport.name === 'desktop') {
-        // Named "Load <white> vs <black>, <event>", so match the prefix.
-        const load = page.getByRole('button', { name: /^Load / }).first()
-        await load.waitFor({ timeout: 10000 })
-        await load.click()
-
-        // Wait for the game to actually be loaded before switching tabs;
-        // clicking Review first leaves nothing for Review Game to act on. The
-        // header carries the players once the PGN is in the tree.
-        //
-        // The real import path, with a local PGN fixture supplied by the fake
-        // engine harness. Remote availability is checked separately.
-        await page.waitForFunction(
-          () => /Browser QA, White/.test(document.body.innerText) && /\bMove\s+\d\d/.test(document.body.innerText),
-          null, { timeout: 25000 })
-          .catch(() => fail(
-            'the local sample PGN fixture did not load within 25s.',
-          ))
-
-        await page.getByRole('button', { name: 'Review', exact: true }).first().click()
-        // Pro, because ACPL is a Pro reading. Coach is the default experience
-        // and shows the three accuracy percentages without it -- so a harness
-        // that never switches reads an absent tile as NaN, which is how this
-        // step first failed. Switching here also keeps the assertion honest:
-        // it is checking the number the Pro panel promises.
-        await page.getByRole('button', { name: 'Pro', exact: true }).first().click()
-        const reviewGame = page.getByRole('button', { name: /^review game$/i }).first()
-        await reviewGame.waitFor({ timeout: 10000 })
-        await reviewGame.click()
-
-        // Every move evaluated, not merely some.
-        try {
-          await page.waitForFunction(() => {
-            const match = document.body.innerText.match(/EVALUATED\s+(\d+)\s*\/\s*(\d+)/i)
-            return Boolean(match) && match[1] === match[2] && Number(match[2]) > 0
-          }, null, { timeout: 120000 })
-        } catch (error) {
-          const debug = await page.evaluate(() => ({
-            evaluated: (document.body.innerText.match(/EVALUATED[^\n]*/i) || [''])[0],
-            commands: (window.__uciCommands || []).length,
-            lastCommands: (window.__uciCommands || []).slice(-6),
-            status: document.body.innerText.split('\n').filter(l => /review|engine|deeper/i.test(l)).slice(0, 4),
-          }))
-          console.error('  review debug:', JSON.stringify(debug))
-          throw error
-        }
-
-        // Read the summary out of its own container rather than by regexing
-        // the whole page: "White" and "Black" are also filter buttons, and a
-        // page-wide match picked up their counts instead of the accuracies.
-        const report = await page.evaluate(() => {
-          const panel = document.querySelector('.accuracy-summary')
-          if (!panel) return null
-          const stats = {}
-          for (const row of panel.children) {
-            const label = row.querySelector('span')?.textContent?.trim().toLowerCase()
-            const value = row.querySelector('strong')?.textContent?.trim()
-            if (label) stats[label] = value
-          }
-          const text = document.body.innerText
-          // Every word the review can put on a move. Book and Excellent
-          // arrived together; a list that forgets one reads "11 of 116".
-          const labelTotal = ['Book', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Blunder']
-            .map(label => {
-              const match = text.match(new RegExp(label + '\\s+(\\d+)'))
-              return match ? Number(match[1]) : 0
-            })
-            .reduce((sum, count) => sum + count, 0)
-          return { stats, labelTotal }
+        const pageErrors = []
+        page.on('pageerror', error => pageErrors.push(String(error)))
+        page.on('console', message => {
+          if (message.type() === 'error') pageErrors.push(`console: ${message.text()}`)
         })
 
-        assert(report, 'the review panel never rendered an accuracy summary')
-        const evaluated = String(report.stats.evaluated || '')
-        const [done, total] = evaluated.split('/').map(Number)
-        const accuracy = name => Number.parseFloat(String(report.stats[name] || ''))
-        const summary = {
-          moves: total,
-          done,
-          overall: accuracy('overall'),
-          white: accuracy('white'),
-          black: accuracy('black'),
-          acpl: Number.parseFloat(String(report.stats.acpl || '')),
-          labels: report.labelTotal,
-        }
+        await page.addInitScript(fakeEngineScript(scenario))
+        await page.goto(BASE, { waitUntil: 'domcontentloaded' })
 
-        assert(summary.moves > 20, `review covered only ${summary.moves} moves`)
-        assert(summary.done === summary.moves, `only ${summary.done} of ${summary.moves} moves were evaluated`)
-        for (const name of ['overall', 'white', 'black']) {
-          const value = summary[name]
-          assert(Number.isFinite(value), `${name} accuracy is not a number: ${report.stats[name]}`)
-          assert(value >= 0 && value <= 100, `${name} accuracy ${value} is outside 0-100`)
-        }
-        // Both sides played the same fake engine's evaluations, so neither can
-        // be far from the other; a large gap would mean the sides were mixed up.
-        assert(Math.abs(summary.white - summary.black) < 40,
-          `white ${summary.white} and black ${summary.black} are implausibly far apart`)
-        assert(Number.isFinite(summary.acpl) && summary.acpl >= 0, `ACPL ${summary.acpl} is not a sane average`)
-        assert(summary.labels === summary.moves,
-          `move labels total ${summary.labels} but ${summary.moves} moves were evaluated`)
+        // A previous run's auto-save would otherwise open a dialog over everything.
+        const startFresh = page.getByRole('button', { name: /start fresh/i })
+        if (await startFresh.count()) await startFresh.first().click()
 
-        console.log(`  review: ${summary.moves} moves, overall ${summary.overall}, ` +
-                    `white ${summary.white}, black ${summary.black}, ACPL ${summary.acpl}`)
-
-        // Which path the review took. A pooled review boots engines of its own,
-        // so more than one construction means the pool ran; one means this
-        // runner sized itself down to the shared engine. Both are correct and
-        // both must produce the numbers asserted above -- the point of saying
-        // it is that a suite which silently only ever exercised one of them
-        // would look exactly like this one.
-        const engines = await page.evaluate(() => window.__engineCount || 0)
-        assert(engines >= 1, 'desktop: the review ran without constructing an engine')
-        console.log(`  review engines: ${engines} (${engines > 1 ? 'pooled' : 'single'})`)
-
-        // Coach turns a critical moment into a board exercise rather than
-        // playing the answer for the reader. The answer must disappear before
-        // the exercise begins, the prompt has to reach the board, and Exit has
-        // to return the ordinary analysis surface without a reload.
-        await page.getByRole('button', { name: 'Coach', exact: true }).click()
-        const practiceButtons = page.getByRole('button', { name: /^Practice the position before / })
-        assert(await practiceButtons.count() > 0,
-          'review produced no critical position that Coach could practice')
-        assert(await page.locator('.critical-moment-best').count() === 0,
-          'Coach revealed the critical-moment answer before practice')
-        await practiceButtons.first().click()
-        const practicePrompt = page.locator('[data-review-practice]')
-        await practicePrompt.waitFor({ timeout: 5000 })
-        const practiceLabel = await practicePrompt.getByRole('status').getAttribute('aria-label')
-        assert(/Find a better move/.test(practiceLabel || ''),
-          `practice prompt read "${practiceLabel}"`)
-        assert(await page.locator('.best-move').count() === 0,
-          'Coach practice leaked the answer through the bottom engine status')
-        await practicePrompt.getByRole('button', { name: 'Exit' }).click()
-        await practicePrompt.waitFor({ state: 'detached', timeout: 5000 })
-        console.log('  practice: Coach hides the answer and opens a playable retry position')
-
-
-
-      }
-
-      // The mode strip scrolls sideways at this size, and the pill saying which
-      // mode you are in has to be inside it. Landscape only: it is the one
-      // viewport here where the strip is `nowrap`, so it is the only one that
-      // can park the active pill off-screen.
-      //
-      // Written after finding the effect that does this reading a ref nothing
-      // was attached to: choosing AI vs AI left its pill 62px past the right
-      // edge. Since then the game modes moved into the New game dialog on a
-      // phone, so the strip holds only Play and Analysis, and the game-mode
-      // pills must stay out of it rather than reappear half-scrolled.
-      if (viewport.name === 'mobile landscape') {
-        await page.getByRole('button', { name: 'Play', exact: true }).first().click()
-        const strip = await page.evaluate(async () => {
-          await new Promise(resolve => setTimeout(resolve, 600))
-          const scroller = document.querySelector('.mobile-modes-wrapper')
-          if (!scroller) return null
-          const gameModes = scroller.querySelector('[aria-label="Game mode"]')
-          const active = scroller.querySelector('[aria-label="Workspace mode"] .gc-pill-active')
-          if (!active) return { gameModesShown: false, scrolls: false }
-          const box = active.getBoundingClientRect()
-          const frame = scroller.getBoundingClientRect()
-          return {
-            gameModesShown: Boolean(gameModes && gameModes.getClientRects().length),
-            scrolls: scroller.scrollWidth > scroller.clientWidth,
-            label: active.textContent.trim(),
-            clippedLeft: Math.round(Math.max(0, frame.left - box.left)),
-            clippedRight: Math.round(Math.max(0, box.right - frame.right)),
-          }
-        })
-        assert(strip, 'mobile landscape: no mode strip on the page')
-        assert(!strip.gameModesShown,
-          'mobile landscape: the game-mode pills are back in the strip; the New game dialog carries them on a phone')
-        assert(strip.clippedLeft <= 1 && strip.clippedRight <= 1,
-          `mobile landscape: the active mode pill "${strip.label}" is clipped by `
-          + `${strip.clippedLeft}px on the left and ${strip.clippedRight}px on the right`)
-        console.log(`  mode strip: "${strip.label}" in view, game modes left to the New game dialog`)
+        // The app opens in Play mode with the engine on standby, so nothing
+        // constructs a worker until Analysis is chosen. Clicking it is the point:
+        // this is the first test here that drives the app the way a reader does.
         await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
-      }
 
-      // A chessboard that is not square is the most obvious possible bug and
-      // the easiest to miss in a screenshot at this size.
-      const board = await page.evaluate(() => {
-        const area = document.querySelector('.board-area')
-        if (!area) return null
-        const rect = area.getBoundingClientRect()
-        return { width: Math.round(rect.width), height: Math.round(rect.height) }
-      })
-      assert(board, `${viewport.name}: no board on the page`)
-      assert(Math.abs(board.width - board.height) <= 1,
-        `${viewport.name}: the board is ${board.width}x${board.height}, which is not square`)
-      assert(board.width > 100, `${viewport.name}: the board collapsed to ${board.width}px`)
+        // Then wait for the handshake rather than for any particular pixel.
+        await page.waitForFunction(() => (window.__uciCommands || []).includes('uciok') ||
+                                         (window.__uciCommands || []).includes('uci'),
+                                   null, { timeout: 20000 }).catch(() => {})
 
-      // At 1280px the five action labels used to push Settings onto a second
-      // header row. Every control was technically reachable, so the earlier
-      // bounding-box checks all passed while the toolbar took nearly twice the
-      // vertical space and shrank the playfield. Desktop gets one compact row;
-      // mobile intentionally uses multiple rows to keep 44px touch targets.
-      if (viewport.name === 'desktop') {
-        const headerHeight = await page.evaluate(() => {
-          const header = document.querySelector('.top')
-          return header ? Math.round(header.getBoundingClientRect().height) : null
+        const commands = await page.evaluate(() => window.__uciCommands || [])
+        if (!commands.includes('uci')) {
+          const debug = await page.evaluate(() => ({
+            workers: window.__workerUrls || [],
+            isolated: self.crossOriginIsolated,
+            sw: navigator.serviceWorker ? navigator.serviceWorker.controller ? 'controlled' : 'registered-or-none' : 'unsupported',
+            status: document.body.innerText.split('\n').filter(l => /engine|ready|loading|error/i.test(l)).slice(0, 5),
+          }))
+          console.error('  debug:', JSON.stringify(debug))
+        }
+        assert(commands.includes('uci'), `${viewport.name}: the app never sent "uci" to the engine`)
+        assert(commands.includes('isready'), `${viewport.name}: the app never sent "isready"`)
+
+        assert(pageErrors.length === 0, `${viewport.name}: page errors: ${pageErrors.join(' | ')}`)
+
+        // Nothing may stick out sideways at either size.
+        const overflows = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+        assert(!overflows, `${viewport.name}: the page scrolls horizontally`)
+
+        // Every visible control has a name a screen reader can read.
+        const unnamed = await page.evaluate(() => [...document.querySelectorAll('button')]
+          .filter(el => el.offsetParent !== null && el.getBoundingClientRect().width > 0)
+          .filter(el => !(el.getAttribute('aria-label') || el.textContent.trim() || el.title))
+          .map(el => el.className)
+          .slice(0, 5))
+        assert(unnamed.length === 0, `${viewport.name}: buttons with no accessible name: ${unnamed.join(', ')}`)
+
+        // And so does every square, before anything has been clicked.
+        //
+        // The board is a third party's DOM and the labels are written onto it
+        // afterwards, which used to be three fixed attempts racing the board's
+        // mount. When they lost, a screen reader found sixty-four anonymous divs
+        // and the only thing that would fix it was the interaction the labels
+        // exist to make possible. Asserted here rather than after the review,
+        // because "after a click" is exactly when it used to work.
+        //
+        // Honest about what it covers: a real browser wins that race, so this
+        // passes against the old three-attempt version too. It pins the property
+        // -- every square named, before anything is touched -- not the retry that
+        // makes the property hold on a slow or throttled paint.
+        const boardLabels = await page.evaluate(() => {
+          const squares = [...document.querySelectorAll('div[id^="chessboard-square-"]')]
+          return {
+            total: squares.length,
+            labelled: squares.filter(el => el.getAttribute('aria-label') || el.querySelector('button, [role="button"]')?.getAttribute('aria-label')).length,
+            sample: squares[0]?.getAttribute('aria-label') || squares[0]?.querySelector('button, [role="button"]')?.getAttribute('aria-label') || null,
+          }
         })
-        assert(headerHeight !== null, 'desktop: top bar is missing')
-        assert(headerHeight <= 72,
-          `desktop: top bar wrapped to ${headerHeight}px instead of staying on one row`)
+        assert(boardLabels.total === 64, `${viewport.name}: the board rendered ${boardLabels.total} squares`)
+        assert(boardLabels.labelled === 64,
+          `${viewport.name}: only ${boardLabels.labelled} of 64 squares are labelled before any interaction`)
+        assert(/^[a-h][1-8], /.test(boardLabels.sample || ''),
+          `${viewport.name}: a square label reads "${boardLabels.sample}"`)
 
-        await page.getByRole('button', { name: 'Pro', exact: true }).click()
-        const telemetry = await page.locator('.engine-telemetry-inline').textContent()
-        assert(/SD26/.test(telemetry || ''),
-          `desktop: Pro telemetry omitted selective depth: ${telemetry}`)
-        assert(/Hash 12\.7%/.test(telemetry || ''),
-          `desktop: Pro telemetry omitted hash occupancy: ${telemetry}`)
-        assert(/3 TB hits/.test(telemetry || ''),
-          `desktop: Pro telemetry omitted tablebase hits: ${telemetry}`)
-        await page.getByRole('button', { name: 'Coach', exact: true }).click()
-
-        // Contrast, on the surfaces a reader actually lands on, in both
-        // themes. A hand pass found six of these in one sitting and every one
-        // was a value correct in one theme or one state and not the other, so
-        // the sweep runs twice and covers a dialog as well as the panels.
         /**
-         * The surfaces a reader actually lands on. The dialogs are in here
-         * because two of the seven defects this sweep exists for were in them
-         * -- the New Game dialog's selected time control and the PGN dialog's
-         * Lichess link -- and a gate that never opens a dialog would have
-         * found neither.
+         * And every piece's box is its square, which is not the same question as
+         * whether the art looks right.
+         *
+         * The board library leaves each piece's SVG `display: inline` inside the
+         * draggable wrapper it gives it, so the wrapper's box is a line box: the
+         * art plus the strut's descender under it. The art is square and
+         * top-aligned, so nothing looks wrong -- but the box is what the browser
+         * focuses and scrolls to, and it stood 7px past the bottom of its square
+         * at every board size, the leading coming from the font rather than the
+         * board.
+         *
+         * Two consequences, which is why this is measured on the running page
+         * rather than asserted over a stylesheet: the focus ring on a near-rank
+         * piece was clipped by the board's own edge, and tabbing to one scrolled
+         * the board's `overflow: hidden` grid down 7px to reveal a box that did
+         * not fit -- the whole board shifting under the reader, with the far rank
+         * sliced off the top.
+         *
+         * Asserted at every viewport because a board that agrees at one size can
+         * disagree at another: the overhang is a constant, so it is a larger share
+         * of a small square, and the landscape phone has the smallest squares the
+         * app draws.
          */
-        const openDialog = async (label, panel) => {
-          await page.getByRole('button', { name: label }).first().click()
-          await page.locator(panel).waitFor({ timeout: 5000 })
-        }
-        const closeDialog = async (panel) => {
-          await page.keyboard.press('Escape')
-          await page.locator(panel).waitFor({ state: 'detached', timeout: 5000 })
-        }
-        const sweepSurfaces = async (theme) => {
-          await page.getByRole('button', { name: 'Analyze', exact: true }).first().click()
-          await page.waitForTimeout(300)
-          await assertContrast(page, `${theme} / analyze`)
+        const pieceBoxes = await page.evaluate(() => {
+          const off = []
+          for (const piece of document.querySelectorAll('[data-square] [data-piece]')) {
+            const square = piece.closest('[data-square]')
+            const sr = square.getBoundingClientRect()
+            const pr = piece.getBoundingClientRect()
+            const overhang = Math.max(Math.abs(pr.bottom - sr.bottom), Math.abs(pr.top - sr.top))
+            if (overhang > 0.5) off.push(`${square.getAttribute('data-square')} by ${overhang.toFixed(1)}px`)
+          }
+          const grid = document.querySelector('.board-surface')?.firstElementChild
+          return {
+            off: off.slice(0, 4),
+            counted: document.querySelectorAll('[data-square] [data-piece]').length,
+            spill: grid ? grid.scrollHeight - grid.clientHeight : null,
+          }
+        })
+        assert(pieceBoxes.counted === 32,
+          `${viewport.name}: ${pieceBoxes.counted} pieces on the board, not 32`)
+        assert(pieceBoxes.off.length === 0,
+          `${viewport.name}: pieces standing outside their square: ${pieceBoxes.off.join(', ')}`)
+        assert(pieceBoxes.spill === 0,
+          `${viewport.name}: the board clips ${pieceBoxes.spill}px of its own content`)
+
+        // Which the board proves by holding still while a near-rank piece takes
+        // focus -- the symptom a reader would actually have seen.
+        const shiftOnFocus = await page.evaluate(async () => {
+          const grid = document.querySelector('.board-surface').firstElementChild
+          const before = grid.scrollTop
+          document.querySelector('[data-square="a1"] [role="button"]')?.focus()
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          const after = grid.scrollTop
+          document.activeElement?.blur()
+          return after - before
+        })
+        assert(shiftOnFocus === 0,
+          `${viewport.name}: focusing a near-rank piece scrolled the board ${shiftOnFocus}px`)
+
+        // The whole point of the tier: a review, driven through the UI, against
+        // an engine that answers the same way every time. Desktop only -- the
+        // mobile layout reaches the same code through a different set of taps,
+        // and one path proving the chain is what this is for.
+        if (viewport.name === 'desktop') {
+          // Named "Load <white> vs <black>, <event>", so match the prefix.
+          const load = page.getByRole('button', { name: /^Load / }).first()
+          await load.waitFor({ timeout: 10000 })
+          await load.click()
+
+          // Wait for the game to actually be loaded before switching tabs;
+          // clicking Review first leaves nothing for Review Game to act on. The
+          // header carries the players once the PGN is in the tree.
+          //
+          // The real import path, with a local PGN fixture supplied by the fake
+          // engine harness. Remote availability is checked separately.
+          await page.waitForFunction(
+            () => /Browser QA, White/.test(document.body.innerText) && /\bMove\s+\d\d/.test(document.body.innerText),
+            null, { timeout: 25000 })
+            .catch(() => fail(
+              'the local sample PGN fixture did not load within 25s.',
+            ))
 
           await page.getByRole('button', { name: 'Review', exact: true }).first().click()
-          await page.waitForTimeout(300)
-          await assertContrast(page, `${theme} / review`)
+          // Pro, because ACPL is a Pro reading. Coach is the default experience
+          // and shows the three accuracy percentages without it -- so a harness
+          // that never switches reads an absent tile as NaN, which is how this
+          // step first failed. Switching here also keeps the assertion honest:
+          // it is checking the number the Pro panel promises.
+          await page.getByRole('button', { name: 'Pro', exact: true }).first().click()
+          const reviewGame = page.getByRole('button', { name: /^review game$/i }).first()
+          await reviewGame.waitFor({ timeout: 10000 })
+          await reviewGame.click()
 
-          await openDialog(/start new game/i, '.new-game-dialog')
-          await assertContrast(page, `${theme} / new game`, 15)
-          await closeDialog('.new-game-dialog')
+          // Every move evaluated, not merely some.
+          try {
+            await page.waitForFunction(() => {
+              const match = document.body.innerText.match(/EVALUATED\s+(\d+)\s*\/\s*(\d+)/i)
+              return Boolean(match) && match[1] === match[2] && Number(match[2]) > 0
+            }, null, { timeout: 120000 })
+          } catch (error) {
+            const debug = await page.evaluate(() => ({
+              evaluated: (document.body.innerText.match(/EVALUATED[^\n]*/i) || [''])[0],
+              commands: (window.__uciCommands || []).length,
+              lastCommands: (window.__uciCommands || []).slice(-6),
+              status: document.body.innerText.split('\n').filter(l => /review|engine|deeper/i.test(l)).slice(0, 4),
+            }))
+            console.error('  review debug:', JSON.stringify(debug))
+            throw error
+          }
 
-          // Export, not the Import tab it opens on: the defect that put this
-          // dialog in the sweep was the "Open in Lichess" link, which only
-          // exists on Export. A gate pointed at the wrong tab would have
-          // missed the one thing it was written for.
-          await openDialog(/pgn and fen/i, '.pgn-dialog')
-          await page.locator('.pgn-dialog').getByRole('button', { name: 'Export', exact: true }).click()
-          await page.waitForTimeout(300)
-          await assertContrast(page, `${theme} / pgn export`, 12)
-          await closeDialog('.pgn-dialog')
+          // Read the summary out of its own container rather than by regexing
+          // the whole page: "White" and "Black" are also filter buttons, and a
+          // page-wide match picked up their counts instead of the accuracies.
+          const report = await page.evaluate(() => {
+            const panel = document.querySelector('.accuracy-summary')
+            if (!panel) return null
+            const stats = {}
+            for (const row of panel.children) {
+              const label = row.querySelector('span')?.textContent?.trim().toLowerCase()
+              const value = row.querySelector('strong')?.textContent?.trim()
+              if (label) stats[label] = value
+            }
+            const text = document.body.innerText
+            // Every word the review can put on a move. Book and Excellent
+            // arrived together; a list that forgets one reads "11 of 116".
+            const labelTotal = ['Book', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Blunder']
+              .map(label => {
+                const match = text.match(new RegExp(label + '\\s+(\\d+)'))
+                return match ? Number(match[1]) : 0
+              })
+              .reduce((sum, count) => sum + count, 0)
+            return { stats, labelTotal }
+          })
 
-          // The empty shelf, which is what this suite's browser has: no rows,
-          // and no search or sort either, since there is nothing to search.
-          // It does not reach the favourite star or the status line, whose
-          // inks only appear once something is saved.
-          await openDialog(/saved games library/i, '.library-dialog')
-          await assertContrast(page, `${theme} / library`, 5)
-          await closeDialog('.library-dialog')
+          assert(report, 'the review panel never rendered an accuracy summary')
+          const evaluated = String(report.stats.evaluated || '')
+          const [done, total] = evaluated.split('/').map(Number)
+          const accuracy = name => Number.parseFloat(String(report.stats[name] || ''))
+          const summary = {
+            moves: total,
+            done,
+            overall: accuracy('overall'),
+            white: accuracy('white'),
+            black: accuracy('black'),
+            acpl: Number.parseFloat(String(report.stats.acpl || '')),
+            labels: report.labelTotal,
+          }
 
-          await page.getByRole('button', { name: 'Play', exact: true }).first().click()
-          await page.waitForTimeout(400)
-          await assertContrast(page, `${theme} / play`, 20)
-          await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
-          await page.waitForTimeout(400)
+          assert(summary.moves > 20, `review covered only ${summary.moves} moves`)
+          assert(summary.done === summary.moves, `only ${summary.done} of ${summary.moves} moves were evaluated`)
+          for (const name of ['overall', 'white', 'black']) {
+            const value = summary[name]
+            assert(Number.isFinite(value), `${name} accuracy is not a number: ${report.stats[name]}`)
+            assert(value >= 0 && value <= 100, `${name} accuracy ${value} is outside 0-100`)
+          }
+          // Both sides played the same fake engine's evaluations, so neither can
+          // be far from the other; a large gap would mean the sides were mixed up.
+          assert(Math.abs(summary.white - summary.black) < 40,
+            `white ${summary.white} and black ${summary.black} are implausibly far apart`)
+          assert(Number.isFinite(summary.acpl) && summary.acpl >= 0, `ACPL ${summary.acpl} is not a sane average`)
+          assert(summary.labels === summary.moves,
+            `move labels total ${summary.labels} but ${summary.moves} moves were evaluated`)
+
+          console.log(`  review: ${summary.moves} moves, overall ${summary.overall}, ` +
+                      `white ${summary.white}, black ${summary.black}, ACPL ${summary.acpl}`)
+
+          // Which path the review took. A pooled review boots engines of its own,
+          // so more than one construction means the pool ran; one means this
+          // runner sized itself down to the shared engine. Both are correct and
+          // both must produce the numbers asserted above -- the point of saying
+          // it is that a suite which silently only ever exercised one of them
+          // would look exactly like this one.
+          const engines = await page.evaluate(() => window.__engineCount || 0)
+          assert(engines >= 1, 'desktop: the review ran without constructing an engine')
+          console.log(`  review engines: ${engines} (${engines > 1 ? 'pooled' : 'single'})`)
+
+          // Coach turns a critical moment into a board exercise rather than
+          // playing the answer for the reader. The answer must disappear before
+          // the exercise begins, the prompt has to reach the board, and Exit has
+          // to return the ordinary analysis surface without a reload.
+          await page.getByRole('button', { name: 'Coach', exact: true }).click()
+          const practiceButtons = page.getByRole('button', { name: /^Practice the position before / })
+          assert(await practiceButtons.count() > 0,
+            'review produced no critical position that Coach could practice')
+          assert(await page.locator('.critical-moment-best').count() === 0,
+            'Coach revealed the critical-moment answer before practice')
+          await practiceButtons.first().click()
+          const practicePrompt = page.locator('[data-review-practice]')
+          await practicePrompt.waitFor({ timeout: 5000 })
+          const practiceLabel = await practicePrompt.getByRole('status').getAttribute('aria-label')
+          assert(/Find a better move/.test(practiceLabel || ''),
+            `practice prompt read "${practiceLabel}"`)
+          assert(await page.locator('.best-move').count() === 0,
+            'Coach practice leaked the answer through the bottom engine status')
+          await practicePrompt.getByRole('button', { name: 'Exit' }).click()
+          await practicePrompt.waitFor({ state: 'detached', timeout: 5000 })
+          console.log('  practice: Coach hides the answer and opens a playable retry position')
+
+
+
         }
 
-        await openSettings(page)
-        await assertContrast(page, 'dark / settings', 30)
-        await closeSettings(page)
-        await sweepSurfaces('dark')
+        // The mode strip scrolls sideways at this size, and the pill saying which
+        // mode you are in has to be inside it. Landscape only: it is the one
+        // viewport here where the strip is `nowrap`, so it is the only one that
+        // can park the active pill off-screen.
+        //
+        // Written after finding the effect that does this reading a ref nothing
+        // was attached to: choosing AI vs AI left its pill 62px past the right
+        // edge. Since then the game modes moved into the New game dialog on a
+        // phone, so the strip holds only Play and Analysis, and the game-mode
+        // pills must stay out of it rather than reappear half-scrolled.
+        if (viewport.name === 'mobile landscape') {
+          await page.getByRole('button', { name: 'Play', exact: true }).first().click()
+          const strip = await page.evaluate(async () => {
+            await new Promise(resolve => setTimeout(resolve, 600))
+            const scroller = document.querySelector('.mobile-modes-wrapper')
+            if (!scroller) return null
+            const gameModes = scroller.querySelector('[aria-label="Game mode"]')
+            const active = scroller.querySelector('[aria-label="Workspace mode"] .gc-pill-active')
+            if (!active) return { gameModesShown: false, scrolls: false }
+            const box = active.getBoundingClientRect()
+            const frame = scroller.getBoundingClientRect()
+            return {
+              gameModesShown: Boolean(gameModes && gameModes.getClientRects().length),
+              scrolls: scroller.scrollWidth > scroller.clientWidth,
+              label: active.textContent.trim(),
+              clippedLeft: Math.round(Math.max(0, frame.left - box.left)),
+              clippedRight: Math.round(Math.max(0, box.right - frame.right)),
+            }
+          })
+          assert(strip, 'mobile landscape: no mode strip on the page')
+          assert(!strip.gameModesShown,
+            'mobile landscape: the game-mode pills are back in the strip; the New game dialog carries them on a phone')
+          assert(strip.clippedLeft <= 1 && strip.clippedRight <= 1,
+            `mobile landscape: the active mode pill "${strip.label}" is clipped by `
+            + `${strip.clippedLeft}px on the left and ${strip.clippedRight}px on the right`)
+          console.log(`  mode strip: "${strip.label}" in view, game modes left to the New game dialog`)
+          await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
+        }
 
-        await openSettings(page)
-        await chooseTheme(page, 'Light')
-        await assertContrast(page, 'light / settings', 30)
-        await closeSettings(page)
-        await sweepSurfaces('light')
+        // A chessboard that is not square is the most obvious possible bug and
+        // the easiest to miss in a screenshot at this size.
+        const board = await page.evaluate(() => {
+          const area = document.querySelector('.board-area')
+          if (!area) return null
+          const rect = area.getBoundingClientRect()
+          return { width: Math.round(rect.width), height: Math.round(rect.height) }
+        })
+        assert(board, `${viewport.name}: no board on the page`)
+        assert(Math.abs(board.width - board.height) <= 1,
+          `${viewport.name}: the board is ${board.width}x${board.height}, which is not square`)
+        assert(board.width > 100, `${viewport.name}: the board collapsed to ${board.width}px`)
 
-        // Back to the theme and tab the rest of the suite expects.
-        await openSettings(page)
-        await chooseTheme(page, 'Dark')
-        await closeSettings(page)
-      }
+        // At 1280px the five action labels used to push Settings onto a second
+        // header row. Every control was technically reachable, so the earlier
+        // bounding-box checks all passed while the toolbar took nearly twice the
+        // vertical space and shrank the playfield. Desktop gets one compact row;
+        // mobile intentionally uses multiple rows to keep 44px touch targets.
+        if (viewport.name === 'desktop') {
+          const headerHeight = await page.evaluate(() => {
+            const header = document.querySelector('.top')
+            return header ? Math.round(header.getBoundingClientRect().height) : null
+          })
+          assert(headerHeight !== null, 'desktop: top bar is missing')
+          assert(headerHeight <= 72,
+            `desktop: top bar wrapped to ${headerHeight}px instead of staying on one row`)
 
-      // Every aria-controls has to lead somewhere. The one accepted exception
-      // is a collapsed disclosure -- aria-expanded="false" -- whose content is
-      // rendered on demand and legitimately absent until opened. Anything else
-      // pointing at a missing id promises a screen-reader user a destination
-      // that does not exist, which is worse than saying nothing.
-      //
-      // Written after web-katrain shipped exactly that: a tab whose
-      // aria-controls named a panel React had not mounted. Same check now lives
-      // in all three harnesses.
-      const findDanglingControls = () => page.evaluate(() => Array.from(document.querySelectorAll('[aria-controls]'))
-        .filter((el) => el.getAttribute('aria-expanded') !== 'false')
-        .filter((el) => !document.getElementById(el.getAttribute('aria-controls')))
-        .map((el) => `${el.getAttribute('aria-label') || el.tagName}->#${el.getAttribute('aria-controls')}`))
-      const assertNoDanglingControls = async (state) => {
-        const dangling = await findDanglingControls()
-        assert(dangling.length === 0,
-          `${viewport.name} (${state}): aria-controls pointing at nothing: ${dangling.join(', ')}`)
-      }
-      // Checked closed and again with the palette open. The closed sweep alone
-      // never sees the palette's own combobox->listbox reference, because the
-      // dialog is not mounted -- the very shape of the bug this check exists
-      // for would have gone unexamined.
-      await assertNoDanglingControls('at rest')
+          await page.getByRole('button', { name: 'Pro', exact: true }).click()
+          const telemetry = await page.locator('.engine-telemetry-inline').textContent()
+          assert(/SD26/.test(telemetry || ''),
+            `desktop: Pro telemetry omitted selective depth: ${telemetry}`)
+          assert(/Hash 12\.7%/.test(telemetry || ''),
+            `desktop: Pro telemetry omitted hash occupancy: ${telemetry}`)
+          assert(/3 TB hits/.test(telemetry || ''),
+            `desktop: Pro telemetry omitted tablebase hits: ${telemetry}`)
+          await page.getByRole('button', { name: 'Coach', exact: true }).click()
 
-      /**
-       * Contrast at the narrow sizes, which the desktop sweep says nothing
-       * about. Most colour is viewport-independent, but not all of it: the
-       * Settings panel carries copy that exists *only* on a touch pointer --
-       * the two paragraphs explaining that drawing arrows needs a mouse -- and
-       * no sweep had ever measured them. The board has no game here, so this
-       * covers the resting panel and Settings rather than the review.
-       */
-      if (viewport.name !== 'desktop') {
-        await assertContrast(page, `${viewport.name} / dark`, 20)
-        await openSettings(page)
-        await assertContrast(page, `${viewport.name} / dark settings`, 25)
-        await chooseTheme(page, 'Light')
-        await assertContrast(page, `${viewport.name} / light settings`, 25)
-        await closeSettings(page)
-        await assertContrast(page, `${viewport.name} / light`, 20)
-        await openSettings(page)
-        await chooseTheme(page, 'Dark')
-        await closeSettings(page)
-      }
+          // Contrast, on the surfaces a reader actually lands on, in both
+          // themes. A hand pass found six of these in one sitting and every one
+          // was a value correct in one theme or one state and not the other, so
+          // the sweep runs twice and covers a dialog as well as the panels.
+          /**
+           * The surfaces a reader actually lands on. The dialogs are in here
+           * because two of the seven defects this sweep exists for were in them
+           * -- the New Game dialog's selected time control and the PGN dialog's
+           * Lichess link -- and a gate that never opens a dialog would have
+           * found neither.
+           */
+          const openDialog = async (label, panel) => {
+            await page.getByRole('button', { name: label }).first().click()
+            await page.locator(panel).waitFor({ timeout: 5000 })
+          }
+          const closeDialog = async (panel) => {
+            await page.keyboard.press('Escape')
+            await page.locator(panel).waitFor({ state: 'detached', timeout: 5000 })
+          }
+          const sweepSurfaces = async (theme) => {
+            await page.getByRole('button', { name: 'Analyze', exact: true }).first().click()
+            await page.waitForTimeout(300)
+            await assertContrast(page, `${theme} / analyze`)
 
-      // The palette has a button as well as a chord, and the button is the
-      // only route a phone has -- there is no Cmd key on a touch keyboard, so
-      // until it existed every command here was unreachable on mobile. Check
-      // it at each viewport, and check the tap target at the two narrow ones:
-      // the label collapses to an icon there, which is where a control most
-      // easily ends up too small to hit.
-      const paletteButton = page.locator('[data-testid="command-palette-btn"]')
-      assert(await paletteButton.count() === 1,
-        `${viewport.name}: no command palette button`)
-      const paletteButtonBox = await paletteButton.boundingBox()
-      assert(paletteButtonBox && paletteButtonBox.width > 0 && paletteButtonBox.height > 0,
-        `${viewport.name}: the palette button is not visible`)
-      if (viewport.name !== 'desktop') {
-        assert(meetsTouchTarget(paletteButtonBox.width) && meetsTouchTarget(paletteButtonBox.height),
-          `${viewport.name}: the palette button is ${paletteButtonBox.width}x${paletteButtonBox.height}, under the ${TOUCH_TARGET_PX}px touch minimum`)
-      }
-      const paletteKeyshortcuts = await paletteButton.getAttribute('aria-keyshortcuts')
-      assert(paletteKeyshortcuts === 'Meta+K Control+K',
-        `${viewport.name}: the palette button advertises "${paletteKeyshortcuts}" as its shortcut`)
-      await paletteButton.click()
-      assert(await page.locator('[data-command-palette]').count() === 1,
-        `${viewport.name}: the palette button did not open the palette`)
-      await assertNoDanglingControls('palette open')
-      await page.keyboard.press('Escape')
-      await page.locator('[data-command-palette]').waitFor({ state: 'detached', timeout: 5000 })
+            await page.getByRole('button', { name: 'Review', exact: true }).first().click()
+            await page.waitForTimeout(300)
+            await assertContrast(page, `${theme} / review`)
 
-      // The command palette: the one chord this app claims, and the only way
-      // to reach most of these actions from the keyboard.
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
-      const paletteOpen = await page.locator('[data-command-palette]').count()
-      assert(paletteOpen === 1, `${viewport.name}: Ctrl/Cmd+K did not open the command palette`)
+            await openDialog(/start new game/i, '.new-game-dialog')
+            await assertContrast(page, `${theme} / new game`, 15)
+            await closeDialog('.new-game-dialog')
 
-      await page.locator('[data-command-input]').fill('libr')
-      const filtered = await page.locator('[data-command-id]').allTextContents()
-      const filteredIds = await page.locator('[data-command-id]').evaluateAll(rows => rows.map(row => row.dataset.commandId))
-      assert(JSON.stringify(filteredIds) === JSON.stringify(['library', 'save-library']) && filtered.every(label => /Library/.test(label)),
-        `${viewport.name}: typing "libr" returned the wrong actions/order: ${filteredIds.join(', ')} (${filtered.join(', ')})`)
+            // Export, not the Import tab it opens on: the defect that put this
+            // dialog in the sweep was the "Open in Lichess" link, which only
+            // exists on Export. A gate pointed at the wrong tab would have
+            // missed the one thing it was written for.
+            await openDialog(/pgn and fen/i, '.pgn-dialog')
+            await page.locator('.pgn-dialog').getByRole('button', { name: 'Export', exact: true }).click()
+            await page.waitForTimeout(300)
+            await assertContrast(page, `${theme} / pgn export`, 12)
+            await closeDialog('.pgn-dialog')
 
-      // The count is the only feedback a screen-reader user gets when the list
-      // narrows or empties; katrain's palette announces it and these did not.
-      const countText = await page.locator('[data-command-count]').textContent()
-      assert(/^2 commands$/.test((countText ?? '').trim()),
-        `${viewport.name}: the result count read "${countText}" for two matches`)
+            // The empty shelf, which is what this suite's browser has: no rows,
+            // and no search or sort either, since there is nothing to search.
+            // It does not reach the favourite star or the status line, whose
+            // inks only appear once something is saved.
+            await openDialog(/saved games library/i, '.library-dialog')
+            await assertContrast(page, `${theme} / library`, 5)
+            await closeDialog('.library-dialog')
 
-      await page.keyboard.press('Enter')
-      await page.locator('.library-dialog').waitFor({ timeout: 5000 })
-      assert(await page.locator('[data-command-palette]').count() === 0,
-        `${viewport.name}: the palette stayed open after running a command`)
-      await page.keyboard.press('Escape')
-      await page.locator('.library-dialog').waitFor({ state: 'detached', timeout: 5000 })
+            await page.getByRole('button', { name: 'Play', exact: true }).first().click()
+            await page.waitForTimeout(400)
+            await assertContrast(page, `${theme} / play`, 20)
+            await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
+            await page.waitForTimeout(400)
+          }
 
-      /**
-       * And the two bars, whose only other control is a 14px strip with a 3px
-       * pill in it -- no shortcut and no menu item, so a reader who never finds
-       * the strip never learns the bars fold. Checked here rather than trusted
-       * because the value is in the outcome, not the row: collapsing the top bar
-       * is worth 70px of board on a 1440px desktop, which is the width of a
-       * whole rank.
-       *
-       * What is asserted is that the bar gives its space back, which is the
-       * thing that once went wrong here: a transform slid it out of view and
-       * left its full height reserved, so folding it bought a blank band rather
-       * than a bigger board. The board itself is only asserted not to shrink,
-       * because whether it *grows* depends on which axis binds -- 667px to
-       * 737px at 1440x900, where height binds, and 546px unchanged at the
-       * 1280x800 this runs at, where the two panels decide the width.
-       *
-       * On a phone the bars have no handle at all, so the command is disabled
-       * with its reason rather than hidden -- the same courtesy the Pro-only
-       * commands get, and the same thing asserted about them. That the search
-       * still narrows to one row there is part of the assertion: the reason is
-       * matched along with the label, so a reason carrying "top" -- "Desktop
-       * only" did -- pulls the bottom bar's row in beside it.
-       */
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
-      await page.locator('[data-command-input]').fill('top bar')
-      const barRows = await page.locator('[data-command-id]').allTextContents()
-      assert(barRows.length === 1 && /top bar/i.test(barRows[0]),
-        `${viewport.name}: typing "top bar" left ${barRows.length} commands: ${barRows.join(', ')}`)
-      const barRow = page.locator('[data-command-id]').first()
-      const barDisabled = await barRow.getAttribute('aria-disabled')
-      if (viewport.name === 'desktop') {
-        assert(barDisabled !== 'true', 'desktop: the top bar command is disabled where the bar folds')
-        const boardBefore = (await page.locator('.board-surface').boundingBox()).width
-        const barBefore = (await page.locator('.top').boundingBox()).height
-        await page.keyboard.press('Enter')
-        await page.waitForFunction(() => document.querySelector('.top')?.classList.contains('hidden'),
-          null, { timeout: 5000 })
-        const barAfter = (await page.locator('.top').boundingBox()).height
-        assert(barBefore > 20 && barAfter <= 2,
-          `desktop: the folded top bar still reserves ${Math.round(barAfter)}px of the ${Math.round(barBefore)}px it had`)
-        const boardAfter = (await page.locator('.board-surface').boundingBox()).width
-        assert(boardAfter >= boardBefore,
-          `desktop: folding the top bar shrank the board to ${Math.round(boardAfter)}px, from ${Math.round(boardBefore)}px`)
+          await openSettings(page)
+          await assertContrast(page, 'dark / settings', 30)
+          await closeSettings(page)
+          await sweepSurfaces('dark')
 
-        // And back, by the same route: a command that cannot undo itself is a
-        // trap, and the strip that could is invisible once the bar is gone.
-        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
-        await page.locator('[data-command-input]').fill('top bar')
-        const backRows = await page.locator('[data-command-id]').allTextContents()
-        assert(backRows.length === 1 && /expand/i.test(backRows[0]),
-          `desktop: with the bar folded the command reads "${backRows.join(', ')}"`)
-        await page.keyboard.press('Enter')
-        await page.waitForFunction(() => !document.querySelector('.top')?.classList.contains('hidden'),
-          null, { timeout: 5000 })
-      } else {
-        assert(barDisabled === 'true',
-          `${viewport.name}: the top bar command is offered where the bar has no handle`)
-        assert(/wider window/i.test(barRows[0]),
-          `${viewport.name}: the disabled top bar command gives no reason: "${barRows[0]}"`)
+          await openSettings(page)
+          await chooseTheme(page, 'Light')
+          await assertContrast(page, 'light / settings', 30)
+          await closeSettings(page)
+          await sweepSurfaces('light')
+
+          // Back to the theme and tab the rest of the suite expects.
+          await openSettings(page)
+          await chooseTheme(page, 'Dark')
+          await closeSettings(page)
+        }
+
+        // Every aria-controls has to lead somewhere. The one accepted exception
+        // is a collapsed disclosure -- aria-expanded="false" -- whose content is
+        // rendered on demand and legitimately absent until opened. Anything else
+        // pointing at a missing id promises a screen-reader user a destination
+        // that does not exist, which is worse than saying nothing.
+        //
+        // Written after web-katrain shipped exactly that: a tab whose
+        // aria-controls named a panel React had not mounted. Same check now lives
+        // in all three harnesses.
+        const findDanglingControls = () => page.evaluate(() => Array.from(document.querySelectorAll('[aria-controls]'))
+          .filter((el) => el.getAttribute('aria-expanded') !== 'false')
+          .filter((el) => !document.getElementById(el.getAttribute('aria-controls')))
+          .map((el) => `${el.getAttribute('aria-label') || el.tagName}->#${el.getAttribute('aria-controls')}`))
+        const assertNoDanglingControls = async (state) => {
+          const dangling = await findDanglingControls()
+          assert(dangling.length === 0,
+            `${viewport.name} (${state}): aria-controls pointing at nothing: ${dangling.join(', ')}`)
+        }
+        // Checked closed and again with the palette open. The closed sweep alone
+        // never sees the palette's own combobox->listbox reference, because the
+        // dialog is not mounted -- the very shape of the bug this check exists
+        // for would have gone unexamined.
+        await assertNoDanglingControls('at rest')
+
+        /**
+         * Contrast at the narrow sizes, which the desktop sweep says nothing
+         * about. Most colour is viewport-independent, but not all of it: the
+         * Settings panel carries copy that exists *only* on a touch pointer --
+         * the two paragraphs explaining that drawing arrows needs a mouse -- and
+         * no sweep had ever measured them. The board has no game here, so this
+         * covers the resting panel and Settings rather than the review.
+         */
+        if (viewport.name !== 'desktop') {
+          await assertContrast(page, `${viewport.name} / dark`, 20)
+          await openSettings(page)
+          await assertContrast(page, `${viewport.name} / dark settings`, 25)
+          await chooseTheme(page, 'Light')
+          await assertContrast(page, `${viewport.name} / light settings`, 25)
+          await closeSettings(page)
+          await assertContrast(page, `${viewport.name} / light`, 20)
+          await openSettings(page)
+          await chooseTheme(page, 'Dark')
+          await closeSettings(page)
+        }
+
+        // The palette has a button as well as a chord, and the button is the
+        // only route a phone has -- there is no Cmd key on a touch keyboard, so
+        // until it existed every command here was unreachable on mobile. Check
+        // it at each viewport, and check the tap target at the two narrow ones:
+        // the label collapses to an icon there, which is where a control most
+        // easily ends up too small to hit.
+        const paletteButton = page.locator('[data-testid="command-palette-btn"]')
+        assert(await paletteButton.count() === 1,
+          `${viewport.name}: no command palette button`)
+        const paletteButtonBox = await paletteButton.boundingBox()
+        assert(paletteButtonBox && paletteButtonBox.width > 0 && paletteButtonBox.height > 0,
+          `${viewport.name}: the palette button is not visible`)
+        if (viewport.name !== 'desktop') {
+          assert(meetsTouchTarget(paletteButtonBox.width) && meetsTouchTarget(paletteButtonBox.height),
+            `${viewport.name}: the palette button is ${paletteButtonBox.width}x${paletteButtonBox.height}, under the ${TOUCH_TARGET_PX}px touch minimum`)
+        }
+        const paletteKeyshortcuts = await paletteButton.getAttribute('aria-keyshortcuts')
+        assert(paletteKeyshortcuts === 'Meta+K Control+K',
+          `${viewport.name}: the palette button advertises "${paletteKeyshortcuts}" as its shortcut`)
+        await paletteButton.click()
+        assert(await page.locator('[data-command-palette]').count() === 1,
+          `${viewport.name}: the palette button did not open the palette`)
+        await assertNoDanglingControls('palette open')
         await page.keyboard.press('Escape')
         await page.locator('[data-command-palette]').waitFor({ state: 'detached', timeout: 5000 })
+
+        // The command palette: the one chord this app claims, and the only way
+        // to reach most of these actions from the keyboard.
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+        const paletteOpen = await page.locator('[data-command-palette]').count()
+        assert(paletteOpen === 1, `${viewport.name}: Ctrl/Cmd+K did not open the command palette`)
+
+        await page.locator('[data-command-input]').fill('libr')
+        const filtered = await page.locator('[data-command-id]').allTextContents()
+        const filteredIds = await page.locator('[data-command-id]').evaluateAll(rows => rows.map(row => row.dataset.commandId))
+        assert(JSON.stringify(filteredIds) === JSON.stringify(['library', 'save-library']) && filtered.every(label => /Library/.test(label)),
+          `${viewport.name}: typing "libr" returned the wrong actions/order: ${filteredIds.join(', ')} (${filtered.join(', ')})`)
+
+        // The count is the only feedback a screen-reader user gets when the list
+        // narrows or empties; katrain's palette announces it and these did not.
+        const countText = await page.locator('[data-command-count]').textContent()
+        assert(/^2 commands$/.test((countText ?? '').trim()),
+          `${viewport.name}: the result count read "${countText}" for two matches`)
+
+        await page.keyboard.press('Enter')
+        await page.locator('.library-dialog').waitFor({ timeout: 5000 })
+        assert(await page.locator('[data-command-palette]').count() === 0,
+          `${viewport.name}: the palette stayed open after running a command`)
+        await page.keyboard.press('Escape')
+        await page.locator('.library-dialog').waitFor({ state: 'detached', timeout: 5000 })
+
+        /**
+         * And the two bars, whose only other control is a 14px strip with a 3px
+         * pill in it -- no shortcut and no menu item, so a reader who never finds
+         * the strip never learns the bars fold. Checked here rather than trusted
+         * because the value is in the outcome, not the row: collapsing the top bar
+         * is worth 70px of board on a 1440px desktop, which is the width of a
+         * whole rank.
+         *
+         * What is asserted is that the bar gives its space back, which is the
+         * thing that once went wrong here: a transform slid it out of view and
+         * left its full height reserved, so folding it bought a blank band rather
+         * than a bigger board. The board itself is only asserted not to shrink,
+         * because whether it *grows* depends on which axis binds -- 667px to
+         * 737px at 1440x900, where height binds, and 546px unchanged at the
+         * 1280x800 this runs at, where the two panels decide the width.
+         *
+         * On a phone the bars have no handle at all, so the command is disabled
+         * with its reason rather than hidden -- the same courtesy the Pro-only
+         * commands get, and the same thing asserted about them. That the search
+         * still narrows to one row there is part of the assertion: the reason is
+         * matched along with the label, so a reason carrying "top" -- "Desktop
+         * only" did -- pulls the bottom bar's row in beside it.
+         */
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+        await page.locator('[data-command-input]').fill('top bar')
+        const barRows = await page.locator('[data-command-id]').allTextContents()
+        assert(barRows.length === 1 && /top bar/i.test(barRows[0]),
+          `${viewport.name}: typing "top bar" left ${barRows.length} commands: ${barRows.join(', ')}`)
+        const barRow = page.locator('[data-command-id]').first()
+        const barDisabled = await barRow.getAttribute('aria-disabled')
+        if (viewport.name === 'desktop') {
+          assert(barDisabled !== 'true', 'desktop: the top bar command is disabled where the bar folds')
+          const boardBefore = (await page.locator('.board-surface').boundingBox()).width
+          const barBefore = (await page.locator('.top').boundingBox()).height
+          await page.keyboard.press('Enter')
+          await page.waitForFunction(() => document.querySelector('.top')?.classList.contains('hidden'),
+            null, { timeout: 5000 })
+          const barAfter = (await page.locator('.top').boundingBox()).height
+          assert(barBefore > 20 && barAfter <= 2,
+            `desktop: the folded top bar still reserves ${Math.round(barAfter)}px of the ${Math.round(barBefore)}px it had`)
+          const boardAfter = (await page.locator('.board-surface').boundingBox()).width
+          assert(boardAfter >= boardBefore,
+            `desktop: folding the top bar shrank the board to ${Math.round(boardAfter)}px, from ${Math.round(boardBefore)}px`)
+
+          // And back, by the same route: a command that cannot undo itself is a
+          // trap, and the strip that could is invisible once the bar is gone.
+          await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+          await page.locator('[data-command-input]').fill('top bar')
+          const backRows = await page.locator('[data-command-id]').allTextContents()
+          assert(backRows.length === 1 && /expand/i.test(backRows[0]),
+            `desktop: with the bar folded the command reads "${backRows.join(', ')}"`)
+          await page.keyboard.press('Enter')
+          await page.waitForFunction(() => !document.querySelector('.top')?.classList.contains('hidden'),
+            null, { timeout: 5000 })
+        } else {
+          assert(barDisabled === 'true',
+            `${viewport.name}: the top bar command is offered where the bar has no handle`)
+          assert(/wider window/i.test(barRows[0]),
+            `${viewport.name}: the disabled top bar command gives no reason: "${barRows[0]}"`)
+          await page.keyboard.press('Escape')
+          await page.locator('[data-command-palette]').waitFor({ state: 'detached', timeout: 5000 })
+        }
+
+        // Command+F must reach the browser. It used to flip the board and call
+        // preventDefault(), so Find could not be opened on this page at all.
+        const chords = await page.evaluate(() => {
+          const fire = (init) => {
+            const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+            document.body.dispatchEvent(event)
+            return event.defaultPrevented
+          }
+          return {
+            metaF: fire({ key: 'f', metaKey: true }),
+            ctrlF: fire({ key: 'f', ctrlKey: true }),
+            altLeft: fire({ key: 'ArrowLeft', altKey: true }),
+            plainLeft: fire({ key: 'ArrowLeft' }),
+          }
+        })
+        assert(!chords.metaF, `${viewport.name}: Command+F was swallowed by the app`)
+        assert(!chords.ctrlF, `${viewport.name}: Control+F was swallowed by the app`)
+        assert(!chords.altLeft, `${viewport.name}: Alt+Left was swallowed instead of going back`)
+        assert(chords.plainLeft, `${viewport.name}: the plain Left shortcut stopped working`)
+
+        await context.close()
+        console.log(`  ${viewport.name}: boot, engine handshake, layout, control names, ` +
+                    `board ${board.width}x${board.height} OK`)
       }
-
-      // Command+F must reach the browser. It used to flip the board and call
-      // preventDefault(), so Find could not be opened on this page at all.
-      const chords = await page.evaluate(() => {
-        const fire = (init) => {
-          const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
-          document.body.dispatchEvent(event)
-          return event.defaultPrevented
-        }
-        return {
-          metaF: fire({ key: 'f', metaKey: true }),
-          ctrlF: fire({ key: 'f', ctrlKey: true }),
-          altLeft: fire({ key: 'ArrowLeft', altKey: true }),
-          plainLeft: fire({ key: 'ArrowLeft' }),
-        }
-      })
-      assert(!chords.metaF, `${viewport.name}: Command+F was swallowed by the app`)
-      assert(!chords.ctrlF, `${viewport.name}: Control+F was swallowed by the app`)
-      assert(!chords.altLeft, `${viewport.name}: Alt+Left was swallowed instead of going back`)
-      assert(chords.plainLeft, `${viewport.name}: the plain Left shortcut stopped working`)
-
-      await context.close()
-      console.log(`  ${viewport.name}: boot, engine handshake, layout, control names, ` +
-                  `board ${board.width}x${board.height} OK`)
     }
 
-    await checkCommandPaletteKeyboard(browser)
-    await checkCommandCopyFailures(browser)
-    await checkCommandPaletteLayout(browser)
-    await checkPaletteReading(browser)
-    await checkDialogDownloadFailure(browser)
-    await checkSlowDialogDismissal(browser)
-    await checkTypedMoveEntry(browser)
-    await checkBishopRankEntry(browser)
-    await checkBishopEntryGuidance(browser)
-    await checkAutosaveFailure(browser)
-    await checkAnalysisRetryCommand(browser)
-    await checkEngineStartupTimeout(browser)
-    await checkLabSettingsStayInSync(browser)
-    await checkConsoleSearchOwnership(browser)
-    await checkThreatEngineWake(browser)
-    await checkThreatInterruptionRecovery(browser)
-    await checkThreatShortcutDoesNotRestart(browser)
-    await checkEngineRelease(browser)
-    await checkEngineRetry(browser)
-    await checkEngineProfileAutomaticAnalysis(browser)
-    await checkQueuedAnalysisSurvivesFallback(browser)
-    await checkConsoleSearchDeadlines(browser)
-    await checkConsoleTools(browser)
-    await checkConsoleLimitParsing(browser)
-    await checkConsoleWhitespace(browser)
-    await checkPerftStopReleasesWorker(browser)
-    await checkRawSpinOptionValues(browser)
-    await checkEngineOptionEntry(browser)
-    await checkThreadConfigurationOwnership(browser)
-    await checkConsoleDraftOwnership(browser)
-    await checkConsoleHistoryAndErrors(browser)
-    await checkConsoleOutputFollowing(browser)
-    await checkConsoleCopyOwnership(browser)
-    await checkConsoleDownload(browser)
-    await checkConsoleSelectAll(browser)
-    await checkConsoleCopyFeedback(browser)
-    await checkConsoleKeyboardHistory(browser)
-    await checkConsoleClearHistory(browser)
-    await checkNormalizedConsoleHistory(browser)
-    await checkConsoleVisibility(browser)
-    await checkConsoleLayout(browser)
-    await checkSingleThreadReviewPool(browser)
-    await checkCoachUsesPositionScore(browser)
-    await checkBoundedScoreIsIgnored(browser)
-    await checkBookMoveAnalysisActions(browser)
-    await checkCandidateSearchKeepsPositionScore(browser)
-    await checkEvaluationEngineProvenance(browser)
-    await checkPvPreviewAndCommit(browser)
-    await checkReviewActionNames(browser)
-    await checkReviewUsesSelectedEngine(browser, true)
-    await checkSavedReviewSearch(browser)
-    await checkSavedReviews(browser)
-    await checkSavedReviewDeleteFocus(browser)
-    await checkSavedReviewRenaming(browser)
-    await checkReviewBranchNames(browser)
-    await checkReviewNameFocusOwnership(browser)
-    await checkSavedReviewOpenOwnership(browser)
-    await checkSavedReviewStorage(browser)
-    await checkSavedReviewEndings(browser)
-    await checkRepetitionEndings(browser)
-    await checkRepetitionReviewCompatibility(browser)
-    await checkFinishedAutomaticAnalysis(browser)
-    await checkReviewStorageFocus(browser)
-    await checkReviewBackupExport(browser)
-    await checkReviewBackupImport(browser)
-    await checkReviewAtRequestedDepth(browser)
-    await checkPlayedMoveBecomesTheGame(browser)
-    await checkTakebackHandsTheClockBack(browser)
-    await checkTakingBackAMateUnfinishesTheGame(browser)
-    await checkAResultBelongsToItsOwnGame(browser)
-    await checkAModeSwitchDoesNotFreezeTheClock(browser)
-    await checkRecordedClocksMatchTheClock(browser)
-    await checkAReplayedMoveRecordsItsOwnClock(browser)
-    await checkStepModeDoesNotChargeTheHeldEngine(browser)
-    await checkAnEngineIsNotChargedForItsOwnBoot(browser)
-    await checkTheArrowCountSaysWhatItCanDraw(browser)
-    await checkTheOpeningFiltersReachTheRequest(browser)
-    await checkTheAdvancedLimitsReachTheEngine(browser)
-    await checkAPaletteTabCommandGoesThere(browser)
-    await checkAHintDoesNotRebuildTheThreadPool(browser)
-    await checkResettingTheWorkspaceKeepsTheTheme(browser)
-    await checkTurningSoundsOffReleasesTheAudioDevice(browser)
-    await checkASmallDeviceGetsSmallDefaults(browser)
-    await checkADialogKeepsTheKeyboard(browser)
-    await checkTheMarkupSaysWhatItShows(browser)
-    await checkAMoveCanBePlayedFromTheKeyboard(browser)
-    await checkAFinishedGameKeepsItsStoppedClock(browser)
-    await checkPausedClockNavigation(browser)
-    await checkPassAndPlayClockControls(browser)
-    await checkClockTransitionTimesSurviveQueuedWork(browser)
-    await checkRecoveryOwnershipIncludesSessionState(browser)
-    await checkImportValidation(browser)
-    await checkPgnFileReading(browser)
-    await checkPgnImportStatusIsolation(browser)
-    await checkHumanStepClockControls(browser)
-    await checkOpponentRetry(browser)
-    await checkQueuedStepWaitsForReady(browser)
-    await checkNavigationKeepsTheClockHonest(browser)
-    await checkKeepSearchingIsUnbounded(browser)
-    await checkFinishedGameReplay(browser)
-    await checkAutoplayWalksTheLine(browser)
-    await checkReplaySpeedAfterStep(browser)
-    await checkTypedMoveLands(browser)
-    await checkMoveTimesAreGraphed(browser)
-    await checkMoveListPointerActivation(browser)
-    await checkMoveListFitting(browser)
-    await checkConfirmationKeys(browser)
-    await checkResignationEndsTakeback(browser)
-    await checkQuickStartRemembersTheLastGame(browser)
-    await checkAPremoveWaitsForItsTurn(browser)
-    await checkKeyboardPremoves(browser)
-    await checkPremoveSourceVisibility(browser)
-    await checkTheThreatProbeAsksTheOtherSide(browser)
-    await checkBoardSquareSemantics(browser)
-    await checkBoardDragFocus(browser)
-    await checkABlindfoldHidesThePieces(browser)
-    await checkAHintBelongsToItsPosition(browser)
-    await checkHintShortcutDoesNotRepeat(browser)
-    await checkAHintSaysWhereToLookOnlyIfItIsDrawn(browser)
-    await checkAnImportSweepRunsToTheEnd(browser)
-    await checkBlunderIsPointedOut(browser)
-    await checkGiftHandedBackIsPointedOut(browser)
-    await checkReviewReportHoldsStill(browser)
-    await checkTheReviewOfferFollowsTheGame(browser)
-    await checkImportAndReviewIsOnePress(browser)
-    await checkPinnedReviewBoardOnPhones(browser)
-    await checkCopyDiagnostics(browser)
-    await checkCoachNotes(browser)
-    await checkLichessLogin(browser)
-    await checkArchiveLinksFillTheImport(browser)
-    await checkLearnerLevelIsWeakerThanBeginner(browser)
-    await checkPracticeOwnsTheBoard(browser)
-    await checkPracticeJudgesAnotherMove(browser)
-    await checkBoardDragsLeaveNoListeners(browser)
-    await checkEngineCrashMidReviewRecovers(browser)
-    await checkReturnToDrill(browser)
-    await checkDrillHiddenHints(browser)
-    await checkDrillRevealAction(browser)
-    await checkDrillRestartKeepsItsLine(browser)
-    await checkDrillLeavesTheLineAlone(browser)
-    await checkADrillStaysInAnalysis(browser)
-    await checkAChordBelongsToTheBrowser(browser)
-    await checkTheEvaluationBarSurvivesTheWdlSwitch(browser)
-    await checkDrawModeEndsWithItsPurpose(browser)
-    await checkDrawingCancellation(browser)
-    await checkEverySquareAnswersAFinger(browser)
-    await checkATapSurvivesTheFingerThatMakesIt(browser)
-    await checkTheBoardIsNotADeadZone(browser)
-    await checkEveryControlIsFingerSized(browser)
-    await checkTheWinrateCardFollowsTheBoard(browser)
-    await checkGraphCoverage(browser)
-    await checkGraphPositionLabels(browser)
-    await checkObservedLayout(browser)
-    await checkNarrowDesktopLayout(browser)
-    await checkCompactToolbar(browser)
-    await checkShortDesktopWindow(browser)
-    await checkShortMobileWorkspace(browser)
-    await checkShortDesktopDialogs(browser)
-    await checkPortraitDialogReading(browser)
-    await checkCompactFooter(browser)
-    await checkOpeningIntelFocus(browser)
-    await checkReadingSpace(browser)
-    await checkOpeningLayout(browser)
-    await checkOpeningNumbersBelongToTheirPosition(browser)
-    await checkTheTablebaseAnswersForThisPosition(browser)
-    await checkRemoteAnalysisRetry(browser)
-    await checkTablebaseMoveReading(browser)
-    await checkFenCounterMeaning(browser)
-    await checkHeldToggleShortcuts(browser)
-    await checkImportedCounterMeaning(browser)
-    await checkOpeningRequestRetry(browser)
-    await checkPlayTabTitle(browser)
-    await checkWatchTabTitle(browser)
-    await checkPreviewEndingFeedback(browser)
-    await checkPreviewMaterial(browser)
-    await checkCaptureDescriptions(browser)
-    await checkDialogCloseRepeats(browser)
-    await checkDialogFocusHandoff(browser)
-    await checkPaletteDialogReturn(browser)
-    await checkSettingsGearToggle(browser)
-    await checkMoveEntryAvailability(browser)
-    await checkCommandMoveEntry(browser)
-    await checkBoardCanvas(browser)
-    await checkGraphEstimateGuide(browser)
-    await checkTheReviewCardNamesItsSet(browser)
-    await checkAFullLibraryStopsReadingTheFile(browser)
-    await checkABigFileIsDescribedNotShown(browser)
-    await checkADroppedPgnIsTaken(browser)
-    await checkBackClosesTheSheet(browser)
-    await checkThePromotionChooserCanBeHit(browser)
-    await checkPromotionShortcutScope(browser)
-    await checkANoticeIsSeenAndFits(browser)
-    await checkNothingIsDrawnBehindSomethingElse(browser)
-    await checkFocusCanBeSeen(browser)
-    await checkEveryControlAnswersToWhatItSays(browser)
-    await checkLabelsSurviveBigText(browser)
-    await checkADeadFetchButtonSaysWhy(browser)
-    await checkAnArchiveFetchBringsBackTheGames(browser)
-    await checkArchiveKeyboardFetch(browser)
-    await checkArchivePreferences(browser)
-    await checkTheHistoricalLibraryLoadsAGame(browser)
-    await checkAFailedLookupSaysSoPlainly(browser)
-    await checkTheLibrarySurvivesABackup(browser)
-    await checkLibraryBackupLimits(browser)
-    await checkLibraryBackupEnvelope(browser)
-    await checkLibraryBackupReading(browser)
-    await checkPartialLibraryBackup(browser)
-    await checkOneGestureSavesOneGame(browser)
-    await checkLibrarySavedCopyPresence(browser)
-    await checkLibraryEditing(browser)
-    await checkInternationalLibrarySearch(browser)
-    await checkLibraryBrowsing(browser)
-    await checkLibraryRowFocusOwnership(browser)
-    await checkLibraryStarredFilter(browser)
-    await checkLibraryMatchingExport(browser)
-    await checkLibraryKeyboardNavigation(browser)
-    await checkLibraryEmptyFocus(browser)
-    await checkViewportResizePreservesGesture(browser)
-    await checkLibrarySorting(browser)
-    await checkLibraryLockFallback(browser)
-    await checkImportDraftOwnership(browser)
-    await checkPositionSetupEnPassant(browser)
-    await checkPositionSetupKeyboard(browser)
-    await checkPositionSetupOrientation(browser)
-    await checkFenCopyPreservesDraft(browser)
-    await checkManualClipboardFallback(browser)
-    await checkLiveExportCopy(browser)
-    await checkPgnExportPreferences(browser)
-    await checkLiveShareFeedback(browser)
-    await checkTextCompositionKeys(browser)
-    await checkRevealTimersRespectDialogs(browser)
-    await checkRevealRetriesYieldToInteraction(browser)
-    await checkReviewPhaseAccessibility(browser)
-    await checkReviewExportRecovery(browser)
-    await checkReviewListFollowsPosition(browser)
-    await checkReviewFilterScroll(browser)
-    await checkDialogResizeFocus(browser)
-    await checkAutoSaveCursor(browser)
-    await checkPositionStudyNotes(browser)
-    await checkVariationExpansion(browser)
-    await checkDeepVariationNavigation(browser)
-    await checkAutosavePageLifecycle(browser)
-    await checkEmptyTabPreservesRecovery(browser)
-    await checkPostVariationNotes(browser)
-    await checkLibraryPgnEndings(browser)
-    await checkDatabaseGameBoundaries(browser)
-    await checkADatabaseIsAddedOnce(browser)
-    await checkAnExportedGameComesBack(browser)
-    await checkAnInterruptedGameComesBack(browser)
-    await checkFailedRecoveryExport(browser)
-    await checkASavedGameComesBack(browser)
-    await checkASharedLinkCarriesTheGame(browser)
-    await checkSharedLinkRecoveryPriority(browser)
-    await checkEmptyGameShares(browser)
-    await checkIllegalStartingPositions(browser)
-    await checkCastlingRightInputs(browser)
-    await checkUnavailableCastlingRepair(browser)
-    await checkSetupMetadataControls(browser)
-    await checkCounterRawFeedback(browser)
-    await checkRawCastlingControls(browser)
-    await checkRawEnPassantControls(browser)
-    await checkEmptyFenControls(browser)
-    await checkPgnDownloadRecovery(browser)
-    await checkRecoveryDownloadFallback(browser)
-    await checkLibraryDownloadRecovery(browser)
-    await checkEnPassantRightInputs(browser)
-    await checkSettingsSurviveAReload(browser)
-    await checkSettingsSayWhenTheyCannotBeKept(browser)
-    await checkHighContrastKeepsTheBoard(browser)
-    await checkDialogActionsStayOnScreen(browser)
-    await checkHiddenAnalysisPausesAndResumes(browser)
-    await checkAutomaticAnalysisIsReused(browser)
-    await checkOpeningTableStaysOutOfBoot(browser)
-    await checkCrossOriginIsolationIsRestored(browser)
-    await checkOfflineAfterOneVisitWithServerHeaders(browser)
-    await checkSafariStaysSingleThreaded(browser)
+    // In the order they run. A bare function is named by its own name.
+    const sequence = [
+      checkStartupAtEveryViewport,
+      checkCommandPaletteKeyboard,
+      checkCommandCopyFailures,
+      checkCommandPaletteLayout,
+      checkPaletteReading,
+      checkDialogDownloadFailure,
+      checkSlowDialogDismissal,
+      checkTypedMoveEntry,
+      checkBishopRankEntry,
+      checkBishopEntryGuidance,
+      checkAutosaveFailure,
+      checkAnalysisRetryCommand,
+      checkEngineStartupTimeout,
+      checkLabSettingsStayInSync,
+      checkConsoleSearchOwnership,
+      checkThreatEngineWake,
+      checkThreatInterruptionRecovery,
+      checkThreatShortcutDoesNotRestart,
+      checkEngineRelease,
+      checkEngineRetry,
+      checkEngineProfileAutomaticAnalysis,
+      checkQueuedAnalysisSurvivesFallback,
+      checkConsoleSearchDeadlines,
+      checkConsoleTools,
+      checkConsoleLimitParsing,
+      checkConsoleWhitespace,
+      checkPerftStopReleasesWorker,
+      checkRawSpinOptionValues,
+      checkEngineOptionEntry,
+      checkThreadConfigurationOwnership,
+      checkConsoleDraftOwnership,
+      checkConsoleHistoryAndErrors,
+      checkConsoleOutputFollowing,
+      checkConsoleCopyOwnership,
+      checkConsoleDownload,
+      checkConsoleSelectAll,
+      checkConsoleCopyFeedback,
+      checkConsoleKeyboardHistory,
+      checkConsoleClearHistory,
+      checkNormalizedConsoleHistory,
+      checkConsoleVisibility,
+      checkConsoleLayout,
+      checkSingleThreadReviewPool,
+      checkCoachUsesPositionScore,
+      checkBoundedScoreIsIgnored,
+      checkBookMoveAnalysisActions,
+      checkCandidateSearchKeepsPositionScore,
+      checkEvaluationEngineProvenance,
+      checkPvPreviewAndCommit,
+      checkReviewActionNames,
+      ['checkReviewUsesSelectedEngineControls', browser => checkReviewUsesSelectedEngine(browser, true)],
+      checkSavedReviewSearch,
+      checkSavedReviews,
+      checkSavedReviewDeleteFocus,
+      checkSavedReviewRenaming,
+      checkReviewBranchNames,
+      checkReviewNameFocusOwnership,
+      checkSavedReviewOpenOwnership,
+      checkSavedReviewStorage,
+      checkSavedReviewEndings,
+      checkRepetitionEndings,
+      checkRepetitionReviewCompatibility,
+      checkFinishedAutomaticAnalysis,
+      checkReviewStorageFocus,
+      checkReviewBackupExport,
+      checkReviewBackupImport,
+      checkReviewAtRequestedDepth,
+      checkPlayedMoveBecomesTheGame,
+      checkTakebackHandsTheClockBack,
+      checkTakingBackAMateUnfinishesTheGame,
+      checkAResultBelongsToItsOwnGame,
+      checkAModeSwitchDoesNotFreezeTheClock,
+      checkRecordedClocksMatchTheClock,
+      checkAReplayedMoveRecordsItsOwnClock,
+      checkStepModeDoesNotChargeTheHeldEngine,
+      checkAnEngineIsNotChargedForItsOwnBoot,
+      checkTheArrowCountSaysWhatItCanDraw,
+      checkTheOpeningFiltersReachTheRequest,
+      checkTheAdvancedLimitsReachTheEngine,
+      checkAPaletteTabCommandGoesThere,
+      checkAHintDoesNotRebuildTheThreadPool,
+      checkResettingTheWorkspaceKeepsTheTheme,
+      checkTurningSoundsOffReleasesTheAudioDevice,
+      checkASmallDeviceGetsSmallDefaults,
+      checkADialogKeepsTheKeyboard,
+      checkTheMarkupSaysWhatItShows,
+      checkAMoveCanBePlayedFromTheKeyboard,
+      checkAFinishedGameKeepsItsStoppedClock,
+      checkPausedClockNavigation,
+      checkPassAndPlayClockControls,
+      checkClockTransitionTimesSurviveQueuedWork,
+      checkRecoveryOwnershipIncludesSessionState,
+      checkImportValidation,
+      checkPgnFileReading,
+      checkPgnImportStatusIsolation,
+      checkHumanStepClockControls,
+      checkOpponentRetry,
+      checkQueuedStepWaitsForReady,
+      checkNavigationKeepsTheClockHonest,
+      checkKeepSearchingIsUnbounded,
+      checkFinishedGameReplay,
+      checkAutoplayWalksTheLine,
+      checkReplaySpeedAfterStep,
+      checkTypedMoveLands,
+      checkMoveTimesAreGraphed,
+      checkMoveListPointerActivation,
+      checkMoveListFitting,
+      checkConfirmationKeys,
+      checkResignationEndsTakeback,
+      checkQuickStartRemembersTheLastGame,
+      checkAPremoveWaitsForItsTurn,
+      checkKeyboardPremoves,
+      checkPremoveSourceVisibility,
+      checkTheThreatProbeAsksTheOtherSide,
+      checkBoardSquareSemantics,
+      checkBoardDragFocus,
+      checkABlindfoldHidesThePieces,
+      checkAHintBelongsToItsPosition,
+      checkHintShortcutDoesNotRepeat,
+      checkAHintSaysWhereToLookOnlyIfItIsDrawn,
+      checkAnImportSweepRunsToTheEnd,
+      checkBlunderIsPointedOut,
+      checkGiftHandedBackIsPointedOut,
+      checkReviewReportHoldsStill,
+      checkTheReviewOfferFollowsTheGame,
+      checkImportAndReviewIsOnePress,
+      checkPinnedReviewBoardOnPhones,
+      checkCopyDiagnostics,
+      checkCoachNotes,
+      checkLichessLogin,
+      checkArchiveLinksFillTheImport,
+      checkLearnerLevelIsWeakerThanBeginner,
+      checkPracticeOwnsTheBoard,
+      checkPracticeJudgesAnotherMove,
+      checkBoardDragsLeaveNoListeners,
+      checkEngineCrashMidReviewRecovers,
+      checkReturnToDrill,
+      checkDrillHiddenHints,
+      checkDrillRevealAction,
+      checkDrillRestartKeepsItsLine,
+      checkDrillLeavesTheLineAlone,
+      checkADrillStaysInAnalysis,
+      checkAChordBelongsToTheBrowser,
+      checkTheEvaluationBarSurvivesTheWdlSwitch,
+      checkDrawModeEndsWithItsPurpose,
+      checkDrawingCancellation,
+      checkEverySquareAnswersAFinger,
+      checkATapSurvivesTheFingerThatMakesIt,
+      checkTheBoardIsNotADeadZone,
+      checkEveryControlIsFingerSized,
+      checkTheWinrateCardFollowsTheBoard,
+      checkGraphCoverage,
+      checkGraphPositionLabels,
+      checkObservedLayout,
+      checkNarrowDesktopLayout,
+      checkCompactToolbar,
+      checkShortDesktopWindow,
+      checkShortMobileWorkspace,
+      checkShortDesktopDialogs,
+      checkPortraitDialogReading,
+      checkCompactFooter,
+      checkOpeningIntelFocus,
+      checkReadingSpace,
+      checkOpeningLayout,
+      checkOpeningNumbersBelongToTheirPosition,
+      checkTheTablebaseAnswersForThisPosition,
+      checkRemoteAnalysisRetry,
+      checkTablebaseMoveReading,
+      checkFenCounterMeaning,
+      checkHeldToggleShortcuts,
+      checkImportedCounterMeaning,
+      checkOpeningRequestRetry,
+      checkPlayTabTitle,
+      checkWatchTabTitle,
+      checkPreviewEndingFeedback,
+      checkPreviewMaterial,
+      checkCaptureDescriptions,
+      checkDialogCloseRepeats,
+      checkDialogFocusHandoff,
+      checkPaletteDialogReturn,
+      checkSettingsGearToggle,
+      checkMoveEntryAvailability,
+      checkCommandMoveEntry,
+      checkBoardCanvas,
+      checkGraphEstimateGuide,
+      checkTheReviewCardNamesItsSet,
+      checkAFullLibraryStopsReadingTheFile,
+      checkABigFileIsDescribedNotShown,
+      checkADroppedPgnIsTaken,
+      checkBackClosesTheSheet,
+      checkThePromotionChooserCanBeHit,
+      checkPromotionShortcutScope,
+      checkANoticeIsSeenAndFits,
+      checkNothingIsDrawnBehindSomethingElse,
+      checkFocusCanBeSeen,
+      checkEveryControlAnswersToWhatItSays,
+      checkLabelsSurviveBigText,
+      checkADeadFetchButtonSaysWhy,
+      checkAnArchiveFetchBringsBackTheGames,
+      checkArchiveKeyboardFetch,
+      checkArchivePreferences,
+      checkTheHistoricalLibraryLoadsAGame,
+      checkAFailedLookupSaysSoPlainly,
+      checkTheLibrarySurvivesABackup,
+      checkLibraryBackupLimits,
+      checkLibraryBackupEnvelope,
+      checkLibraryBackupReading,
+      checkPartialLibraryBackup,
+      checkOneGestureSavesOneGame,
+      checkLibrarySavedCopyPresence,
+      checkLibraryEditing,
+      checkInternationalLibrarySearch,
+      checkLibraryBrowsing,
+      checkLibraryRowFocusOwnership,
+      checkLibraryStarredFilter,
+      checkLibraryMatchingExport,
+      checkLibraryKeyboardNavigation,
+      checkLibraryEmptyFocus,
+      checkViewportResizePreservesGesture,
+      checkLibrarySorting,
+      checkLibraryLockFallback,
+      checkImportDraftOwnership,
+      checkPositionSetupEnPassant,
+      checkPositionSetupKeyboard,
+      checkPositionSetupOrientation,
+      checkFenCopyPreservesDraft,
+      checkManualClipboardFallback,
+      checkLiveExportCopy,
+      checkPgnExportPreferences,
+      checkLiveShareFeedback,
+      checkTextCompositionKeys,
+      checkRevealTimersRespectDialogs,
+      checkRevealRetriesYieldToInteraction,
+      checkReviewPhaseAccessibility,
+      checkReviewExportRecovery,
+      checkReviewListFollowsPosition,
+      checkReviewFilterScroll,
+      checkDialogResizeFocus,
+      checkAutoSaveCursor,
+      checkPositionStudyNotes,
+      checkVariationExpansion,
+      checkDeepVariationNavigation,
+      checkAutosavePageLifecycle,
+      checkEmptyTabPreservesRecovery,
+      checkPostVariationNotes,
+      checkLibraryPgnEndings,
+      checkDatabaseGameBoundaries,
+      checkADatabaseIsAddedOnce,
+      checkAnExportedGameComesBack,
+      checkAnInterruptedGameComesBack,
+      checkFailedRecoveryExport,
+      checkASavedGameComesBack,
+      checkASharedLinkCarriesTheGame,
+      checkSharedLinkRecoveryPriority,
+      checkEmptyGameShares,
+      checkIllegalStartingPositions,
+      checkCastlingRightInputs,
+      checkUnavailableCastlingRepair,
+      checkSetupMetadataControls,
+      checkCounterRawFeedback,
+      checkRawCastlingControls,
+      checkRawEnPassantControls,
+      checkEmptyFenControls,
+      checkPgnDownloadRecovery,
+      checkRecoveryDownloadFallback,
+      checkLibraryDownloadRecovery,
+      checkEnPassantRightInputs,
+      checkSettingsSurviveAReload,
+      checkSettingsSayWhenTheyCannotBeKept,
+      checkHighContrastKeepsTheBoard,
+      checkDialogActionsStayOnScreen,
+      checkHiddenAnalysisPausesAndResumes,
+      checkAutomaticAnalysisIsReused,
+      checkOpeningTableStaysOutOfBoot,
+      checkCrossOriginIsolationIsRestored,
+      checkOfflineAfterOneVisitWithServerHeaders,
+      checkSafariStaysSingleThreaded,
+    ].map(entry => (Array.isArray(entry) ? entry : [entry.name, entry]))
 
-    console.log('Browser UI checks passed.')
+    const only = process.env.UI_TEST_ONLY
+    const selected = only ? selectChecks(only, focusedChecks, sequence) : shardOf(sequence, shard)
+    const failures = await runChecks(selected, session, { failFast: process.env.UI_TEST_FAIL_FAST === '1' })
+    reportChecks(selected, failures, only ? null : shard)
+    if (failures.length) {
+      const error = new Error(`${failures.length} of ${selected.length} browser checks failed`)
+      error.stack = error.message
+      throw error
+    }
+    console.log(only ? 'Focused browser UI checks passed.' : `Browser UI checks passed${shardLabel(shard)}.`)
   } finally {
-    if (browser) await browser.close().catch(() => {})
+    if (session) await session.browser.close().catch(() => {})
     // Signal the group, not just npm, so vite goes too.
     try {
       process.kill(-preview.pid, 'SIGTERM')

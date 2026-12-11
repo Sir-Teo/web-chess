@@ -438,7 +438,8 @@ async function main() {
           await page.locator('.dialog-section textarea').first().fill('1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 1/2-1/2')
           await page.getByRole('button', { name: 'Import & Analyze', exact: true }).click()
           await page.getByRole('button', { name: 'Review', exact: true }).click()
-          const depthTenSearches = () => page.evaluate(() => window.__smokeCommands.filter(command => command === 'go depth 10').length)
+          // Every review search also carries a time cap (`go depth 10 movetime …`).
+          const depthTenSearches = () => page.evaluate(() => window.__smokeCommands.filter(command => /^go depth 10(\s|$)/.test(command)).length)
           const repetitionBefore = await depthTenSearches()
           await page.getByRole('button', { name: 'Fresh review', exact: true }).click()
           await page.getByTestId('review-run-summary').filter({ hasText: 'Completed review' }).waitFor()

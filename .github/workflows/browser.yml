@@ -1,8 +1,10 @@
 name: Browser suite
 
-# The Playwright browser suite (about 30 minutes). Reports only, like ci.yml.
+# The Playwright browser suite, split across four machines, and the real
+# engine in Chromium and WebKit. Reports only, like ci.yml. Every check runs
+# and the failures are listed together, here and in the run's summary.
 # Pull requests run it when they touch what it exercises. Dispatch with
-# `only` to run named checks (the keys of `focusedChecks`).
+# `only` to run named checks: keys of `focusedChecks`, or check function names.
 on:
   pull_request:
     paths:
@@ -10,6 +12,7 @@ on:
       - 'public/**'
       - 'index.html'
       - 'scripts/test-ui-browser.cjs'
+      - 'scripts/smoke-engines-browser.cjs'
       - 'vite.config.ts'
       - 'package.json'
       - 'package-lock.json'
@@ -19,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Focused check names, comma-separated (UI_TEST_ONLY). Empty runs the whole suite.'
+        description: 'Check names, comma-separated (UI_TEST_ONLY). Empty runs the whole suite.'
         required: false
         default: ''
 
@@ -31,15 +34,22 @@ permissions:
   contents: read
 
 jobs:
-  browser:
+  suite:
+    name: Suite ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 40
+    strategy:
+      # Every shard reports, whichever fails first.
+      fail-fast: false
+      matrix:
+        # Named checks run once, not once per shard.
+        shard: ${{ fromJSON(github.event.inputs.only && '[1]' || '[1, 2, 3, 4]') }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -48,7 +58,7 @@ jobs:
         run: npm ci --no-audit
 
       # Only Chromium: the suite drives Chromium unless UI_TEST_BROWSER says
-      # otherwise, and the other two would double the install for nothing.
+      # otherwise.
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
@@ -57,13 +67,62 @@ jobs:
       - name: Run the browser suite
         env:
           UI_TEST_ONLY: ${{ github.event.inputs.only }}
+          UI_TEST_SHARD: ${{ !github.event.inputs.only && format('{0}/{1}', matrix.shard, strategy.job-total) || '' }}
         run: npm run test:ui:browser
 
       - name: Keep failure screenshots
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: browser-suite-screenshots
+          name: browser-suite-screenshots-${{ matrix.shard }}
           path: /tmp/web-chess-*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Real Stockfish, no simulated engine: a search, a review, the console and
+  # saved reviews. WebKit runs the single-threaded build Safari gets.
+  real-engine:
+    name: Real engine (Chromium, WebKit)
+    if: ${{ !github.event.inputs.only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit
+
+      - name: Install Chromium and WebKit
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Start the dev server
+        run: |
+          npm run dev -- --host 127.0.0.1 --port 4324 --strictPort > /tmp/web-chess-dev-server.log 2>&1 &
+          for attempt in $(seq 1 60); do
+            curl -fsS -o /dev/null http://127.0.0.1:4324/web-chess/ && exit 0
+            sleep 1
+          done
+          cat /tmp/web-chess-dev-server.log
+          exit 1
+
+      - name: Run the real-engine smoke
+        env:
+          SMOKE_BROWSERS: chromium,webkit
+          SMOKE_OUTPUT: /tmp/web-chess-engine-smoke
+        run: node scripts/smoke-engines-browser.cjs
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: real-engine-smoke
+          path: /tmp/web-chess-engine-smoke
           if-no-files-found: ignore
           retention-days: 14
