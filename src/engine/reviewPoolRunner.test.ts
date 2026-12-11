@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import localStockfishBuild from './localStockfishBuild.json'
 import { snapshotFromSearchLines } from './reviewPoolRunner'
+import { REVIEW_REGIME } from './reviewPool'
+import { SNAPSHOT_LINE_PLIES } from './analysis'
 
 /**
  * The reading a pooled search leaves behind.
@@ -23,6 +25,12 @@ describe('the snapshot a pooled search leaves behind', () => {
   it('takes the deepest line, not the last one seen', () => {
     const snapshot = snapshotFromSearchLines(SEARCH, 1234)
     expect(snapshot).toMatchObject({ cp: 28, depth: 16, bestMove: 'd2d4', nodes: 900000, time: 750 })
+  })
+
+  it('keeps the head of the line it took, which the review\'s why-lines cite', () => {
+    expect(snapshotFromSearchLines(SEARCH, 0)?.line).toEqual(['d2d4', 'd7d5', 'c2c4'])
+    const long = [`info depth 12 multipv 1 score mate 6 pv ${'e2e4 e7e5 '.repeat(8).trim()}`]
+    expect(snapshotFromSearchLines(long, 0)?.line).toHaveLength(SNAPSHOT_LINE_PLIES)
   })
 
   it('files itself as the review searching, so the review pipeline trusts its depth', () => {
@@ -151,24 +159,30 @@ describe('a pooled engine that gives out', () => {
     worker.emit('uciok')
     await vi.waitFor(() => expect(worker.sent).toContain('isready'))
     worker.emit('readyok')
-    await vi.waitFor(() => expect(worker.sent).toContain('go depth 16'))
+    // The table is cleared, and the engine is ready again, before every position.
+    await vi.waitFor(() => expect(worker.sent.slice(-2)).toEqual(['ucinewgame', 'isready']))
+    expect(worker.sent).not.toContain('go depth 16 movetime 10000')
+    worker.emit('readyok')
+    await vi.waitFor(() => expect(worker.sent).toContain('go depth 16 movetime 10000'))
+    expect(worker.sent).toEqual(expect.arrayContaining(['setoption name Threads value 1', 'setoption name Hash value 16']))
     for (const line of SEARCH) worker.emit(line)
     await run.done
     expect(onResult).toHaveBeenCalledWith('startpos-fen', expect.objectContaining({
       engine: { profile: 'full-single-cdn', version: localStockfishBuild.version, name: 'Stockfish Pool Identity' },
+      reviewRegime: REVIEW_REGIME,
     }))
     expect(worker.terminated).toBe(true)
   })
 
-  const runOnePosition = async () => {
+  const runOnePosition = async (onRestart?: (message: string) => void) => {
     const { runReviewPool } = await import('./reviewPoolRunner')
     const run = runReviewPool({
       targets: [{ fen: 'startpos-fen', historyMoves: [], rootFen: 'startpos-fen' }] as never,
       plan: { workers: 1, threadsPerWorker: 1, hashMbPerWorker: 16 },
-      profile: { id: 'x', name: 'x', workerPath: 'x', strength: 'lite', requiresIsolation: false, source: 'local' } as never,
+      profile: { id: 'x', name: 'Stockfish x', workerPath: 'x', strength: 'lite', requiresIsolation: false, source: 'local' } as never,
       depth: 16,
       showWdl: false,
-      callbacks: { onResult: () => {}, onProgress: () => {} },
+      callbacks: { onResult: () => {}, onProgress: () => {}, onRestart },
     })
     // One microtask turn, so `runBlock` has reached its first `await`.
     await Promise.resolve()
@@ -185,16 +199,52 @@ describe('a pooled engine that gives out', () => {
     await expect(run.done).rejects.toThrow(/wasm refused to load/)
   })
 
-  it('rejects as soon as the worker errors, not at the search timeout', async () => {
+  /**
+   * A crash mid-search gets the shared engine's treatment (B10): the engine
+   * is replaced once and the position searched again. The replacement failing
+   * too is a pattern, and has to reach `App` as quickly as the first did.
+   */
+  const bootAndCrash = async (index: number) => {
+    workers[index]!.emit('uciok')
+    await Promise.resolve()
+    workers[index]!.emit('readyok')
+    await vi.waitFor(() => expect(workers[index]!.sent.slice(-2)).toEqual(['ucinewgame', 'isready']))
+    workers[index]!.onerror?.({ message: 'RuntimeError: memory access out of bounds' })
+  }
+
+  it('replaces an engine that errors mid-search once, and stops the review if the replacement crashes too', async () => {
+    const { ReviewEngineCrashed } = await import('./reviewPoolRunner')
+    const restarts: string[] = []
+    const run = await runOnePosition(message => restarts.push(message))
+    await bootAndCrash(0)
+
+    await vi.waitFor(() => expect(workers).toHaveLength(2))
+    expect(workers[0]!.terminated).toBe(true)
+    expect(restarts).toEqual(['Stockfish x stopped while searching and was restarted. It may have run out of memory; a smaller hash size would help.'])
+    await bootAndCrash(1)
+
+    const failure = await run.done.then(() => null, (error: unknown) => error)
+    expect(failure).toBeInstanceOf(ReviewEngineCrashed)
+    expect((failure as InstanceType<typeof ReviewEngineCrashed>).raw).toMatch(/memory access out of bounds/)
+    expect(restarts).toHaveLength(1)
+    expect(workers).toHaveLength(2)
+  })
+
+  /**
+   * A replacement that will not even start is a pool that cannot run, which
+   * `App` answers by falling back, not a crash pattern.
+   */
+  it('rejects with an ordinary error when the replacement will not start', async () => {
+    const { ReviewEngineCrashed } = await import('./reviewPoolRunner')
     const run = await runOnePosition()
-    workers[0]!.emit('uciok')
-    await Promise.resolve()
-    workers[0]!.emit('readyok')
-    await Promise.resolve()
+    await bootAndCrash(0)
+    await vi.waitFor(() => expect(workers).toHaveLength(2))
+    workers[1]!.onerror?.({})
 
-    workers[0]!.onerror?.({})
-
-    await expect(run.done).rejects.toThrow(/worker error/i)
+    const failure = await run.done.then(() => null, (error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure).not.toBeInstanceOf(ReviewEngineCrashed)
+    expect(String(failure)).toMatch(/worker error/i)
   })
 
   /**

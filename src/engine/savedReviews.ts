@@ -1,5 +1,5 @@
 import type { GameNode } from '../hooks/useGameTree'
-import { isReviewEvaluationSufficient, isTerminalPositionFen, type EvalSnapshot } from './analysis'
+import { isReviewEvaluationSufficient, isTerminalPositionFen, SNAPSHOT_LINE_PLIES, type EvalSnapshot } from './analysis'
 import { decodeEvaluationEngine, encodeEvaluationEngine, evaluationEngineLabel, sameEvaluationEngine } from './evaluationSource'
 import { flattenPgnMainLine, parsePgnMoveTree } from './pgn'
 import { exportReviewPgn } from './reviewPgn'
@@ -10,7 +10,11 @@ import { extractLibraryMetadata, libraryPlayers } from './gameLibrary'
 import { withoutAppPlaceholder } from './pgnPlaceholders'
 import { matchesSearchTerms, toSearchTerms } from './searchTerms'
 
-export const MAX_SAVED_REVIEWS = 50
+/**
+ * Room for a background review of a few dozen games (`bulkReview.ts`) on
+ * top of the reviews saved by hand. A run is typically 20-40 KB.
+ */
+export const MAX_SAVED_REVIEWS = 200
 export const MAX_SAVED_REVIEW_BYTES = 512 * 1024
 export const MAX_SAVED_REVIEW_TITLE_LENGTH = 200
 const MAX_POSITIONS = 2049
@@ -83,6 +87,8 @@ export function savedReviewSummary(value: unknown): SavedReviewSummary | null {
   }
 }
 
+const UCI_MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/
+
 function readingFrom(value: unknown, settings: ReviewSettings): EvalSnapshot | null {
   if (!object(value) || typeof value.cp !== 'number' || !Number.isFinite(value.cp)) return null
   if (!sameEvaluationEngine(settings.engine, object(value.engine) ? value.engine as ReviewSettings['engine'] : undefined)
@@ -93,8 +99,16 @@ function readingFrom(value: unknown, settings: ReviewSettings): EvalSnapshot | n
     reading.mate = value.mate
   }
   if (value.bestMove !== undefined) {
-    if (typeof value.bestMove !== 'string' || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(value.bestMove)) return null
+    if (typeof value.bestMove !== 'string' || !UCI_MOVE.test(value.bestMove)) return null
     reading.bestMove = value.bestMove
+  }
+  // A line is what a why-line cites, so one that does not start with the best
+  // move, or is longer than a reading keeps, is not one this app wrote.
+  if (value.line !== undefined) {
+    if (!Array.isArray(value.line) || value.line.length < 1 || value.line.length > SNAPSHOT_LINE_PLIES
+      || !value.line.every(move => typeof move === 'string' && UCI_MOVE.test(move))
+      || value.line[0] !== reading.bestMove) return null
+    reading.line = [...value.line]
   }
   if (value.wdl !== undefined) {
     if (!object(value.wdl)) return null
@@ -107,6 +121,10 @@ function readingFrom(value: unknown, settings: ReviewSettings): EvalSnapshot | n
       if (!integer(value[key], 0, Number.MAX_SAFE_INTEGER)) return null
       reading[key] = value[key]
     }
+  }
+  if (value.reviewRegime !== undefined) {
+    if (!integer(value.reviewRegime, 1, 1000)) return null
+    reading.reviewRegime = value.reviewRegime
   }
   return reading
 }

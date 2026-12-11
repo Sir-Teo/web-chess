@@ -114,3 +114,47 @@ export function describeCaptures(pieces: string[]): string {
   if (parts.length === 1) return parts[0]
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
 }
+
+/** The side ahead on material, or null when level. */
+export function materialLeader(balance: MaterialBalance): 'w' | 'b' | null {
+  return balance.delta > 0 ? 'w' : balance.delta < 0 ? 'b' : null
+}
+
+/**
+ * What the strip says out loud, and in its tooltip: who is up, by how much,
+ * and what each side has taken. Null when the game is level.
+ */
+export function describeMaterial(balance: MaterialBalance): string | null {
+  const leader = materialLeader(balance)
+  if (!leader) return null
+  const lead = `${leader === 'w' ? 'White' : 'Black'} is up ${Math.abs(balance.delta)}.`
+  const taken = describeCaptures(balance.capturedByWhite)
+  const lost = describeCaptures(balance.capturedByBlack)
+  // A position set up from a FEN can start uneven with nothing captured, and
+  // "up 5, having taken nothing" reads as a contradiction rather than a fact
+  // about where the game began.
+  if (!taken && !lost) return lead
+  return `${lead} White has taken ${taken || 'nothing'}; Black has taken ${lost || 'nothing'}.`
+}
+
+/**
+ * The captures that do not cancel out, the way other boards draw them beside
+ * the players: after a knight was traded for a knight and White later won a
+ * pawn, White has `['p']` and Black nothing. Each list is heaviest first, in
+ * the letters of the pieces taken (Black's pieces for White, and the reverse).
+ */
+export function netCaptures(balance: MaterialBalance): { byWhite: string[]; byBlack: string[] } {
+  const less = (pieces: string[], other: string[]) => {
+    const remaining = [...other]
+    return pieces.filter(piece => {
+      const match = remaining.indexOf(piece)
+      if (match === -1) return true
+      remaining.splice(match, 1)
+      return false
+    })
+  }
+  return {
+    byWhite: less(balance.capturedByWhite, balance.capturedByBlack),
+    byBlack: less(balance.capturedByBlack, balance.capturedByWhite),
+  }
+}

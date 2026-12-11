@@ -2,6 +2,8 @@ import { detectEngineCapabilities, engineProfiles, recommendedHashMb, type Engin
 import type { AnalyzeMode } from './uci'
 import type { OpeningDatabaseSource, OpeningSpeed } from './openingExplorer'
 import { isBoardThemeId } from './boardThemes'
+import { DEFAULT_PIECE_SET_ID, isPieceSetId } from './pieceSets'
+import { readPlayerNames } from './deckSides'
 import { isTimeControlPresetId } from './chessClock'
 import { isSideChoice, type SideChoice } from './sideChoice'
 import { MAX_SIDE_PANEL_WIDTH, MIN_SIDE_PANEL_WIDTH } from './panelSizing'
@@ -31,6 +33,13 @@ export function isThemePreference(value: unknown): value is ThemePreference {
   return typeof value === 'string' && THEME_PREFERENCE_IDS.includes(value as ThemePreference)
 }
 
+/**
+ * The browser's own colour for each theme: the title bar and task switcher
+ * on a phone. index.html sets it before the first paint as well, from the
+ * same values (`themeBootstrap.test.ts`).
+ */
+export const THEME_COLORS: Record<ResolvedTheme, string> = { dark: '#0d1117', light: '#f3f4f6' }
+
 /** The theme to draw, given the preference and what the OS asked for. */
 export function resolveTheme(preference: ThemePreference, systemPrefersLight: boolean): ResolvedTheme {
   if (preference === 'system') return systemPrefersLight ? 'light' : 'dark'
@@ -39,6 +48,12 @@ export function resolveTheme(preference: ThemePreference, systemPrefersLight: bo
 
 export const ANALYZE_PRESET_IDS: AnalyzePresetId[] = ['blunder-check', 'game-review', 'deep-candidate', 'mate-hunt']
 export const OPENING_RATING_PRESET_IDS: OpeningRatingPresetId[] = ['all', 'club', 'advanced']
+/** The opening explorer's rating bands: what each preset asks Lichess for. */
+export const OPENING_RATING_PRESETS: Array<{ id: OpeningRatingPresetId; label: string; ratings: number[] }> = [
+  { id: 'all', label: 'All ratings', ratings: [] },
+  { id: 'club', label: '1600-2200', ratings: [1600, 1800, 2000, 2200] },
+  { id: 'advanced', label: '2000+', ratings: [2000, 2200, 2500] },
+]
 
 export const ANALYZE_MODE_IDS: AnalyzeMode[] = ['quick', 'deep', 'infinite', 'mate', 'review']
 
@@ -99,6 +114,10 @@ export type PersistedAppSettings = {
   autoFlipBoard: boolean
   timeControlId: string
   boardThemeId: string
+  /** One of `PIECE_SETS`; the standard set unless the reader picked another. */
+  pieceSetId: string
+  /** The names the reader plays under, newest first: whose mistakes a review puts in the deck. */
+  playerNames: string[]
   theme: ThemePreference
   /**
    * The last game asked for: its difficulty and side. With the time control
@@ -157,7 +176,11 @@ export const DEFAULT_PERSISTED_SETTINGS: PersistedAppSettings = {
   autoFlipBoard: false,
   timeControlId: 'unlimited',
   boardThemeId: 'classic',
-  theme: 'dark',
+  pieceSetId: DEFAULT_PIECE_SET_ID,
+  playerNames: [],
+  // What the reader's device already asked for. Dark was the default, which
+  // put a dark app in front of everyone whose system is light.
+  theme: 'system',
   lastDifficulty: 4,
   lastSideChoice: 'white',
   leftPanelWidth: 320,
@@ -362,6 +385,8 @@ export function loadPersistedSettings(): PersistedAppSettings {
       boardThemeId: isBoardThemeId(parsed.boardThemeId)
         ? parsed.boardThemeId
         : DEFAULT_PERSISTED_SETTINGS.boardThemeId,
+      pieceSetId: isPieceSetId(parsed.pieceSetId) ? parsed.pieceSetId : DEFAULT_PERSISTED_SETTINGS.pieceSetId,
+      playerNames: readPlayerNames(parsed.playerNames),
       theme: isThemePreference(parsed.theme) ? parsed.theme : DEFAULT_PERSISTED_SETTINGS.theme,
       lastDifficulty: normalizeInteger(parsed.lastDifficulty, 0, 8, DEFAULT_PERSISTED_SETTINGS.lastDifficulty) as PersistedAppSettings['lastDifficulty'],
       lastSideChoice: isSideChoice(parsed.lastSideChoice) ? parsed.lastSideChoice : DEFAULT_PERSISTED_SETTINGS.lastSideChoice,

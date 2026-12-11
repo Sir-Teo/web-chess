@@ -21,9 +21,20 @@ export type EngineCapabilities = {
   hardwareConcurrency: number
   deviceMemoryGb?: number
   isMobile: boolean
+  /** Safari, or any browser on iPhone and iPad: see {@link APPLE_WEBKIT_USER_AGENT}. */
+  appleWebKit?: boolean
+}
+
+
+/** Whether this device may run a threaded engine at all. */
+export function canRunThreads(capabilities: EngineCapabilities): boolean {
+  return capabilities.sharedArrayBuffer && capabilities.crossOriginIsolated && !capabilities.appleWebKit
 }
 
 import localStockfishBuild from './localStockfishBuild.json'
+import { APPLE_WEBKIT_USER_AGENT } from './appleWebKit'
+
+export { APPLE_WEBKIT_USER_AGENT }
 
 const baseUrl = import.meta.env.BASE_URL
 
@@ -87,6 +98,7 @@ export function detectEngineCapabilities(): EngineCapabilities {
     hardwareConcurrency: globalNavigator.hardwareConcurrency || 1,
     deviceMemoryGb: globalNavigator.deviceMemory,
     isMobile: /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent),
+    appleWebKit: APPLE_WEBKIT_USER_AGENT.test(userAgent),
   }
 }
 
@@ -141,7 +153,7 @@ export function recommendedMultiPv(capabilities: EngineCapabilities): number {
 
 export function recommendedThreadCount(profile: EngineProfile, capabilities: EngineCapabilities): number {
   if (!profile.requiresIsolation) return 1
-  if (!capabilities.sharedArrayBuffer || !capabilities.crossOriginIsolated) return 1
+  if (!canRunThreads(capabilities)) return 1
   if (capabilities.isMobile) return 1
 
   const usableCores = Math.max(1, Math.floor(capabilities.hardwareConcurrency || 1))
@@ -159,7 +171,7 @@ export function recommendedThreadCount(profile: EngineProfile, capabilities: Eng
 }
 
 export function pickAutoProfile(capabilities: EngineCapabilities): EngineProfile {
-  const canUseThreads = capabilities.sharedArrayBuffer && capabilities.crossOriginIsolated
+  const canUseThreads = canRunThreads(capabilities)
   const lowMemory = typeof capabilities.deviceMemoryGb === 'number' && capabilities.deviceMemoryGb <= 4
   const lowCpu = capabilities.hardwareConcurrency <= 2
 
@@ -187,7 +199,7 @@ export function profileById(id: Exclude<EngineProfileId, 'auto'>): EngineProfile
 
 export function resolveProfile(selected: EngineProfileId, capabilities: EngineCapabilities): EngineProfile {
   const profile = selected === 'auto' ? pickAutoProfile(capabilities) : profileById(selected)
-  if (profile.requiresIsolation && !(capabilities.sharedArrayBuffer && capabilities.crossOriginIsolated)) {
+  if (profile.requiresIsolation && !canRunThreads(capabilities)) {
     return profileById('lite-single-local')
   }
   return profile

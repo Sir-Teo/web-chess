@@ -14,7 +14,9 @@ import {
     LEARNER_DEPTH,
     pickVarietyMove,
     pickExactTablebaseMove,
+    readingForPlayedMove,
 } from './useAiPlayer'
+import { judgeMoveBetweenSearches } from '../engine/playMode'
 import { profileById, recommendedThreadCount } from '../engine/profiles'
 
 afterEach(() => {
@@ -170,6 +172,42 @@ describe('AI beginner move variety', () => {
         expect(aiMultiPv(2)).toBe(4)
         expect(aiMultiPv(3)).toBe(1)
         expect(aiMultiPv(8)).toBe(1)
+    })
+})
+
+describe('what the opponent thinks of the move it played', () => {
+    const lines = [
+        { multipv: 1, cp: 30, move: 'e2e4' },
+        { multipv: 2, cp: -150, move: 'g1f3' },
+        { multipv: 3, mate: -4, move: 'f2f3' },
+    ]
+
+    it('reads the line of the move it played, not its best line', () => {
+        expect(readingForPlayedMove(lines, 'g1f3')).toEqual({ cp: -150, mate: undefined })
+        expect(readingForPlayedMove(lines, 'f2f3')).toEqual({ cp: undefined, mate: -4 })
+        expect(readingForPlayedMove(lines, 'e2e4')).toEqual({ cp: 30, mate: undefined })
+    })
+
+    it('falls back to the best line when the move played has none, and to nothing without lines', () => {
+        expect(readingForPlayedMove(lines, 'a2a3')).toEqual({ cp: 30, mate: undefined })
+        expect(readingForPlayedMove(lines, null)).toEqual({ cp: 30, mate: undefined })
+        expect(readingForPlayedMove([], 'e2e4')).toBeNull()
+    })
+
+    // Learner plays Nf3 at -1.50 when e4 kept +0.30. The human is then 1.50
+    // up; a reply that hands it all back and more (the engine reads +2.00
+    // after it) is a blunder of 3.50, not a mistake of 1.70.
+    it('lets the Coach see a gift handed straight back', () => {
+        const fen = 'irrelevant'
+        const after = { fen, cp: 200 }
+        const fromBest = judgeMoveBetweenSearches({ fen, cp: 30 }, after)
+        const fromPlayed = judgeMoveBetweenSearches({ fen, ...readingForPlayedMove(lines, 'g1f3') }, after)
+        expect(fromBest).toMatchObject({ quality: 'mistake', deltaCp: -170 })
+        expect(fromPlayed).toMatchObject({ quality: 'blunder', deltaCp: -350 })
+        // A gift handed back exactly is the level the engine's best line held.
+        expect(judgeMoveBetweenSearches({ fen, ...readingForPlayedMove(lines, 'g1f3') }, { fen, cp: 30 }))
+            .toMatchObject({ quality: 'mistake' })
+        expect(judgeMoveBetweenSearches({ fen, cp: 30 }, { fen, cp: 30 })).toBeNull()
     })
 })
 

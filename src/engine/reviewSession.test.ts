@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createReviewSession, recordReviewResult, snapshotReviewSession, type ReviewSettings } from './reviewSession'
 import { planBatchReview } from './batchReview'
 import { buildReviewRows, summarizeAccuracy, type EvalSnapshot } from './analysis'
+import { REVIEW_REGIME } from './reviewPool'
 
 const game = new Chess()
 const nodes = [{ id: 'root', fen: game.fen(), uci: '' }]
@@ -14,7 +15,7 @@ const root = nodes[0].fen
 const full = { profile: 'full-single-cdn', version: '18.0.7', name: 'Stockfish 18' }
 const lite = { ...full, profile: 'lite-single-local', name: 'Stockfish 18 Lite' }
 const settings: ReviewSettings = { engine: full, depth: 16, hashMb: 64, showWdl: true }
-const reading = (over: Partial<EvalSnapshot> = {}): EvalSnapshot => ({ cp: 0, depth: 16, purpose: 'batch-review', engine: full, ...over })
+const reading = (over: Partial<EvalSnapshot> = {}): EvalSnapshot => ({ cp: 0, depth: 16, purpose: 'batch-review', engine: full, reviewRegime: REVIEW_REGIME, ...over })
 
 describe('a review owns the readings it grades', () => {
   it('retains a completed shallow search without grading its moves, including book moves', () => {

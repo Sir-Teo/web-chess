@@ -839,3 +839,34 @@ describe('multipart library backups', () => {
     expect(parts.flatMap(part => gamesIn(part))).toEqual(games)
   })
 })
+
+describe('the mistake deck in a library backup', () => {
+  const deck = { cards: [{ id: 'x|e2e4', note: 'checked by the deck, not here' }], days: ['2026-12-01'], removed: [] }
+
+  it('rides in the last part, and reading it hands it over unread', () => {
+    const games = [createLibraryGame('One', PGN, 1, 'g1')]
+    const parts = createLibraryBackupParts(games, deck)
+    expect(parts).toHaveLength(1)
+    const read = readLibraryBackup(parts[0]!)
+    expect(read).toMatchObject({ ok: true, games, deck })
+  })
+
+  it('takes a part of its own when the last part has no room, which restores with no games', () => {
+    const pgn = '1. e4 { ' + 'a'.repeat(480_000) + ' } *'
+    const games = Array.from({ length: 16 }, (_, i) => createLibraryGame(`Game ${i}`, pgn, 1, `g${i}`))
+    const big = { cards: Array.from({ length: 1 }, () => ({ padding: 'p'.repeat(600_000) })), days: [], removed: [] }
+    const parts = createLibraryBackupParts(games, big)
+    expect(parts.every(part => part.length <= MAX_LIBRARY_BACKUP_LENGTH)).toBe(true)
+    const last = readLibraryBackup(parts.at(-1)!)
+    expect(last).toMatchObject({ ok: true, games: [], deck: big })
+    expect(parts.slice(0, -1).flatMap(part => gamesIn(part))).toEqual(games)
+  })
+
+  it('reads an empty library with a deck as a backup, and one without as before', () => {
+    expect(readLibraryBackup(createLibraryBackupParts([], deck)[0]!)).toMatchObject({ ok: true, games: [], deck })
+    expect(readLibraryBackup(createLibraryBackupParts([])[0]!)).toEqual({ ok: true, games: [], skippedEntries: 0 })
+    // A deck that is not an object is not a deck.
+    const odd = JSON.stringify({ format: 'web-chess-library', version: 1, games: [], deck: [1, 2] })
+    expect(readLibraryBackup(odd)).toEqual({ ok: true, games: [], skippedEntries: 0 })
+  })
+})

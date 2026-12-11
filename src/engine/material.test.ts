@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Chess } from 'chess.js'
-import { describeCaptures, materialAdvantageLabel, materialBalance } from './material'
+import { describeCaptures, describeMaterial, materialAdvantageLabel, materialBalance, materialLeader, netCaptures } from './material'
 
 const START = new Chess().fen()
 
@@ -152,5 +152,52 @@ describe('saying what was taken out loud', () => {
 
   it('joins several kinds heaviest first', () => {
     expect(describeCaptures(['p', 'r', 'p', 'n'])).toBe('a rook, a knight and two pawns')
+  })
+})
+
+describe('the sentence behind the count', () => {
+  const balance = (delta: number, capturedByWhite: string[], capturedByBlack: string[]) => ({ delta, capturedByWhite, capturedByBlack })
+
+  it('says nothing when the game is level', () => {
+    expect(materialLeader(balance(0, ['n'], ['b']))).toBeNull()
+    expect(describeMaterial(balance(0, ['n'], ['b']))).toBeNull()
+  })
+
+  it('names the side ahead and what each side took', () => {
+    expect(materialLeader(balance(-2, ['p'], ['n']))).toBe('b')
+    expect(describeMaterial(balance(1, ['p', 'p'], ['p'])))
+      .toBe('White is up 1. White has taken two pawns; Black has taken a pawn.')
+    expect(describeMaterial(balance(-3, [], ['n'])))
+      .toBe('Black is up 3. White has taken nothing; Black has taken a knight.')
+  })
+
+  it('does not claim captures for a position that began uneven', () => {
+    expect(describeMaterial(balance(5, [], []))).toBe('White is up 5.')
+  })
+})
+
+describe('the pieces drawn beside the count', () => {
+  const balance = (capturedByWhite: string[], capturedByBlack: string[]) => ({ delta: 0, capturedByWhite, capturedByBlack })
+
+  it('cancels out what was traded', () => {
+    expect(netCaptures(balance(['n', 'p', 'p'], ['n', 'p']))).toEqual({ byWhite: ['p'], byBlack: [] })
+  })
+
+  it('keeps both sides of an uneven trade, heaviest first', () => {
+    expect(netCaptures(balance(['r', 'p'], ['b', 'n', 'p']))).toEqual({ byWhite: ['r'], byBlack: ['b', 'n'] })
+  })
+
+  it('draws nothing after a clean trade or before any capture', () => {
+    expect(netCaptures(balance(['q'], ['q']))).toEqual({ byWhite: [], byBlack: [] })
+    expect(netCaptures(balance([], []))).toEqual({ byWhite: [], byBlack: [] })
+  })
+
+  it('follows the real line, so a game after captures draws them', () => {
+    const moves = ['e4', 'd5', 'exd5', 'Nf6', 'Bb5+', 'c6', 'dxc6', 'Nxc6']
+    const game = new Chess()
+    const played = moves.map(move => game.move(move))
+    const material = materialBalance(START, game.fen(), played)
+    expect(netCaptures(material)).toEqual({ byWhite: ['p'], byBlack: [] })
+    expect(describeMaterial(material)).toBe('White is up 1. White has taken two pawns; Black has taken a pawn.')
   })
 })

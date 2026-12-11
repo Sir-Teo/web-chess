@@ -7,6 +7,9 @@ import { describeClockTime, formatClockTime } from '../engine/chessClock'
 import { scrollWithinContainer } from './scrollWithinContainer'
 import { COACH_NOTE_LABELS, type CoachNote } from '../engine/coachNotes'
 
+/** A comma for a screen reader, between the parts of a row's name. */
+const PAUSE = <span className="visually-hidden">, </span>
+
 type ReviewMoveListProps = {
   rows: ReviewRow[]
   nodes: GameNode[]
@@ -56,42 +59,47 @@ export const ReviewMoveList = memo(function ReviewMoveList({ rows, nodes, curren
         // by nothing in the evaluation.
         const clockLabel = typeof node?.clockMs === 'number' ? formatClockTime(node.clockMs) : null
         const coachNote = coachNotes?.get(row.ply)
-        const ariaDetails = [
-          qualityLabel,
-          coachNote ? COACH_NOTE_LABELS[coachNote] : null,
-          impactLabel,
-          confidenceLabel,
-          visibleBestMoveHint,
-          clockLabel ? `${describeClockTime(node!.clockMs!)} left` : null,
-        ].filter(Boolean).join(', ')
 
         return (
           <li key={`${row.ply}-${row.uci}`} className={`quality-${row.quality}`}>
+            {/* Named by what it shows, in the order a listener wants it:
+                the move, its grade, what it cost, how deep it was read, the
+                better move and the clock. The grid places every part, so
+                this order is not the layout's. The pauses and the verb are
+                heard only; the clock is heard in words. */}
             <button
               type="button"
               className={`review-move-row ${showEngineDetail ? '' : 'compact'} ${isCurrentReviewMove ? 'active' : ''}`}
               disabled={!node}
               aria-current={isCurrentReviewMove ? 'true' : undefined}
-              aria-label={`Go to ${movePrefix} ${row.san}: ${ariaDetails}`}
               onClick={() => {
                 if (node) onSelectNode(node)
               }}
             >
-              <span className="move-index">{movePrefix}</span>
+              <span className="visually-hidden">Go to </span>
+              <span className="move-index">{movePrefix}</span>{' '}
               <strong>{row.san}</strong>
-              {showEngineDetail && <span className="move-uci">{row.uci}</span>}
-              <span className="move-best">{visibleBestMoveHint ?? ''}</span>
-              <span className="move-impact">{impactLabel}</span>
-              {clockLabel && <span className="move-clock" aria-hidden="true">{clockLabel}</span>}
-              {showEngineDetail && (
-                <span className={`move-confidence confidence-${row.confidence}`}>
-                  {confidenceLabel}
-                </span>
-              )}
+              {showEngineDetail && <span className="move-uci" aria-hidden="true">{row.uci}</span>}
+              {PAUSE}
               <span className="move-quality">
                 {qualityLabel}
-                {coachNote && <span className={`coach-note coach-note-${coachNote}`}>{COACH_NOTE_LABELS[coachNote]}</span>}
+                {coachNote && <>{PAUSE}<span className={`coach-note coach-note-${coachNote}`}>{COACH_NOTE_LABELS[coachNote]}</span></>}
               </span>
+              {PAUSE}
+              <span className="move-impact">{impactLabel}</span>
+              {PAUSE}
+              <span className={showEngineDetail ? `move-confidence confidence-${row.confidence}` : 'visually-hidden'}>
+                {confidenceLabel}
+              </span>
+              {visibleBestMoveHint && PAUSE}
+              <span className="move-best">{visibleBestMoveHint ?? ''}</span>
+              {clockLabel && (
+                <>
+                  {PAUSE}
+                  <span className="move-clock" aria-hidden="true">{clockLabel}</span>
+                  <span className="visually-hidden">{describeClockTime(node!.clockMs!)} left</span>
+                </>
+              )}
             </button>
           </li>
         )

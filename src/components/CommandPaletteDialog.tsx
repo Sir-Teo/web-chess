@@ -130,7 +130,21 @@ export function CommandPaletteDialog({ open, commands, onClose }: Props) {
                             : `${ranked.length} command${ranked.length === 1 ? '' : 's'}`}
                     </p>
 
-                    <ul className="command-palette-list" id={`${titleId}-list`} role="listbox" aria-labelledby={titleId} ref={listRef}>
+                    {/*
+                      * Options, not buttons: an option's content is
+                      * presentational, so a button inside one is a Tab stop
+                      * a screen reader cannot name. Focus stays in the search
+                      * field, as in any combobox; a click or tap runs a row,
+                      * and pressing on one does not take focus from the field.
+                      */}
+                    <ul
+                        className="command-palette-list"
+                        id={`${titleId}-list`}
+                        role="listbox"
+                        aria-labelledby={titleId}
+                        ref={listRef}
+                        onMouseDown={event => event.preventDefault()}
+                    >
                         {ranked.map((command, index) => (
                             <li
                                 key={command.id}
@@ -141,21 +155,21 @@ export function CommandPaletteDialog({ open, commands, onClose }: Props) {
                                 data-active={index === activeIndex}
                                 data-command-id={command.id}
                                 className="command-palette-row"
+                                onMouseEnter={() => setActiveIndex(index)}
+                                onClick={() => runCommand(command)}
                             >
-                                <button
-                                    type="button"
-                                    className="command-palette-button"
-                                    disabled={command.disabled}
-                                    onFocus={() => setActiveIndex(index)}
-                                    onMouseEnter={() => setActiveIndex(index)}
-                                    onClick={() => runCommand(command)}
-                                >
+                                {/* The spaces keep the words apart for a screen reader; the
+                                    row is a grid, which lays out no whitespace between items. */}
+                                <div className="command-palette-button">
                                     <span className="command-palette-label">{command.label}</span>
                                     {command.hint && (
-                                        <span className="command-palette-hint" title={command.hint}>{command.hint}</span>
+                                        <>
+                                            {' '}
+                                            <span className="command-palette-hint" title={command.hint}>{command.hint}</span>
+                                        </>
                                     )}
-                                    {command.shortcut && <kbd className="command-palette-key">{command.shortcut}</kbd>}
-                                </button>
+                                    {command.shortcut && <>{' '}<kbd className="command-palette-key">{command.shortcut}</kbd></>}
+                                </div>
                             </li>
                         ))}
                     </ul>

@@ -2,6 +2,10 @@ import { Component, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
+import { loadPieceArt, pieceArtNow } from './components/pieceArt'
+import { analyzeTabChunk, firstScreenShowsAnalyzeTab } from './components/analyzeTabChunk'
+import { loadPersistedSettings } from './engine/appSettings'
+import { parseFenShareHash } from './engine/shareLink'
 import { ANALYSIS_SETTINGS_STORAGE_KEY } from './storageKeys'
 
 type ErrorBoundaryState = {
@@ -50,8 +54,48 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
   }
 }
 
-createRoot(document.getElementById('root')!).render(
-  <AppErrorBoundary>
-    <App />
-  </AppErrorBoundary>,
-)
+/**
+ * How long the first render waits for a part of the first screen that loads
+ * on its own: a chosen piece set, or the Analyze tab. Both are small chunks
+ * the service worker keeps, so this is a few milliseconds on any visit after
+ * the first; past this, the app starts without them and they arrive after
+ * (the standard pieces, then the chosen set; a line saying the tab is on its
+ * way, then the tab).
+ */
+const FIRST_SCREEN_WAIT_MS = 1500
+
+/**
+ * Null when nothing need be waited for: the standard set, which is part of
+ * the board, or a set already in memory.
+ */
+function chosenPieceSetLoading(): Promise<unknown> | null {
+  const id = loadPersistedSettings().pieceSetId
+  if (pieceArtNow(id) !== undefined) return null
+  return loadPieceArt(id)
+}
+
+/** The Analyze tab, when the first screen shows it. */
+function analyzeTabLoading(): Promise<unknown> | null {
+  const sharesAPosition = parseFenShareHash(window.location.hash) !== null
+  return firstScreenShowsAnalyzeTab(loadPersistedSettings(), sharesAPosition) ? analyzeTabChunk.load() : null
+}
+
+function renderApp() {
+  createRoot(document.getElementById('root')!).render(
+    <AppErrorBoundary>
+      <App />
+    </AppErrorBoundary>,
+  )
+}
+
+// A reader who chose another set should not see the standard pieces first,
+// nor one who works in Analysis a line saying the tab is loading.
+const firstScreenLoading = [chosenPieceSetLoading(), analyzeTabLoading()].filter(wait => wait !== null)
+if (firstScreenLoading.length) {
+  void Promise.race([
+    Promise.allSettled(firstScreenLoading),
+    new Promise(resolve => window.setTimeout(resolve, FIRST_SCREEN_WAIT_MS)),
+  ]).then(renderApp)
+} else {
+  renderApp()
+}

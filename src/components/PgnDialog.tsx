@@ -86,6 +86,12 @@ type PgnDialogProps = {
      * more than one game, which is what it always did.
      */
     onImportManyToLibrary?: (pgns: string[]) => ImportResult & { note?: string }
+    /**
+     * Review every game in the box in the background. Fetched games carry
+     * the site and username they came from, so the review knows whose moves
+     * are the reader's; pasted ones do not.
+     */
+    onReviewMany?: (games: { pgns: string[]; source: ArchiveSource | 'pasted'; username?: string }) => void
     /** A PGN dragged onto the window, to be read as though it had been picked. */
     droppedFile?: File | null
     /** Called once that file has been taken, so the same drop is not read twice. */
@@ -140,9 +146,11 @@ const SETUP_CASTLING_OPTIONS: Array<{ right: SetupCastlingRight; label: string; 
     { right: 'q', label: 'Black queenside', short: 'q' },
 ]
 
-export function PgnDialog({ open, initialTab = 'import', initialArchive = null, onClose, onImport, onLoadFen, currentFen, mainLineNodes, gameNodes, evaluations, pgnHeaders, openingName, onImportManyToLibrary, droppedFile, onDroppedFileTaken }: PgnDialogProps) {
+export function PgnDialog({ open, initialTab = 'import', initialArchive = null, onClose, onImport, onLoadFen, currentFen, mainLineNodes, gameNodes, evaluations, pgnHeaders, openingName, onImportManyToLibrary, onReviewMany, droppedFile, onDroppedFileTaken }: PgnDialogProps) {
     const [tab, setTab] = useState<'import' | 'fen' | 'export'>(initialTab)
     const [importText, setImportText] = useState('')
+    /** The text the last fetch put in the box, and whose games they are, while the box still holds it. */
+    const [fetchedArchive, setFetchedArchive] = useState<{ text: string; source: ArchiveSource; username: string } | null>(null)
     const [fenText, setFenText] = useState(currentFen)
     const [error, setError] = useState<string | null>(null)
     const [status, setStatus] = useState<string | null>(null)
@@ -293,6 +301,7 @@ export function PgnDialog({ open, initialTab = 'import', initialArchive = null, 
                 return
             }
             setImportText(text)
+            setFetchedArchive({ text, source: archiveSource, username })
             setImportFileName(`${username} · ${archiveSourceInfo.label}`)
             const preferences = archivePreferencesAfterFetch(archivePreferencesRef.current, archiveSource, username, archiveGameCount)
             archivePreferencesRef.current = preferences
@@ -332,35 +341,6 @@ export function PgnDialog({ open, initialTab = 'import', initialArchive = null, 
      * work starts, rather than seconds of frozen screen with a button that
      * looks unpressed.
      */
-    const handleImportDatabase = async () => {
-        /*
-         * The guard is a ref because `databaseBusy` is state, and state is not
-         * readable in the tick it is set; without it, each extra click in that
-         * tick imports the whole file again.
-         *
-         * The two frames below widen that window: the button cannot disable
-         * until React renders the label they wait for, and a reader presses
-         * again *because* the screen has not moved yet.
-         */
-        if (!databaseGames || !onImportManyToLibrary || databaseBusyRef.current) return
-        databaseBusyRef.current = true
-        setDatabaseBusy(true)
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-        try {
-            const result = onImportManyToLibrary(databaseGames)
-            if (!result.ok) {
-                setError(result.error ?? 'Those games could not be added.')
-                return
-            }
-            setError(null)
-            setStatus(result.note ?? `Added ${databaseGames.length} games to the library.`)
-            setImportText('')
-            setImportFileName(null)
-        } finally {
-            databaseBusyRef.current = false
-            setDatabaseBusy(false)
-        }
-    }
 
     const handlePickImportFile = () => {
         cancelPendingImport()
@@ -586,6 +566,36 @@ export function PgnDialog({ open, initialTab = 'import', initialArchive = null, 
     const databaseImportHint = databaseGames && databaseGames.length > 1 ? PGN_MULTIPLE_GAMES_ERROR : null
     const importTextError = (error === databaseImportHint ? null : error)
         ?? (databaseImportHint ? null : importContentError)
+
+    const handleImportDatabase = async () => {
+        /*
+         * The guard is a ref because `databaseBusy` is state, and state is not
+         * readable in the tick it is set; without it, each extra click in that
+         * tick imports the whole file again.
+         *
+         * The two frames below widen that window: the button cannot disable
+         * until React renders the label they wait for, and a reader presses
+         * again *because* the screen has not moved yet.
+         */
+        if (!databaseGames || !onImportManyToLibrary || databaseBusyRef.current) return
+        databaseBusyRef.current = true
+        setDatabaseBusy(true)
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        try {
+            const result = onImportManyToLibrary(databaseGames)
+            if (!result.ok) {
+                setError(result.error ?? 'Those games could not be added.')
+                return
+            }
+            setError(null)
+            setStatus(result.note ?? `Added ${databaseGames.length} games to the library.`)
+            setImportText('')
+            setImportFileName(null)
+        } finally {
+            databaseBusyRef.current = false
+            setDatabaseBusy(false)
+        }
+    }
 
     const handleLoadFen = () => {
         if (fenValidationError) {
@@ -959,6 +969,21 @@ export function PgnDialog({ open, initialTab = 'import', initialArchive = null, 
                                             ? 'Adding…'
                                             : `Add ${databaseGames.length.toLocaleString()} games to the library`}
                                     </button>
+                                    {/* The background list takes as many games as one fetch brings back (`MAX_BULK_GAMES`): the first ones. */}
+                                    {onReviewMany && (
+                                        <button
+                                            type="button"
+                                            className="btn-cancel"
+                                            onClick={() => onReviewMany(fetchedArchive?.text === importText
+                                                ? { pgns: databaseGames, source: fetchedArchive.source, username: fetchedArchive.username }
+                                                : { pgns: databaseGames, source: 'pasted' })}
+                                            disabled={databaseBusy || readingFile}
+                                        >
+                                            {databaseGames.length > MAX_ARCHIVE_GAMES
+                                                ? `Review the first ${MAX_ARCHIVE_GAMES} games`
+                                                : `Review all ${databaseGames.length.toLocaleString()} games`}
+                                        </button>
+                                    )}
                                 </div>
                             )}
                             {status && <p className="pgn-import-status" role="status">{status}</p>}

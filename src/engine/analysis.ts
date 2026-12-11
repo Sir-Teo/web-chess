@@ -17,6 +17,12 @@ export type EvalSnapshot = {
    */
   scoreBound?: 'upperbound' | 'lowerbound'
   bestMove?: string
+  /**
+   * The start of the engine's principal variation, as UCI; its first move is
+   * `bestMove`. At most `SNAPSHOT_LINE_PLIES`. What a review's why-lines cite
+   * (`whyLines.ts`), so a reading made before it was kept simply cites less.
+   */
+  line?: string[]
   wdl?: { w: number; d: number; l: number }
   depth?: number
   nodes?: number
@@ -26,6 +32,13 @@ export type EvalSnapshot = {
   mode?: AnalyzeMode
   purpose?: AnalyzePurpose
   searchedAt?: number
+  /**
+   * Set on a review search made the reproducible way: one thread, a table of
+   * fixed size cleared first (see `reviewPool.ts`). Only these are reused by
+   * a review. The number names the way, so a later change to it cannot pass
+   * off an older reading as one of its own.
+   */
+  reviewRegime?: number
 }
 
 /**
@@ -59,6 +72,12 @@ export type ReviewRow = {
    * what the volatility weighting in `accuracyAggregate` reads.
    */
   winPercentBefore?: number
+  /**
+   * The mover's winning chances after they played, as measured. Not always
+   * `winPercentBefore - winPercentLoss`: a played best move's loss is set to
+   * zero whatever the two searches said. Coach view's Brilliant reads it.
+   */
+  winPercentAfter?: number
   /** Read from the position before the move, so it survives an unevaluated row. */
   phase: GamePhase
   evalDepth?: number
@@ -546,6 +565,18 @@ export function terminalSnapshotForFen(fen: string): EvalSnapshot | null {
  *
  * Returns null when the line carries no usable score.
  */
+/**
+ * How much of a principal variation a reading keeps: enough for a mate in five
+ * and for the two or three plies a refutation needs, and about 40 bytes a
+ * position, which a saved review of 500 positions carries for 20 KB.
+ */
+export const SNAPSHOT_LINE_PLIES = 9
+
+/** The head of a principal variation, as a reading keeps it; undefined for an empty one. */
+export function snapshotLine(pv: readonly string[] | undefined): string[] | undefined {
+  return pv?.length ? pv.slice(0, SNAPSHOT_LINE_PLIES) : undefined
+}
+
 export function engineLineToSnapshot(
   line: EngineLine | undefined,
   fallbackFen: string,
@@ -565,6 +596,7 @@ export function engineLineToSnapshot(
       mate: line.mate,
       scoreBound: line.scoreBound,
       bestMove: line.pv[0],
+      line: snapshotLine(line.pv),
       wdl: line.wdl,
       depth: line.depth,
       nodes: line.nodes,
@@ -784,7 +816,8 @@ export function buildReviewRows(
     // Both readings are from the mover's point of view, so the drop in winning
     // chances is what that player actually gave up.
     const winPercentBefore = winPercentFromCp(before)
-    const measuredWinPercentLoss = Math.max(0, winPercentBefore - winPercentFromCp(-after))
+    const winPercentAfter = winPercentFromCp(-after)
+    const measuredWinPercentLoss = Math.max(0, winPercentBefore - winPercentAfter)
     // The engine's own choice cannot have cost anything, by its own account.
     // The two readings that grade a move come from two separate searches, and
     // at a fixed depth they disagree by a few dozen centipawns as a matter of
@@ -816,6 +849,7 @@ export function buildReviewRows(
       deltaCp,
       winPercentLoss,
       winPercentBefore,
+      winPercentAfter,
       evalDepth,
       confidence,
       quality: labelled(index, shallow ? 'pending' : playedBest ? 'best' : qualityForMove(deltaCp, winPercentLoss)),

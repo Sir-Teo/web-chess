@@ -1,5 +1,8 @@
 name: Deploy static content to Pages
 
+# Verify, then deploy exactly the build that passed, then check the live site
+# serves it. A red verify deploys nothing; a deploy that does not reach the
+# site turns the run red instead of going unnoticed.
 on:
   push:
     branches: ["main"]
@@ -7,39 +10,60 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
+# One deploy at a time; a push made while one runs waits for it.
 concurrency:
   group: "pages"
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    timeout-minutes: 25
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          # Node 20 reached end of life on 2026-04-30.
           node-version: 24
           cache: "npm"
       - name: Install dependencies
         run: npm ci --no-audit
-      - name: Build site
-        run: npx vite build
+      # typecheck -> lint -> unit tests -> `npm run build` (tsc, then vite)
+      # -> size budget. dist/ is the build it checked.
+      - name: Verify and build
+        run: npm run verify
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: "./dist"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
+
+  live-site:
+    needs: deploy
+    # What live-site.yml asks for; a called workflow gets no more than this.
+    permissions:
+      contents: read
+      pages: read
+    uses: ./.github/workflows/live-site.yml
+    with:
+      url: ${{ needs.deploy.outputs.page_url }}

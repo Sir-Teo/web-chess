@@ -1,0 +1,169 @@
+/* ── The mistake deck ─────────────────────────────────
+   One card at a time: the prompt, the card's own board, a field to type the
+   move, and a line saying how the last try went. */
+.deck-dialog {
+    --deck-move-highlight: color-mix(in srgb, var(--accent) 38%, transparent);
+    max-width: 440px;
+}
+
+.deck-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+}
+
+.deck-progress {
+    margin: 0;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.deck-dialog .dialog-body {
+    padding: 0.9rem 1.4rem 0.2rem;
+}
+
+.deck-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+}
+
+.deck-prompt {
+    margin: 0;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--text-primary);
+    border-radius: var(--radius-sm);
+}
+
+/* Focus lands here on each new card; the ring says where it went. */
+.deck-prompt:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+
+/* Square, and no wider than a phone leaves room for. */
+.deck-board {
+    width: min(100%, 22rem);
+    margin-inline: auto;
+    aspect-ratio: 1;
+}
+
+.deck-typed {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+
+.deck-typed label {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.deck-typed input {
+    flex: 1 1 6rem;
+    min-width: 0;
+    min-height: 40px;
+    padding: 0.4rem 0.6rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-default);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.85rem;
+}
+
+.deck-typed button {
+    min-height: 40px;
+}
+
+/* Kept a line high when empty, so the first message does not push the board. */
+.deck-status {
+    margin: 0;
+    min-height: 1.5em;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.deck-status-solved {
+    color: var(--success);
+    font-weight: 600;
+}
+
+.deck-status-retry {
+    color: var(--text-primary);
+}
+
+.deck-status-shown {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.deck-actions {
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.deck-actions-spacer {
+    flex: 1 1 0;
+}
+
+.deck-actions button {
+    min-height: 40px;
+}
+
+/* Outlined like Close, but in the text colour: giving up on a card is a real
+   choice, not a way out of the dialog. */
+.deck-show,
+.deck-try {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.deck-remove {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    padding-inline: 0.4rem;
+}
+
+.deck-remove:hover:not(:disabled) {
+    color: var(--danger);
+}
+
+.deck-loading,
+.deck-error,
+.deck-done p {
+    margin: 0 0 0.7rem;
+    font-size: 0.85rem;
+    line-height: 1.5;
+}
+
+.deck-error {
+    color: var(--danger);
+}
+
+.deck-done {
+    padding-bottom: 1rem;
+}
+
+.deck-done .deck-done-detail {
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+}
+
+@media (max-width: 420px) {
+    .deck-dialog .dialog-body {
+        padding-inline: 1rem;
+    }
+
+    /* Close and the way on keep the row; Remove takes its own line above them. */
+    .deck-remove {
+        flex-basis: 100%;
+        text-align: left;
+    }
+}

@@ -23,6 +23,55 @@ flowchart LR
   library, Lichess login.
 - `src/components/` — panels and dialogs.
 
+What the first screen does not show loads on demand, so the startup code
+holds only the board and its panels (`scripts/check-bundle-size.js` keeps
+it under budget). Everything the entry imports statically is built into one
+`app` chunk (`vite.config.ts`), so code that a lazy part shares with it is
+not scattered over small files that load at startup anyway:
+
+- The dialogs (new game, import, library), each its own chunk.
+- The Analyze tab (`components/AnalyzeTab.tsx`, through
+  `components/analyzeTabChunk.ts`), since the app opens in Play. When the
+  first screen is the Analyze tab, `main.tsx` waits for it as it does for a
+  piece set, so returning to Analysis never shows it loading.
+- The Settings sheet's controls (`components/SettingsControls.tsx`). The
+  sheet itself is in the entry, so it opens at once; its focus goes in once
+  the controls are there.
+- The Review tab's parts (`components/reviewTabParts.ts`): key moments,
+  the report, the run notes, the book card, the move list and saved
+  reviews, in one chunk.
+- The Engine Lab tab (`components/EngineLabPanel.tsx`).
+- The trend graphs, drawn meanwhile as empty boxes of the same height.
+- What the installed app is handed from another app (`engine/sharedLaunch.ts`)
+  and the picture of a position (`components/positionImage.ts`). Only reading
+  the shared fields off the address (`engine/shareTargetUrl.ts`, with
+  `hooks/useAppLaunches.ts`) is in the entry.
+- The mistake deck. Its summary for the first screen is read in idle time
+  (`hooks/useMistakeDeck.ts` with `engine/deckActions.ts`); the practice
+  dialog (`components/DeckDialog.tsx`) brings the scheduler, ts-fsrs, with it.
+  Only deciding whose moves a review hands over (`engine/deckSides.ts`) is in
+  the entry.
+- The background review of your games. The entry keeps only a flag
+  (`hooks/useBulkReview.ts`): when a list is waiting, the controller
+  (`engine/bulkReviewBrowser.ts`) is fetched in idle time and carries on;
+  otherwise nothing loads until the dialog (`components/BulkReviewDialog.tsx`)
+  opens.
+- Insights (`components/InsightsDialog.tsx` with `engine/insightsBrowser.ts`),
+  read only when the dialog opens.
+- The piece sets other than the board's own (`assets/pieces/<set>/`), one
+  chunk each, through `components/pieceArt.tsx`. A reader who chose one gets
+  it before the first render (`main.tsx` waits up to 1.5 s for it, with the
+  Analyze tab), so the standard pieces never show first.
+
+The other Analysis tabs are fetched in idle time once Analysis is on screen,
+and the graphs, the Analyze tab and the Settings controls in idle time in
+either mode, so opening one rarely waits. Their
+wrappers come from `components/lazyChunk.ts`: once a chunk is in memory, a
+part that mounts for the first time renders at once instead of suspending
+for a frame, which would otherwise hide the whole tab behind its "Loading…"
+fallback. A chunk that fails to load shows `LazyDialogBoundary`'s message
+instead of the part.
+
 ## Engine
 
 - `useStockfishEngine` is a UCI client with a command queue. `info` lines are
@@ -30,13 +79,39 @@ flowchart LR
 - Builds are declared in `engine/profiles.ts`, versioned from
   `engine/localStockfishBuild.json`. A cross-origin-isolated desktop gets the
   multi-threaded lite build, sized by `recommendedThreadCount` and
-  `recommendedHashMb`; everything else gets the single-threaded build. Both
+  `recommendedHashMb`; everything else gets the single-threaded build. Safari
+  and every browser on iPhone and iPad (`engine/appleWebKit.ts`) never run a
+  threaded build, even when a host isolates them, because it crashes there;
+  an iPad says it is a Mac, so this goes by the browser engine. Both
   the analysis engine and the opponent fall back to single-threaded, and say
   so, if the threaded build cannot start.
-- A review of 12 or more positions boots a pool (`engine/reviewPool.ts`): one
-  engine per usable thread, up to 4, each given a contiguous block of the game
-  so its hash stays warm, with the reader's Hash divided between them. The
-  pool lives exactly as long as the review.
+- The analysis engine does not run in Play, where the app opens. After the
+  first key or pointer press there, the browser fetches the analysis build's
+  loader and WebAssembly in idle time, at low priority and once
+  (`engine/enginePrefetch.ts`), so "Analysis board" waits for the engine to
+  start rather than for 1.8 MB to download. It is skipped on Save-Data, on a
+  2G connection, offline, and for a CDN build.
+- A worker that dies after `readyok` crashed while running; one that dies
+  before it failed to start (`engine/engineCrash.ts`). A crash is restarted
+  once, keeping the readings: the reader's own analysis is asked again by the
+  hook, and a review or an import sweep asks its lost position again when
+  `engineRestarts` moves. A second crash before the restarted engine has
+  finished a search is reported as a failure, with Retry.
+- A review runs on engines of its own (`engine/reviewPool.ts`,
+  `engine/reviewPoolRunner.ts`): one, or for 12 or more positions on a desktop
+  one per usable thread up to 4, taking positions from one queue as each comes
+  free. Each searches on one thread with a fixed 16 MB table, cleared before
+  every position, so the grades do not depend on the device or on how many
+  engines ran (see the grading doc). A crash mid-search replaces that engine
+  once and searches the position again, and a second crash stops the review
+  with what it graded (`ReviewEngineCrashed`); an engine that will not start
+  hands the review to the shared engine. The engines live exactly as long as
+  the review.
+- Review practice judges a move other than the engine's with an engine of its
+  own (`engine/practiceJudge.ts`, over the same `engine/engineProcess.ts` the
+  pool uses). It boots when a practice question opens and lives while the
+  Review tab does. Until the verdict arrives the board shows the move and
+  takes no other; nothing is recorded unless the move is accepted.
 
 ## Evaluations and review
 
@@ -48,6 +123,44 @@ game replay for the same reason.
 Grades are on winning chances, not centipawns; see [grading.md](grading.md).
 The game phase comes from material in the position before the move.
 
+A review that runs to the end hands the reader's costly moves to the mistake
+deck (`engine/mistakeDeck.ts`): the position before each mistake, blunder or
+miss, with the engine's move as the answer. Whose moves those are comes from
+the game played here, or a name the reader has claimed; otherwise the review
+asks once (`engine/deckSides.ts`). A card is keyed by the position and the
+move played, so the same mistake in another game counts on the same card, and
+a removed card stays removed. When to ask again is FSRS in whole days
+(`engine/deckScheduler.ts`); nothing is self-graded: found at once is Good,
+found after a wrong try is Hard, shown is Again, and a shown card is asked
+once more at the end of the session.
+
+The background review (`engine/bulkReview*.ts`) works through a stored list
+of games, one at a time, with the same pool, depth and grading as the Review
+tab (`engine/bulkReviewRunner.ts`); a game counts only when every position
+was read at that depth. Each finished game becomes a saved review and hands
+its costly moves to the deck; a game already saved as a review is skipped.
+The list waits while a review on screen runs, uses at most two engines, and
+pauses on its own after two games in a row fail or when saved reviews are
+full. One tab at a time works on it, through a Web Lock
+(`web-chess-bulk-review`); another tab shows its progress and takes over if
+that tab closes.
+
+Insights (`engine/insights.ts`) reads every saved review again with the
+Review tab's own rows (`buildReviewRows` over the saved readings), for the
+side that is one of the reader's names; a review where neither or both
+players are is counted and left out. It sums accuracy and costly moves by
+phase, results and accuracy by opening family (the ECO name before its
+colon), mistakes and blunders made from the same position in two or more
+games (`positionKey`, as the deck uses), and costly moves played short of
+time, from `[%clk]`: under 15% of the starting clock, between 10 and 30
+seconds. A sentence that claims a pattern needs enough moves behind it
+(`components/insightsText.ts`); otherwise only the numbers are shown. The
+reviews are read in one transaction, then the games a few at a time with the
+page given a turn every 12 ms or so. Replaying a game is nearly all the cost
+(about 15 ms for a 60-move game on a laptop), so each reading is kept for the
+visit (`engine/insightsBrowser.ts`): reopening Insights, or adding a name,
+reads only what it has not read before.
+
 ## Storage and services
 
 | What | Where | Module |
@@ -56,7 +169,9 @@ The game phase comes from material in the position before the move.
 | Game in progress | localStorage, one slot | `engine/autoSave.ts` |
 | Settings | localStorage | `engine/appSettings.ts` |
 | Cloud eval, tablebase, opening caches | localStorage, bounded | `engine/storageCache.ts` |
-| Saved reviews | IndexedDB | `engine/savedReviewStorage.ts` |
+| Saved reviews (up to 200) | IndexedDB | `engine/savedReviewStorage.ts` |
+| Background review list | IndexedDB, one transaction per change; a localStorage flag says one is waiting | `engine/bulkReviewStorage.ts` |
+| Mistake deck: cards, practice days, removed cards | IndexedDB, one transaction per change | `engine/deckStorage.ts` |
 
 Every reader normalizes what it gets back and never throws on bad data.
 Lichess requests go through `engine/lichessQueue.ts`: one at a time, with a
@@ -66,10 +181,22 @@ shared backoff after a 429. Tokens are kept for the session only.
 
 GitHub Pages cannot send COOP/COEP, so `public/sw.js` adds them to every
 response it serves, and `index.html` reloads once, when the worker takes
-control, to become isolated. The worker also caches what it serves for offline
-use. The build writes `build-files.json`; on each navigation the worker keeps
-the current and previous builds' chunks and deletes the rest. Engine files are
-named by Stockfish major version, and storing one version evicts the others.
+control, to become isolated. The headers are applied as a response leaves the
+worker, including one served from the cache. Safari's engine is left out of
+both, on purpose: it would not run the threaded build isolation is for, so it
+loads once and stays unisolated. The page and the worker each test the user
+agent with the expression in `engine/appleWebKit.ts`, and a test keeps the
+three copies equal.
+
+For offline use the build writes `build-files.json`. After activating, and on
+each navigation to the app, the worker stores whichever of those files it lacks
+(so a dialog never opened online still opens offline, and a host that sends the
+headers itself, where the page never reloads, still gets a cache), keeps the
+current and previous builds' chunks and deletes the rest. Only the app's own
+document (the scope root or `index.html`) is stored as the shell; other pages in
+scope, such as `lichess-callback.html`, go to the network. Lookups ignore
+`Vary`. Engine files are named by Stockfish major version, and storing one
+version evicts the others.
 
 ## Invariants
 

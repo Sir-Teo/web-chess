@@ -1,26 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import { loadOpeningMap, openingAlong, openingKey, type OpeningInfo } from '../engine/openingTable'
 
-export type OpeningInfo = {
-    eco: string
-    name: string
-}
-
-let openingMapPromise: Promise<Record<string, OpeningInfo>> | null = null
-
-function loadOpeningMap(): Promise<Record<string, OpeningInfo>> {
-    openingMapPromise ??= import('../assets/eco.json')
-        .then(module => module.default as Record<string, OpeningInfo>)
-        .catch(error => {
-            openingMapPromise = null
-            throw error
-        })
-    return openingMapPromise
-}
-
-/** The table's key: a FEN without its move counters, which the table omits. */
-function openingKey(fen: string): string {
-    return fen.split(' ').slice(0, 4).join(' ')
-}
+export type { OpeningInfo }
 
 /**
  * The opening table, once it has loaded, or null before that.
@@ -55,18 +36,9 @@ export function useOpening(fens: string[], enabled = true): OpeningInfo | undefi
     const map = useOpeningMap(enabled)
 
     return useMemo(() => {
-        if (!enabled) return undefined
-        if (!map) return undefined
-        // Search backwards from the most recent position so we get the deepest matching opening
-        for (let i = fens.length - 1; i >= 0; i--) {
-            const fen = fens[i]
-            if (!fen) continue
-            const key = openingKey(fen)
-            if (map[key]) {
-                return map[key]
-            }
-        }
-        return undefined
+        if (!enabled || !map) return undefined
+        // The deepest matching opening: search back from the latest position.
+        return openingAlong(map, fens)
     }, [enabled, fens, map])
 }
 

@@ -13,6 +13,7 @@ import type { ImportSweepTarget } from './importSweep'
 import { type EvalSnapshot, isReviewEvaluationSufficient, isTerminalPositionFen } from './analysis'
 import { sameEvaluationEngine, type EvaluationEngine } from './evaluationSource'
 import { repetitionFensOnPath } from './gameEnd'
+import { REVIEW_REGIME } from './reviewPool'
 
 export type BatchReviewTarget = ImportSweepTarget
 
@@ -77,7 +78,10 @@ export function planBatchReview(
   const reused = new Map<string, EvalSnapshot>()
   const queue = searchable.filter(target => {
     const reading = evaluations.get(target.fen)
-    if (reading && isReviewEvaluationSufficient(reading, minDepth)
+    // Only a reading made the way the review makes its own, so a review that
+    // reuses one grades the move as a fresh review would. Analysis searches
+    // on more threads, from a warm table, and gives other answers.
+    if (reading && reading.reviewRegime === REVIEW_REGIME && isReviewEvaluationSufficient(reading, minDepth)
       && (!engine || sameEvaluationEngine(engine, reading.engine))) {
       reused.set(target.fen, reading)
       return false

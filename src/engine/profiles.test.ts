@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import stockfishPackage from 'stockfish/package.json'
-import { deriveWasmPath, engineProfiles, pickAutoProfile, profileById, recommendedHashMb, recommendedMultiPv, recommendedThreadCount, resolveProfile, toAbsoluteAssetUrl, type EngineCapabilities } from './profiles'
+import { APPLE_WEBKIT_USER_AGENT, canRunThreads, deriveWasmPath, engineProfiles, pickAutoProfile, profileById, recommendedHashMb, recommendedMultiPv, recommendedThreadCount, resolveProfile, toAbsoluteAssetUrl, type EngineCapabilities } from './profiles'
 
 /** The Stockfish the local profiles are built from: sync:stockfish copies its bin/ into public/engine. */
 const installedStockfishVersion: string = stockfishPackage.version
@@ -85,6 +85,7 @@ describe('choosing an engine for the machine', () => {
     ['no SharedArrayBuffer', { sharedArrayBuffer: false }],
     ['not cross-origin isolated', { crossOriginIsolated: false }],
     ['a phone', { isMobile: true }],
+    ['Safari, even isolated', { appleWebKit: true }],
   ])('refuses the threaded build with %s', (_label, overrides) => {
     expect(chosen(overrides)).toBe('lite-single-local')
   })
@@ -116,6 +117,16 @@ describe('choosing an engine for the machine', () => {
     // Half of the requirement is not the requirement.
     expect(resolveProfile('lite-multi-local', { ...capable, sharedArrayBuffer: false }).id)
       .toBe('lite-single-local')
+  })
+
+  // Safari is refused even where a host makes it isolated: the threaded
+  // build crashes there, and asking for it explicitly does not change that.
+  it('never runs a threaded build in Safari or on an iPhone or iPad', () => {
+    const safari = { ...capable, appleWebKit: true }
+    expect(canRunThreads(safari)).toBe(false)
+    expect(resolveProfile('lite-multi-local', safari).id).toBe('lite-single-local')
+    expect(resolveProfile('full-multi-cdn', safari).id).toBe('lite-single-local')
+    expect(recommendedThreadCount(profileById('lite-multi-local'), safari)).toBe(1)
   })
 
   it('passes an explicit choice through when the machine can run it', () => {
@@ -157,5 +168,39 @@ describe('how many lines an automatic analysis asks for', () => {
       expect(recommendedHashMb(constrained)).toBeLessThanOrEqual(32)
       expect(recommendedThreadCount(profileById('lite-single-local')!, constrained)).toBe(1)
     }
+  })
+})
+
+/**
+ * Which browsers count as Safari's engine. Every browser on iPhone and iPad
+ * does, whatever it is called, and so does an iPad asking for the desktop
+ * site, which says Macintosh. Nothing built on Chromium does, and neither
+ * does Firefox outside iOS.
+ */
+describe('APPLE_WEBKIT_USER_AGENT', () => {
+  it.each([
+    ['Safari on a Mac', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15'],
+    ['Safari on an iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Mobile/15E148 Safari/604.1'],
+    ['an iPad asking for the desktop site', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15'],
+    ['Chrome on an iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/143.0.7499.92 Mobile/15E148 Safari/604.1'],
+    ['Firefox on an iPad', 'Mozilla/5.0 (iPad; CPU OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/146.0 Mobile/15E148 Safari/605.1.15'],
+    ['Edge on an iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 EdgiOS/143.0.3650.75 Mobile/15E148 Safari/605.1.15'],
+    ['Playwright WebKit on Linux', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15'],
+  ])('includes %s', (_label, userAgent) => {
+    expect(APPLE_WEBKIT_USER_AGENT.test(userAgent)).toBe(true)
+  })
+
+  it.each([
+    ['Chrome on a Mac', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'],
+    ['Chrome on Android', 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'],
+    ['an Android WebView', 'Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36'],
+    ['Edge on Windows', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0'],
+    ['Samsung Internet', 'Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/28.0 Chrome/130.0.0.0 Mobile Safari/537.36'],
+    ['headless Chrome', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/143.0.0.0 Safari/537.36'],
+    ['Chromium on Linux', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chromium/143.0.0.0 Safari/537.36'],
+    ['Firefox on a Mac', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15.7; rv:146.0) Gecko/20100101 Firefox/146.0'],
+    ['Firefox on Android', 'Mozilla/5.0 (Android 15; Mobile; rv:146.0) Gecko/146.0 Firefox/146.0'],
+  ])('excludes %s', (_label, userAgent) => {
+    expect(APPLE_WEBKIT_USER_AGENT.test(userAgent)).toBe(false)
   })
 })

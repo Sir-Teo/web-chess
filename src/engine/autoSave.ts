@@ -146,8 +146,10 @@ export function normalizeAutoSavedPlay(value: unknown): AutoSavedPlay | undefine
   const raw = value as Record<string, unknown>
   if (typeof raw.gameMode !== 'string' || !GAME_MODES.has(raw.gameMode)) return undefined
   const playerColor = raw.playerColor === 'black' ? 'black' : 'white'
+  // 0 is Learner, the level below Stockfish's own Elo floor; the same 0-8
+  // range `loadPersistedSettings` keeps for `lastDifficulty`.
   const difficulty = typeof raw.difficulty === 'number' && Number.isFinite(raw.difficulty)
-    ? Math.min(8, Math.max(1, Math.trunc(raw.difficulty)))
+    ? Math.min(8, Math.max(0, Math.trunc(raw.difficulty)))
     : 4
   const resignedBy = raw.resignedBy === 'w' || raw.resignedBy === 'b' ? raw.resignedBy : undefined
   return { gameMode: raw.gameMode as AutoSavedPlay['gameMode'], playerColor, difficulty, resignedBy }

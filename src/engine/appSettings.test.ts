@@ -210,6 +210,23 @@ describe('the three settings added in one session, which is why this file exists
     expect(loadPersistedSettings().boardThemeId).toBe(DEFAULT_PERSISTED_SETTINGS.boardThemeId)
   })
 
+  it('keeps a piece set it ships and refuses one it does not', () => {
+    installStorage(stored({ pieceSetId: 'chessnut' }))
+    expect(loadPersistedSettings().pieceSetId).toBe('chessnut')
+    // A set that has since been removed, or a typo, falls back to the board's own.
+    installStorage(stored({ pieceSetId: 'neon' }))
+    expect(loadPersistedSettings().pieceSetId).toBe('standard')
+    installStorage(stored({}))
+    expect(loadPersistedSettings().pieceSetId).toBe('standard')
+  })
+
+  it('keeps the reader’s player names, dropping anything that is not one', () => {
+    installStorage(stored({ playerNames: ['Ann', 7, 'ann', ' Bob '] }))
+    expect(loadPersistedSettings().playerNames).toEqual(['Ann', 'Bob'])
+    installStorage(stored({ playerNames: 'Ann' }))
+    expect(loadPersistedSettings().playerNames).toEqual([])
+  })
+
   it('keeps a time control it offers and refuses one it does not', () => {
     installStorage(stored({ timeControlId: '3+2' }))
     expect(loadPersistedSettings().timeControlId).toBe('3+2')
@@ -290,6 +307,8 @@ describe('writing settings out', () => {
       ...DEFAULT_PERSISTED_SETTINGS,
       workspaceMode: 'analysis',
       boardThemeId: 'ocean',
+      pieceSetId: 'firi',
+      playerNames: ['Ann', 'Bob'],
       timeControlId: '5+0',
       soundEnabled: false,
       multiPv: 5,
@@ -306,15 +325,20 @@ describe('writing settings out', () => {
 })
 
 describe('the theme preference', () => {
-  it('keeps a preference it knows and falls back to dark for anything else', () => {
+  it('keeps a preference it knows and follows the system for anything else', () => {
     installStorage(stored({ theme: 'light' }))
     expect(loadPersistedSettings().theme).toBe('light')
-    installStorage(stored({ theme: 'system' }))
-    expect(loadPersistedSettings().theme).toBe('system')
+    installStorage(stored({ theme: 'dark' }))
+    expect(loadPersistedSettings().theme).toBe('dark')
     installStorage(stored({ theme: 'sepia' }))
-    expect(loadPersistedSettings().theme).toBe('dark')
+    expect(loadPersistedSettings().theme).toBe('system')
     installStorage(stored({ theme: true }))
-    expect(loadPersistedSettings().theme).toBe('dark')
+    expect(loadPersistedSettings().theme).toBe('system')
+  })
+
+  it('follows the system for a first visit', () => {
+    installStorage(undefined)
+    expect(loadPersistedSettings().theme).toBe('system')
   })
 
   it('draws what the reader chose, and follows the OS only when asked to', () => {

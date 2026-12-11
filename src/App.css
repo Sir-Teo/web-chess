@@ -66,8 +66,11 @@ body.resizing * {
   border: 1px solid var(--border-subtle);
   background: var(--bg-panel);
   box-shadow: var(--shadow-md);
-  backdrop-filter: blur(18px);
+  /* Prefixed first, here and everywhere: the minifier keeps the last of the
+     pair, and the -webkit- form alone draws no blur outside Safari
+     (scripts/check-built-css.ts). */
   -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -331,8 +334,8 @@ input[type="checkbox"] {
   border: none;
   background: transparent;
   box-shadow: none;
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   flex-direction: row;
   align-items: center;
   overflow: visible;
@@ -704,8 +707,8 @@ input[type="checkbox"] {
   border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
-  backdrop-filter: blur(32px);
   -webkit-backdrop-filter: blur(32px);
+  backdrop-filter: blur(32px);
   box-shadow:
     var(--shadow-lg),
     0 0 0 1px var(--border-subtle);
@@ -814,6 +817,16 @@ input[type="checkbox"] {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+
+/* Where a run of the review's moments has got to: "2/5", whole, before the
+   verdict that can shorten to an ellipsis. */
+.board-meta-practice>.practice-run-count {
+  flex: none;
+  overflow: visible;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 
 .board-meta-practice.retry {
@@ -1261,7 +1274,8 @@ button.board-meta-opening {
 
    `display: block` on the SVG is the whole fix: no line box, no strut, no
    descender, and the wrapper measures the square exactly. */
-[data-piece]>svg {
+[data-piece]>svg,
+[data-piece]>img {
   display: block;
 }
 
@@ -1390,10 +1404,14 @@ button.board-meta-opening {
   }
 }
 
+/* The pieces themselves, in the board's set, rather than font glyphs that
+   matched none of them. */
 .promotion-glyph {
-  font-size: min(2.35rem, 12vh);
-  font-size: min(2.35rem, 12dvh);
-  line-height: 1;
+  display: block;
+  width: min(2.35rem, 12vh);
+  height: min(2.35rem, 12vh);
+  width: min(2.35rem, 12dvh);
+  height: min(2.35rem, 12dvh);
 }
 
 .promotion-cancel {
@@ -2058,8 +2076,8 @@ button.board-meta-opening {
   place-items: center;
   padding: 1rem;
   background: var(--backdrop);
-  backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }
 
 .lazy-dialog-panel {
@@ -3635,62 +3653,169 @@ button.pv-move:focus-visible {
   }
 }
 
-/* Stepping through the faults the review found, under the counts that say how
-   many there are. A 44px minimum on the two buttons, like every other control
-   a phone has to hit. */
-/* The count reads above the buttons rather than between them. Between them is
-   tidier and does not survive a narrow panel: with the count holding a fixed
-   width the two buttons were squeezed to their icons and the row still spilled
-   28px past a 200px panel -- the only row in this panel that did. Stacked, the
-   buttons get the whole width and the label above them has as much as it
-   needs. */
-.review-jump-row {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  margin-top: 0.1rem;
+/* The top of a finished review: the summary line, the way back to the first
+   moment, and the run that asks them in turn. "Next key moment" carries the
+   accent because it is the next thing to do; everything else in the card is
+   the panel's ordinary button.
+   The two step buttons share a row and wrap: the count sits on a line of its
+   own rather than between them. Between them is tidier and does not survive a
+   narrow panel -- with the count holding a fixed width the two buttons were
+   squeezed to their icons and the row spilled 28px past a 200px panel, the
+   only row in this panel that did when it was the review's jump row. */
+.key-moments-summary {
+  margin: 0 0 0.5rem;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
-.review-jump-actions {
+.key-moments-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.4rem;
+  margin-bottom: 0.45rem;
 }
 
-/* Only what `.panel button` does not already set. It is (0,1,1) and this is
-   (0,1,0), so every property the two share -- the flex box, min-height,
-   min-width, padding, font-size -- belongs to it, and declaring them here
-   just reads as though they were in force. */
-.review-jump-btn {
+/* Only what `.panel button` does not already set. It is (0,1,1), so these go
+   through the group, at (0,2,0): `.panel button` pins `min-height: 32px` on
+   everything in a panel and a bare class here would lose the coarse-pointer
+   44px below -- which is how the review's old jump buttons stayed 32px on a
+   phone. */
+.key-moments-actions .key-moment-next {
+  flex: 2 1 9rem;
+  min-width: 0;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.key-moments-actions .key-moment-previous {
+  flex: 1 1 6rem;
+  min-width: 0;
   font-weight: 600;
   white-space: nowrap;
 }
 
-/* Through the row, which wins at (0,2,0). Scoping is the point rather than a
-   style: `.panel button` pins `min-height: 32px` on everything in a panel, so
-   the `(pointer: coarse)` rule below was overridden and did nothing -- the two
-   buttons stayed 32px on a phone, under the 44px the toolbar's own controls
-   take and the browser harness enforces for them. Same move
-   `.top .compact-grid .mobile-actions button` makes for those. */
-.review-jump-actions .review-jump-btn {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.review-jump-btn svg {
+.key-moments-actions svg,
+.key-moments-card .key-moments-practice svg {
   width: 0.85em;
   height: 0.85em;
   flex: none;
 }
 
-.review-jump-count {
+.key-moment-count {
+  flex: 1 0 100%;
+  order: -1;
   font-size: 0.68rem;
   font-weight: 600;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
+.key-moments-card .key-moments-share {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.2rem;
+}
+
+.key-moments-card .key-moments-share svg {
+  width: 0.9em;
+  height: 0.9em;
+  flex: none;
+}
+
+.key-moments-card .key-moments-practice {
+  width: 100%;
+  margin-bottom: 0.55rem;
+  border-color: color-mix(in srgb, var(--info) 42%, var(--border-subtle));
+  background: color-mix(in srgb, var(--info) 10%, transparent);
+  color: var(--info);
+  font-weight: 700;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .key-moments-card .key-moments-practice:hover {
+    background: color-mix(in srgb, var(--info) 16%, transparent);
+    border-color: color-mix(in srgb, var(--info) 60%, var(--border-subtle));
+    color: var(--info);
+  }
+}
+
+/* Why the fault the board stands at was one: the sentence, then the line it
+   cites, whose moves are the Lines panel's buttons. The edge takes the grade's
+   colour from `.quality-*` below. Empty while the board is anywhere else, and
+   still there, because a live region has to be in the page before it changes
+   for the change to be read out. */
+.why-lines:not(:empty) {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: 0.55rem;
+}
+
+.why-line {
+  min-width: 0;
+  padding: 0.4rem 0.55rem 0.35rem;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+}
+
+.why-line-text {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.why-line-text strong {
+  color: var(--text-heading);
+  font-weight: 700;
+}
+
+/* The first move's button padding lines its text up with the sentence. */
+.why-line-moves {
+  margin: 0.15rem 0 0 -0.22rem;
+}
+
+.key-moment-group+.key-moment-group {
+  margin-top: 0.55rem;
+}
+
+.key-moment-group h4 {
+  margin: 0 0 0.3rem;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.key-moment-group h4 span {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+/* A finished review does not need its button any more than a reader wants to
+   run it again: it moves under the moments, says "Re-run review", and gives up
+   the width and weight it had while it was the only thing to press. */
+.review-rerun-row {
+  margin-top: var(--space-md);
+}
+
+.panel .batch-review-btn.quiet {
+  min-width: 0;
+  border-color: var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+}
+
 @media (pointer: coarse) {
-  .review-jump-actions .review-jump-btn {
+  .key-moments-actions :is(.key-moment-next, .key-moment-previous),
+  .key-moments-card .key-moments-practice {
     min-height: 2.75rem;
   }
 }
@@ -3808,6 +3933,8 @@ button.pv-move:focus-visible {
    panel: the UCI was handed a 0px track and the row still overflowed by 26px,
    so the trailing verdict was clipped off. Two lines fit all of it. */
 .review-move-row {
+  /* Holds its screen-reader-only parts, which sit outside the grid. */
+  position: relative;
   width: 100%;
   display: grid !important;
   grid-template-columns: auto auto minmax(0, 1fr) auto auto;
@@ -4057,7 +4184,6 @@ button.pv-move:focus-visible {
    Winrate graph
    ═══════════════════════════════════════════════════ */
 .analytics-card,
-.sample-library-card,
 .opening-intel-card,
 .cloud-eval-card,
 .engine-lab-card,
@@ -4350,118 +4476,9 @@ button.pv-move:focus-visible {
   background: var(--graph-black);
 }
 
-.sample-library-card {
-  margin-top: var(--space-md);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-card);
-  padding: 0.52rem;
-}
-
-.sample-library-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem;
-  margin-bottom: 0.45rem;
-}
-
-.sample-library-head h2 {
-  margin: 0;
-  font-size: 0.63rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0;
-  color: var(--text-tertiary);
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.sample-library-head span {
-  font-size: 0.66rem;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-}
-
-.sample-filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.28rem;
-  margin-bottom: 0.45rem;
-}
-
-.sample-game-list {
-  display: grid;
-  gap: 0.36rem;
-  max-height: 320px;
-  overflow: auto;
-}
-
-.sample-game-row {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-inset);
-  padding: 0.36rem 0.44rem;
-}
-
-.sample-game-row header {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.42rem;
-  align-items: baseline;
-  margin-bottom: 0.16rem;
-}
-
-.sample-game-row header strong {
-  font-size: 0.7rem;
-  color: var(--text-primary);
-}
-
-.sample-game-row header span {
-  font-size: 0.64rem;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-}
-
-.sample-game-row p {
-  margin: 0 0 0.2rem;
-  font-size: 0.66rem;
-  color: var(--text-secondary);
-  line-height: 1.35;
-}
-
-.sample-game-row p.sample-game-opening {
-  color: var(--text-muted);
-}
-
 .sample-sweep-copy {
-  margin: 0 0 0.45rem;
+  margin: 0.45rem 0 0;
   color: var(--text-muted);
-}
-
-/* Format, result and the load button share the row: a full-width button on a
-   line of its own cost a fifth of every card in a list you scroll. */
-.sample-game-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.42rem;
-  margin-top: 0.24rem;
-}
-
-.sample-game-actions p {
-  margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sample-game-actions button {
-  flex: none;
-  font-size: 0.66rem;
-  padding: 0.24rem 0.6rem;
 }
 
 /* ═══════════════════════════════════════════════════
@@ -4885,8 +4902,8 @@ button.pv-move:focus-visible {
     width: 100% !important;
     overflow-x: hidden;
     background: var(--bg-inset);
-    backdrop-filter: blur(24px);
     -webkit-backdrop-filter: blur(24px);
+    backdrop-filter: blur(24px);
     z-index: 200;
   }
 
@@ -5051,8 +5068,8 @@ button.pv-move:focus-visible {
   /* Mobile settings backdrop */
   .top .settings-menu[open] .settings-backdrop {
     background: var(--backdrop);
-    backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
     /* Fixed, so `100%` is the initial containing block -- the viewport without
        its scrollbar, which is what a backdrop should cover. */
     width: 100%;
@@ -5323,25 +5340,6 @@ button.pv-move:focus-visible {
 
   .panel-copy.small {
     font-size: 0.78rem;
-  }
-
-  .sample-game-row {
-    padding: 0.6rem;
-    box-shadow: inset 0 0 0 1px var(--glass-3);
-  }
-
-  .sample-game-actions button {
-    min-height: 44px;
-    padding: 0.42rem 0.6rem;
-  }
-
-  .sample-filter-row .mode-pill {
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-  .sample-game-row header strong {
-    font-size: 0.8rem;
   }
 
   .control,
@@ -5666,23 +5664,6 @@ button.pv-move:focus-visible {
 
   .panel.left .analytics-card {
     flex: none;
-  }
-
-  /* The library absorbs whatever the graph cards leave. In Play mode they are
-     hidden entirely, and a fixed 320px list left a third of the rail blank. */
-  .panel.left .sample-library-card {
-    flex: 1 1 auto;
-    /* Floor keeps the header, filters and a couple of rows readable rather than
-       letting the graphs crush the card below its own content. */
-    min-height: 13rem;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .panel.left .sample-game-list {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: none;
   }
 }
 
@@ -6598,6 +6579,10 @@ button.board-theme-swatch.selected {
   line-height: 1;
 }
 
+.board-theme-coordinate::after {
+  content: 'a';
+}
+
 .board-theme-name {
   font-size: 0.6rem;
   font-weight: 600;
@@ -6606,6 +6591,25 @@ button.board-theme-swatch.selected {
 
 button.board-theme-swatch.selected .board-theme-name {
   color: var(--text-heading);
+}
+
+/* A piece fills its square of the chip, as on the board. */
+.piece-set-chip>span {
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+}
+
+.piece-set-chip>span>* {
+  width: 100%;
+  height: 100%;
+}
+
+/* What a CC BY or Apache licence asks for: who made the set, and the terms. */
+.piece-set-credit {
+  margin: 0;
+  font-size: 0.68rem;
+  color: var(--text-secondary);
 }
 
 /* The takeback sits under the Play Focus switches rather than beside Analyze
@@ -6783,10 +6787,51 @@ button.hint-btn {
   color: var(--text-secondary);
 }
 
+/* The count, then the captures that have not cancelled out, drawn as the
+   pieces they were. A run of the same piece overlaps, as on other boards, so
+   five pawns take the room of three. */
+.board-meta-material-visual {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+}
+
+.material-pieces {
+  display: inline-flex;
+  align-items: center;
+}
+
+.material-pieces>span {
+  display: block;
+  width: 1.5em;
+  height: 1.5em;
+  /* Read at the size of a piece, not of a letter, without making the strip
+     any taller than its text. */
+  margin-block: -0.25em;
+}
+
+.material-pieces>span.is-repeat {
+  margin-left: -0.65em;
+}
+
+.material-for {
+  color: var(--text-tertiary);
+}
+
+/* On a phone the strip is a scrolling row and every word pushes the next
+   reading further off its end. The two groups are told apart by colour. */
+@media (max-width: 520px) {
+  .material-for {
+    display: none;
+  }
+}
+
 /* The offer to put a database file in the library, under the message that
    says the board cannot take it. */
 .dialog-database-offer {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   margin: 0.6rem 0 0.2rem;
 }
 
@@ -7037,6 +7082,89 @@ button.hint-btn {
 
 .start-card-row:last-child {
   margin-bottom: 0;
+}
+
+/* Today's mistake deck: under the primary action, quieter than it, and only on
+   a day there is something to practise. */
+.start-card-deck {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem 0.4rem;
+  min-height: 44px;
+  margin-bottom: 0.45rem;
+  border-color: var(--border-accent);
+}
+
+/* After a finished review: what went to the mistake deck, or one question first. */
+.deck-review-note {
+  margin-bottom: var(--space-md);
+  padding: 0.65rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+}
+
+.deck-review-note h3 {
+  margin: 0 0 0.35rem;
+}
+
+.deck-review-note .panel-copy {
+  margin: 0 0 0.5rem;
+}
+
+.deck-review-note .inline-actions {
+  margin-bottom: 0;
+}
+
+/* Stacked: a name can be long ("Duke Karl / Count Isouard"), and three such
+   choices side by side in a 300px panel would each wrap to a column of words. */
+.deck-review-note .deck-review-sides {
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-bottom: 0;
+}
+
+.deck-review-note .deck-review-sides > button {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.deck-review-note button {
+  min-height: 40px;
+}
+
+.deck-review-name {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+/* Settings: the names the reader plays under. */
+.player-names-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  margin: 0.5rem 0;
+}
+
+.player-names-row input {
+  min-width: 0;
+  min-height: 36px;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.player-names-row .panel-copy {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
 /* Stacked, one action a row: side by side at the panel's width the primary
@@ -7346,8 +7474,8 @@ button.hint-btn {
  * as a shorthand, which would otherwise reset the arrow to nothing.
  */
 .app-shell select {
-  appearance: none;
   -webkit-appearance: none;
+  appearance: none;
   /* A chevron, in a grey that reads on both themes. Decoration: the control
      is already named by its label and announced as a listbox. */
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%23888888' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");

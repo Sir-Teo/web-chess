@@ -24,5 +24,30 @@
             "sizes": "any",
             "type": "image/svg+xml"
         }
-    ]
+    ],
+    "share_target": {
+        "action": "./",
+        "method": "GET",
+        "params": {
+            "title": "share_title",
+            "text": "share_text",
+            "url": "share_url"
+        }
+    },
+    "file_handlers": [
+        {
+            "action": "./",
+            "accept": {
+                "application/x-chess-pgn": [
+                    ".pgn"
+                ]
+            }
+        }
+    ],
+    "launch_handler": {
+        "client_mode": [
+            "focus-existing",
+            "auto"
+        ]
+    }
 }

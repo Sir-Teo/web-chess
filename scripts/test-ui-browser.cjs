@@ -26,12 +26,21 @@ const os = require('node:os')
 const PORT = Number(process.env.UI_TEST_PORT || 4319)
 // The self-hosted Stockfish build; profiles.ts derives every engine path from it.
 const STOCKFISH_VERSION = require('../src/engine/localStockfishBuild.json').version
+/** How many saved reviews the store holds, read from the app so the capacity checks follow it. */
+const SAVED_REVIEWS_CAPACITY = Number(fs.readFileSync(path.join(__dirname, '../src/engine/savedReviews.ts'), 'utf8')
+  .match(/export const MAX_SAVED_REVIEWS = (\d+)/)?.[1])
+if (!Number.isInteger(SAVED_REVIEWS_CAPACITY)) throw new Error('MAX_SAVED_REVIEWS was not found in src/engine/savedReviews.ts')
 const STOCKFISH_MAJOR = STOCKFISH_VERSION.split('.')[0]
 // A second server that sends no COOP/COEP, the way GitHub Pages does.
 const BARE_PORT = PORT + 1
 const BASE = `http://127.0.0.1:${PORT}/web-chess/`
 const ROOT = path.resolve(__dirname, '..')
 const SAMPLE_PGN = fs.readFileSync(path.join(__dirname, 'fixtures/review-game.pgn'), 'utf8')
+// The review's own button: "Review Game" until a review of this game is
+// complete, then the quieter "Re-run review" under its key moments. A check
+// that clicks it and waits for it back is waiting for the review to end,
+// whichever it then reads.
+const REVIEW_GAME = /^(Review Game|Re-run review)$/
 
 function fail(message) {
   throw new Error(message)
@@ -77,6 +86,21 @@ async function waitForBoardPiece(page, square, description) {
  * in place; they now open the New game dialog, which is also the only way to
  * choose a mode on a phone, so every check goes through the dialog.
  */
+/**
+ * Load the first historical game, which the fake network answers with the
+ * "Browser QA" PGN. The ten games are in the Library, after the reader's own:
+ * they used to sit under the graphs in the Analysis column.
+ */
+async function loadHistoricalGame(page) {
+  await page.getByRole('button', { name: 'Open saved games library' }).first().click()
+  const dialog = page.locator('.library-dialog')
+  await dialog.waitFor({ timeout: 15000 })
+  const section = dialog.locator('.historical-games')
+  if (!await section.evaluate(el => el.open)) await section.locator('summary').click()
+  await section.getByRole('button', { name: /^Load / }).first().click()
+  await dialog.waitFor({ state: 'detached', timeout: 15000 })
+}
+
 async function startGameMode(page, label) {
   await page.getByRole('button', { name: 'Start new game', exact: true }).first().click()
   await page.locator('.new-game-dialog').waitFor({ timeout: 10000 })
@@ -136,6 +160,17 @@ const TOUCH_TARGET_SLACK_PX = 0.25
 const meetsTouchTarget = value => value >= TOUCH_TARGET_PX - TOUCH_TARGET_SLACK_PX
 
 const BROWSER_NAME = process.env.UI_TEST_BROWSER || 'chromium'
+/**
+ * Whether the service worker makes a header-less host isolated in this
+ * browser. Not in Safari's engine, on purpose: the threaded engine isolation
+ * exists for crashes there (APPLE_WEBKIT_USER_AGENT in engine/appleWebKit.ts).
+ */
+const WORKER_ISOLATES = BROWSER_NAME !== 'webkit'
+/**
+ * A browser binary to drive instead of the one `playwright install` fetched,
+ * for a machine that already has a matching build. Unset: Playwright's own.
+ */
+const EXECUTABLE_PATH = process.env.UI_TEST_EXECUTABLE_PATH || undefined
 
 /**
  * Raw touch input is a Chromium-only capability here.
@@ -186,6 +221,7 @@ const SCENARIO = ${JSON.stringify(scenario)};
   };
   const NativeWorker = window.Worker;
   window.__uciCommands = [];
+  window.__uciByEngine = {};
   window.__uciBestmoves = 0;
   // How many engines the app constructed. A game review runs several at once
   // where the device can afford them, and this is how the suite can say which
@@ -269,6 +305,12 @@ const SCENARIO = ${JSON.stringify(scenario)};
       if (SCENARIO === 'blunder-nudge') {
         return this.searches >= 2 ? { cp: 330, move: 'b8c6' } : { cp: 30, move: 'e7e5' };
       }
+      // An opponent that reads +0.30 for e5 but plays f6, its -1.50 second
+      // line, the way a strength-limited Stockfish does; after the human's
+      // next move it reads +0.30 again.
+      if (SCENARIO === 'gift-handed-back') {
+        return this.searches >= 2 ? { cp: 30, move: 'b8c6' } : { cp: 30, move: 'e7e5', weakerPlayed: 'f7f6' };
+      }
       // A legal Black reply: this scenario is an opponent answering 1. e4,
       // and the default e2e4 is not one.
       if (SCENARIO === 'slow-boot') return { cp: 30, move: 'e7e5' };
@@ -315,8 +357,22 @@ const SCENARIO = ${JSON.stringify(scenario)};
       }, 0);
     }
     emitInfo() {
-      const { cp, move, depths } = this.scriptedLine();
-      const pv = window.__previewEndingPv || move + ' e7e5';
+      // Practice's judge: one search restricted to the engine's move and the
+      // reader's, which scores both with MultiPV 2. \`__judgeScores\` says
+      // what each move is worth; a move it leaves out gets no line at all,
+      // which is a search that did not score it.
+      const restricted = /\\bsearchmoves (.+)$/.exec(this.goCommand || '')?.[1]?.trim().split(/\\s+/);
+      if (restricted && window.__judgeScores) {
+        restricted.filter(uci => uci in window.__judgeScores).forEach((uci, index) => {
+          this.send('info depth 18 seldepth 24 multipv ' + (index + 1) + ' score cp ' + window.__judgeScores[uci] +
+                    ' nodes 300000 nps 900000 time 330 pv ' + uci);
+        });
+        return;
+      }
+      // A scripted \`pv\` is the whole line, from \`move\`; without one the
+      // line is \`move\` and a filler reply.
+      const { cp, move, depths, pv: scriptedPv } = this.scriptedLine();
+      const pv = window.__previewEndingPv || scriptedPv || move + ' e7e5';
       const [shallow, deep] = depths || [16, 22];
       const wdl = SCENARIO === 'review-source' && this.reviewProducer === 'full' ? '0 1000 0' : '400 400 200';
       // Counted here rather than in scriptedLine, which finishSearch also
@@ -331,6 +387,8 @@ const SCENARIO = ${JSON.stringify(scenario)};
       if (SCENARIO === 'board-canvas') {
         this.send('info depth 22 multipv 2 score cp ' + (window.__boardArrowPhase ? -200 : 30) + ' nodes 400000 time 420 pv g1f3 d7d5');
       }
+      const weaker = this.scriptedLine().weakerPlayed;
+      if (weaker) this.send('info depth ' + deep + ' multipv 2 score cp -150 nodes 400000 time 420 pv ' + weaker + ' d2d4');
       if (SCENARIO === 'bounded-last') {
         // A fail-high re-search at the same depth, with more nodes behind it,
         // arriving after the exact line and before the search is stopped. This
@@ -349,11 +407,14 @@ const SCENARIO = ${JSON.stringify(scenario)};
       }
       if (this.finishTimer) { clearTimeout(this.finishTimer); this.finishTimer = null; }
       window.__uciBestmoves += 1;
-      this.send('bestmove ' + this.scriptedLine().move + ' ponder e7e5');
+      const line = this.scriptedLine();
+      this.send('bestmove ' + (line.weakerPlayed || line.move) + ' ponder e7e5');
     }
     postMessage(command) {
       const text = String(command);
       window.__uciCommands.push(text);
+      (window.__uciByEngine[this.ordinal] ||= []).push(text);
+      if (this.dead) return;
       if (window.__holdThreadConfiguration && text.startsWith('setoption name Threads value ')) {
         this.waitingForThreadSetup = true;
         return;
@@ -415,7 +476,22 @@ const SCENARIO = ${JSON.stringify(scenario)};
         this.searching = true;
         if (SCENARIO === 'blunder-nudge' && window.__holdPremoveReply) window.__premoveReplyEngine = this;
         if (SCENARIO === 'slow-boot' && window.__holdStepBootReply) window.__stepBootReplyEngine = this;
+        if (window.__holdJudgeSearch && text.includes('searchmoves')) window.__judgeEngine = this;
         this.searches += 1;
+        // A review search (capped at 10 s) that dies the way a WebAssembly trap
+        // ends one: the bootstrap's error listener reports it, and the worker
+        // says nothing more. \`__crashReviewSearches\` lists which ones, counted
+        // across every engine the page makes.
+        if (window.__crashReviewSearches && /\\bmovetime 10000\\b/.test(text)) {
+          window.__reviewSearches = (window.__reviewSearches || []).concat(this.fen);
+          if (window.__crashReviewSearches.includes(window.__reviewSearches.length)) {
+            window.__crashedPositions = (window.__crashedPositions || []).concat(this.fen);
+            this.dead = true;
+            this.searching = false;
+            this.send('__BOOT_ERROR__:RuntimeError: memory access out of bounds');
+            return;
+          }
+        }
         if (window.__withholdEngineInfo) return;
         if (SCENARIO === 'review-source' && this.ordinal === window.__failReviewWorker && this.searches === 2) {
           window.__failedCompletedFen = this.lastCompletedFen;
@@ -428,6 +504,7 @@ const SCENARIO = ${JSON.stringify(scenario)};
         if (SCENARIO !== 'hold-search' && !(SCENARIO === 'hold-infinite' && text === 'go infinite')
           && !(SCENARIO === 'blunder-nudge' && window.__holdPremoveReply)
           && !(SCENARIO === 'slow-boot' && window.__holdStepBootReply)
+          && !(window.__holdJudgeSearch && text.includes('searchmoves'))
           && !(SCENARIO === 'console-search' && this.fen.includes('rnb1kbnr'))) {
           this.finishTimer = setTimeout(() => this.finishSearch(), 15);
         }
@@ -848,7 +925,7 @@ async function checkCommandMoveEntry(browser) {
       await toggle.click()
       const paletteInput = page.getByRole('combobox', { name: 'Search commands', exact: true })
       const entry = page.locator('.move-entry input')
-      const command = page.locator('[data-command-id="enter-move"] button')
+      const command = page.locator('[data-command-id="enter-move"]')
       const query = async (chord = false) => {
         if (chord) await page.keyboard.press('Control+k')
         else await page.getByTestId('command-palette-btn').click()
@@ -1065,7 +1142,8 @@ async function checkQueuedAnalysisSurvivesFallback(browser) {
         const searches = commands.filter(line => /^go\s/.test(line))
         assert(searches.length === (kind === 'cancelled' ? 0 : 1), `queued ${kind} request did not survive fallback exactly once: ${JSON.stringify(searches)}`)
         if (kind !== 'cancelled') {
-          assert(searches[0] === (kind === 'hidden' ? 'go infinite' : 'go depth 6'), 'fallback changed the requested limit')
+          // Automatic searches carry the 30 s ceiling from searchCaps.ts; one the reader started does not.
+          assert(searches[0] === (kind === 'hidden' ? 'go infinite' : manual ? 'go depth 6' : 'go depth 6 movetime 30000'), 'fallback changed the requested limit')
           const position = commands.filter(line => line.startsWith('position fen')).at(-1)
           assert(manual ? position.endsWith(`moves e2e4 e7e5 g1f3${kind === 'latest' ? ' b8c6' : ''}`) : position.endsWith(' w KQkq - 0 1'), 'fallback searched an obsolete position or lost its history')
           for (const command of ['setoption name Hash value 96', 'setoption name MultiPV value 3', 'setoption name UCI_ShowWDL value true']) assert(commands.includes(command), `fallback lost ${command}`)
@@ -1158,7 +1236,7 @@ async function checkEngineProfileAutomaticAnalysis(browser) {
           const expected = autoAnalyze && mode !== 'released' ? 1 : 0
           assert(searches.length === expected, `profile ${profile}, Auto ${autoAnalyze}, ${mode}: expected ${expected} new search, received ${JSON.stringify(searches)}`)
           if (expected) {
-            assert(searches[0] === (mode === 'hidden' ? 'go infinite' : 'go depth 6'), 'profile change lost the automatic search limit')
+            assert(searches[0] === (mode === 'hidden' ? 'go infinite' : 'go depth 6 movetime 30000'), 'profile change lost the automatic search limit')
             assert(sent.some(line => line.startsWith('position fen') && line.endsWith('moves e2e4 e7e5 g1f3')), 'profile analysis lost board history')
             for (const command of ['setoption name Hash value 96', 'setoption name MultiPV value 3', 'setoption name UCI_ShowWDL value true']) assert(sent.includes(command), `profile analysis lost ${command}`)
           }
@@ -1223,8 +1301,21 @@ async function checkEngineRetry(browser, { viaCommand = false, layouts = [[1280,
             await waitStatus('analyzing')
             await command.fill('position startpos')
           }
+          // One crash after the engine was up restarts it by itself. A second,
+          // before the restarted engine has finished a search, is the failure
+          // Retry is for -- so the search Auto starts after the restart is
+          // held open; finishing it would prove the engine works.
+          const crashed = await page.evaluate(() => {
+            window.__withholdEngineInfo = true
+            window.__consoleEngine.onerror({ message: 'QA engine retry runtime failure' })
+            return window.__engineCount
+          })
+          await page.waitForFunction(made => window.__engineCount === made + 1, crashed)
+          await page.locator('.app-notice').filter({ hasText: 'stopped while searching and was restarted' }).waitFor()
+          await page.waitForFunction(() => ['ready', 'analyzing'].includes(document.querySelector('.bottom .status')?.textContent))
           await page.evaluate(() => window.__consoleEngine.onerror({ message: 'QA engine retry runtime failure' }))
           await waitStatus('error')
+          assert(/stopped again while searching/.test(await page.locator('.engine-error-copy').first().innerText()), 'a repeated crash was not reported as one')
         }
         const board = () => page.locator('[id^="chessboard-square-"]').evaluateAll(els => els.map(el => ({
           square: el.id, piece: el.querySelector('[data-piece]')?.getAttribute('data-piece') ?? null,
@@ -1237,7 +1328,7 @@ async function checkEngineRetry(browser, { viaCommand = false, layouts = [[1280,
           await paletteOpener.click()
           const input = page.getByRole('combobox', { name: 'Search commands', exact: true })
           await input.fill('Retry analysis engine')
-          const command = page.locator('[data-command-id="retry-analysis-engine"] button')
+          const command = page.locator('[data-command-id="retry-analysis-engine"]')
           assert(await command.isEnabled(), 'failed analysis engine cannot be retried from Commands')
           if (kind === 'runtime') await command.click()
           else await input.press('Enter')
@@ -1247,7 +1338,7 @@ async function checkEngineRetry(browser, { viaCommand = false, layouts = [[1280,
           await paletteOpener.click()
           const input = page.getByRole('combobox', { name: 'Search commands', exact: true })
           await input.fill('Retry analysis engine')
-          const command = page.locator('[data-command-id="retry-analysis-engine"] button')
+          const command = page.locator('[data-command-id="retry-analysis-engine"]')
           assert(await command.isDisabled() && (await command.innerText()).includes(reason), `analysis retry lacks unavailable reason: ${reason}`)
           await input.press('Enter')
           assert(await input.count() === 1, 'unavailable analysis retry closed Commands')
@@ -1314,7 +1405,7 @@ async function checkEngineRetry(browser, { viaCommand = false, layouts = [[1280,
           await waitStatus('ready')
         }
         const sent = await page.evaluate(count => window.__uciCommands.slice(count), before.commands)
-        assert(sent.filter(line => /^go\s/.test(line)).length === 1 && sent.includes(kind === 'hidden' ? 'go infinite' : 'go depth 6'), 'retry did not run exactly one intended search')
+        assert(sent.filter(line => /^go\s/.test(line)).length === 1 && sent.includes(kind === 'hidden' ? 'go infinite' : autoAnalyze ? 'go depth 6 movetime 30000' : 'go depth 6'), `retry did not run exactly one intended search: ${JSON.stringify(sent.filter(line => /^go\s/.test(line)))}`)
         assert(sent.some(line => line.startsWith('position fen') && line.endsWith('moves e2e4 e7e5 g1f3')), 'retry lost the current position history')
         for (const command of ['setoption name Hash value 96', 'setoption name MultiPV value 3', 'setoption name UCI_ShowWDL value true']) assert(sent.includes(command), `retry lost ${command}`)
         assert(await page.evaluate(made => window.__engineCount === made + 1, before.made), 'one retry created multiple replacement workers')
@@ -1342,7 +1433,7 @@ async function checkAnalysisRetryCommand(browser) {
         await page.getByTestId('command-palette-btn').click()
         const input = page.getByRole('combobox', { name: 'Search commands', exact: true })
         await input.fill('Retry analysis engine')
-        const command = page.locator('[data-command-id="retry-analysis-engine"] button')
+        const command = page.locator('[data-command-id="retry-analysis-engine"]')
         assert(await command.isDisabled() && (await command.innerText()).includes(reason), `analysis retry lacks ${reason}`)
         await input.press('Enter')
         assert(await input.count() === 1 && await page.evaluate(before => window.__engineCount === before && !window.__uciCommands.some(command => command.startsWith('go ')), before), 'unavailable retry woke an engine or closed Commands')
@@ -1526,8 +1617,15 @@ async function checkLabSettingsStayInSync(browser) {
   }
 }
 
+/**
+ * A review runs on its own engines in one fixed regime whatever the analysis
+ * settings say: one thread, 16 MB hash, the table cleared before every
+ * position. The analysis hash setting must not change how many engines a
+ * review gets or how they are configured, and a limit of 1 still reviews on a
+ * pool engine rather than the shared analysis engine.
+ */
 async function checkSingleThreadReviewPool(browser) {
-  for (const [hashMb, maxWorkers, expectedWorkers] of [[64, 4, 4], [32, 4, 2], [64, 1, 0]]) {
+  for (const [hashMb, maxWorkers, expectedWorkers] of [[64, 4, 4], [32, 4, 4], [256, 1, 1]]) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   const page = await context.newPage()
   try {
@@ -1539,20 +1637,38 @@ async function checkSingleThreadReviewPool(browser) {
     }, { hashMb, maxWorkers })
     await page.goto(BASE, { waitUntil: 'domcontentloaded' })
     await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
-    await page.getByRole('button', { name: /^Load / }).first().click()
+    await loadHistoricalGame(page)
     await page.waitForFunction(() => /Browser QA, White/.test(document.body.innerText))
     await page.getByRole('button', { name: 'Review', exact: true }).first().click()
     await page.getByRole('button', { name: /^review game$/i }).first().click()
     await page.waitForFunction(() => /Pending 0/.test(document.querySelector('.review-chips')?.textContent || ''))
-    const result = await page.evaluate(() => ({ workers: window.__engineCount, commands: window.__uciCommands }))
+    const result = await page.evaluate(() => ({ workers: window.__engineCount, commands: window.__uciCommands, byEngine: window.__uciByEngine }))
     assert(result.workers === expectedWorkers + 1, `review used ${result.workers - 1} workers for ${hashMb} MB / limit ${maxWorkers}; expected ${expectedWorkers}`)
     assert(!result.commands.some(c => /^setoption name Threads value [2-9]/.test(c)), 'a single-thread engine was given multiple threads')
+    const pool = Object.entries(result.byEngine).filter(([ordinal]) => Number(ordinal) > 1).map(([, lines]) => lines)
+    assert(pool.length === expectedWorkers, `${pool.length} pool engines received commands; expected ${expectedWorkers}`)
+    let searches = 0
+    for (const lines of pool) {
+      assert(lines.includes('setoption name Hash value 16'), `a review engine was not given the fixed 16 MB hash: ${lines.filter(l => l.startsWith('setoption')).join(' | ')}`)
+      assert(lines.includes('setoption name Threads value 1'), 'a review engine was not pinned to one thread')
+      lines.forEach((line, index) => {
+        if (!line.startsWith('go ')) return
+        searches += 1
+        const before = lines.slice(0, index)
+        const lastClear = before.lastIndexOf('ucinewgame')
+        const lastPosition = before.map(l => l.startsWith('position ')).lastIndexOf(true)
+        assert(lastClear >= 0 && lastClear < lastPosition, `review search ${searches} did not start from a cleared table`)
+        assert(before.slice(lastClear).includes('isready'), `review search ${searches} did not wait for the cleared table`)
+      })
+    }
+    assert(searches > 0, 'no review search reached a pool engine')
+    assert(!(result.byEngine[1] || []).some(l => l.startsWith('setoption name Hash value 16')), 'the review reconfigured the shared analysis engine')
     await openSettings(page)
     await page.locator('.advanced-settings > summary').filter({ hasText: 'Advanced engine options' }).click()
     await page.getByLabel('Maximum review engines').selectOption('2')
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1')).reviewMaxWorkers === 2)
     assert((await page.locator('.review-resource-plan').innerText()).includes('2 engines'), 'review resource summary disagrees with the worker limit')
-    console.log(`  single-thread profile: ${hashMb} MB / limit ${maxWorkers}, ${result.workers - 1} pool workers; resource control persists`)
+    console.log(`  review pool: analysis hash ${hashMb} MB / limit ${maxWorkers} → ${pool.length} engine${pool.length === 1 ? '' : 's'}, 1 thread and 16 MB each, ${searches} searches from a cleared table`)
   } finally { await context.close() }
   }
 }
@@ -1827,7 +1943,7 @@ async function checkReviewActionNames(browser) {
       await offer.focus()
       await offer.press('Enter')
       const stop = page.getByRole('button', { name: /^Stop review \(\d+%\)/ })
-      const start = page.getByRole('button', { name: 'Review Game', exact: true })
+      const start = page.getByRole('button', { name: REVIEW_GAME })
       await stop.waitFor()
       await page.waitForFunction(() => document.activeElement === document.getElementById('analysis-panel'))
       await page.waitForFunction(() => window.__consoleEngine?.searching)
@@ -1904,11 +2020,11 @@ async function checkReviewUsesSelectedEngine(browser, controls = false) {
         }))
       }, workers)
       await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-      await page.getByRole('button', { name: /^Load / }).first().click()
+      await loadHistoricalGame(page)
       await page.waitForFunction(() => /Browser QA, White/.test(document.querySelector('.board-meta-game')?.textContent || ''))
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       const firstReport = await page.evaluate(() => ({
         chips: document.querySelector('.review-chips')?.textContent,
         summary: document.querySelector('[data-testid="review-run-summary"]')?.textContent,
@@ -1924,8 +2040,8 @@ async function checkReviewUsesSelectedEngine(browser, controls = false) {
       await page.waitForFunction(() => document.body.innerText.includes('QA Full'))
       await page.getByRole('button', { name: 'Review', exact: true }).click()
       if (failPool) await page.evaluate(() => { window.__failReviewWorker = window.__engineCount + 1 })
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       assert(await page.evaluate(() => (window.__fullReviewSearches || 0) >= 117), 'switching profiles reused the previous engine instead of reviewing the positions')
       const source = await page.getByTestId('review-engine-source').innerText()
       assert(source.includes('QA Full') && !source.includes('QA Lite'), `new review was contaminated by retained Lite readings: ${source}`)
@@ -1947,15 +2063,15 @@ async function checkReviewUsesSelectedEngine(browser, controls = false) {
       assert((await graphValues()).winrate === 50, 'returning to Review did not restore its graph')
       if (failPool) {
         assert(await page.evaluate(() => window.__failedCompletedFen && window.__fullCompletedPositions[window.__failedCompletedFen] === 1),
-          'pool fallback re-searched the result that was buffered before the failure')
+          'a review engine that failed and was replaced re-searched the result it had already given')
       }
       const before = await page.evaluate(() => window.__fullReviewSearches)
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       assert(await page.evaluate(() => window.__fullReviewSearches) === before, 'unchanged review did not reuse its own completed readings')
       if (controls) {
         await page.getByRole('button', { name: 'Fresh review', exact: true }).click()
-        await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+        await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
         assert(await page.evaluate(() => window.__fullReviewSearches) >= before + 117, 'Fresh review skipped previously evaluated positions')
         assert((await page.getByTestId('review-run-summary').innerText()).includes('0 positions reused'), 'fresh review reports reused positions')
         const downloaded = page.waitForEvent('download')
@@ -1999,10 +2115,10 @@ async function checkReviewPhaseAccessibility(browser) {
         engineProfile: 'lite-single-local', reviewMaxWorkers: 1, theme,
       })), theme)
       await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-      await page.getByRole('button', { name: /^Load / }).first().click()
+      await loadHistoricalGame(page)
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       const phases = page.getByRole('group', { name: 'Accuracy by phase', exact: true })
       await phases.waitFor()
       const report = await page.getByTestId('review-run-summary').innerText()
@@ -2090,7 +2206,7 @@ async function checkReviewExportRecovery(browser) {
       await page.locator('#chessboard-square-e2').click()
       await page.locator('#chessboard-square-e4').click()
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      const review = page.getByRole('button', { name: 'Review Game', exact: true })
+      const review = page.getByRole('button', { name: REVIEW_GAME })
       await review.click()
       await review.waitFor()
       const report = await page.getByTestId('review-run-summary').innerText()
@@ -2307,7 +2423,7 @@ async function checkSavedReviewSearch(browser) {
       await page.getByRole('button', { name: 'Import & Analyze', exact: true }).click()
       await page.locator('.pgn-dialog').waitFor({ state: 'detached' })
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
       await page.getByTestId('review-run-summary').filter({ hasText: 'Completed review' }).waitFor()
       await page.getByRole('button', { name: 'Save review', exact: true }).click()
       const choice = page.getByLabel('Choose a saved review', { exact: true })
@@ -2409,11 +2525,11 @@ async function checkSavedReviews(browser) {
         }))
       }, theme)
       await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-      await page.getByRole('button', { name: /^Load / }).first().click()
+      await loadHistoricalGame(page)
       await page.waitForFunction(() => /Browser QA, White/.test(document.querySelector('.board-meta-game')?.textContent || ''))
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       const originalSource = await page.getByTestId('review-engine-source').innerText()
       const originalAccuracy = await page.locator('.accuracy-summary').innerText()
       /*
@@ -2452,8 +2568,8 @@ async function checkSavedReviews(browser) {
       await page.getByLabel('Engine profile in Engine Lab').selectOption('full-single-cdn')
       await page.waitForFunction(() => document.body.innerText.includes('QA Full'))
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       await page.getByRole('button', { name: 'Save review', exact: true }).click()
       await page.getByText('Review saved on this device.', { exact: false }).waitFor()
       await page.waitForFunction(() => document.querySelectorAll('#saved-review-choice option').length === 2)
@@ -2578,7 +2694,7 @@ async function checkSavedReviews(browser) {
       })
       await compare.click()
       await page.waitForFunction(() => typeof window.__releaseComparisonRead === 'function')
-      const reviewAgain = page.getByRole('button', { name: 'Review Game', exact: true })
+      const reviewAgain = page.getByRole('button', { name: REVIEW_GAME })
       await reviewAgain.focus()
       await page.evaluate(() => window.__releaseComparisonRead())
       await comparison.waitFor()
@@ -2662,7 +2778,7 @@ async function checkSavedReviewDeleteFocus(browser) {
       await page.locator('#chessboard-square-e2').click()
       await page.locator('#chessboard-square-e4').click()
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      const review = page.getByRole('button', { name: 'Review Game', exact: true })
+      const review = page.getByRole('button', { name: REVIEW_GAME })
       await review.click()
       await review.waitFor()
       const report = await page.getByTestId('review-run-summary').innerText()
@@ -2850,8 +2966,8 @@ async function checkSavedReviewRenaming(browser) {
       await page.locator('#chessboard-square-e2').click()
       await page.locator('#chessboard-square-e4').click()
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       const report = await page.getByTestId('review-run-summary').innerText()
       await page.getByRole('button', { name: 'Save review', exact: true }).click()
       await page.getByText('Review saved on this device.', { exact: false }).waitFor()
@@ -3020,8 +3136,8 @@ async function checkReviewNameFocusOwnership(browser) {
         await page.locator('#chessboard-square-e2').click()
         await page.locator('#chessboard-square-e4').click()
         await page.getByRole('button', { name: 'Review', exact: true }).click()
-        await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-        await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+        await page.getByRole('button', { name: REVIEW_GAME }).click()
+        await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
         const report = await page.getByTestId('review-run-summary').innerText()
         await page.getByRole('button', { name: 'Save review', exact: true }).click()
         await page.getByText('Review saved on this device.', { exact: false }).waitFor()
@@ -3153,8 +3269,8 @@ async function checkSavedReviewOpenOwnership(browser) {
         await page.locator('#chessboard-square-e2').click()
         await page.locator('#chessboard-square-e4').click()
         await page.getByRole('button', { name: 'Review', exact: true }).click()
-        await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-        await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+        await page.getByRole('button', { name: REVIEW_GAME }).click()
+        await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
         await page.getByRole('button', { name: 'Save review', exact: true }).click()
         await page.getByText('Review saved on this device.', { exact: false }).waitFor()
         const readStored = () => page.evaluate(() => new Promise((resolve, reject) => {
@@ -3190,7 +3306,7 @@ async function checkSavedReviewOpenOwnership(browser) {
           await page.locator('#chessboard-square-e5 [data-piece="bP"]').waitFor()
         } else if (scenario === 'new-review') {
           await page.getByRole('button', { name: 'Deepen review', exact: true }).click()
-          await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+          await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
           await page.getByTestId('review-run-summary').filter({ hasText: 'Target depth 10' }).waitFor()
         } else if (scenario === 'left-review') {
           await page.getByRole('button', { name: 'Analyze', exact: true }).click()
@@ -3259,8 +3375,8 @@ async function checkReviewBranchNames(browser) {
       }
       await page.getByLabel(/^Opening .+: Queen's Gambit$/).first().waitFor()
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       // The name follows the complete reviewed line even after stepping back
       // to a position before the gambit was played.
       await page.getByRole('button', { name: 'Go to previous move', exact: true }).click()
@@ -3331,7 +3447,7 @@ async function checkReviewStorageFocus(browser) {
       await page.goto(BASE, { waitUntil: 'domcontentloaded' })
       await page.evaluate(scale => { document.documentElement.style.fontSize = `${scale * 100}%` }, scale)
       await page.locator('#chessboard-square-e2').click(); await page.locator('#chessboard-square-e4').click()
-      const review = page.getByRole('button', { name: 'Review Game', exact: true })
+      const review = page.getByRole('button', { name: REVIEW_GAME })
       await review.click(); await review.waitFor()
       const report = await page.getByTestId('review-run-summary').innerText()
       const cursor = await page.locator('.mtree-chip-active').getAttribute('data-node-id')
@@ -3426,8 +3542,8 @@ async function checkReviewBackupExport(browser) {
       await page.locator('#chessboard-square-e2').click()
       await page.locator('#chessboard-square-e4').click()
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       const originalReport = await page.getByTestId('review-run-summary').innerText()
       await page.getByRole('button', { name: 'Save review', exact: true }).click()
       await page.getByText('Review saved on this device.', { exact: false }).waitFor()
@@ -3519,8 +3635,8 @@ async function checkReviewBackupImport(browser) {
       await page.goto(BASE, { waitUntil: 'domcontentloaded' })
       await page.locator('#chessboard-square-e2').click()
       await page.locator('#chessboard-square-e4').click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       await page.getByRole('button', { name: 'Save review', exact: true }).click()
       await page.getByText('Review saved on this device.', { exact: false }).waitFor()
       const download = page.waitForEvent('download')
@@ -3630,7 +3746,8 @@ IDBObjectStore.prototype.add = function(value, ...args) {
           assert(/cancelled|could not finish/.test(abortedNotice), `an aborted transaction reported success: ${abortedNotice}`)
           assert(JSON.stringify(await records(target)) === JSON.stringify(imported), 'aborting after insert success left a partial backup in storage')
           await targetContext.unroute(workerRoute)
-          const almostFull = [...imported, ...Array.from({ length: 46 }, (_, i) => ({ ...original, id: 'capacity-' + i }))]
+          // One slot left.
+          const almostFull = [...imported, ...Array.from({ length: SAVED_REVIEWS_CAPACITY - 1 - imported.length }, (_, i) => ({ ...original, id: 'capacity-' + i }))]
           await replaceRecords(target, almostFull)
           const beforeCapacity = JSON.stringify(await records(target))
           await upload(target, { ...backup, reviews: [{ ...original, id: 'new-a', title: 'New A' }, { ...original, id: 'new-b', title: 'New B' }] })
@@ -3647,7 +3764,7 @@ IDBObjectStore.prototype.add = function(value, ...args) {
           const notices = await Promise.all([target, other].map(tab => tab.locator('.saved-review-notice').innerText()))
           assert(notices.filter(text => text.startsWith('Imported 1 review')).length === 1 && notices.filter(text => text.includes('only 0 remain')).length === 1,
             `two-tab imports did not serialize capacity: ${JSON.stringify(notices)}`)
-          assert((await records(target)).length === 50, 'two-tab import overfilled or evicted a review')
+          assert((await records(target)).length === SAVED_REVIEWS_CAPACITY, 'two-tab import overfilled or evicted a review')
         } else {
           await target.waitForFunction(() => Boolean(navigator.serviceWorker?.controller))
           if (BROWSER_NAME === 'webkit') {
@@ -3717,8 +3834,8 @@ async function checkSavedReviewStorage(browser) {
     await page.locator('#chessboard-square-e2').click()
     await page.locator('#chessboard-square-e4').click()
     await page.getByRole('button', { name: 'Review', exact: true }).click()
-    await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-    await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+    await page.getByRole('button', { name: REVIEW_GAME }).click()
+    await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
     await page.evaluate(() => {
       window.__originalReviewTransaction = IDBDatabase.prototype.transaction
       IDBDatabase.prototype.transaction = function (...args) {
@@ -3750,15 +3867,15 @@ async function checkSavedReviewStorage(browser) {
     await page.getByText('This saved review is missing or unreadable.', { exact: false }).waitFor()
     assert(await page.getByTestId('review-engine-source').innerText() === originalSource, 'corrupt saved data replaced the open report')
     // Prepare one free slot. The two pages save through the actual UI writer.
-    await page.evaluate(() => new Promise(resolve => {
+    await page.evaluate(capacity => new Promise(resolve => {
       const request = indexedDB.open('web-chess-reviews', 1)
       request.onsuccess = () => {
         const db = request.result, tx = db.transaction('runs', 'readwrite'), store = tx.objectStore('runs')
         store.put(window.__originalSavedReview)
-        for (let i = 0; i < 48; i++) store.add({ ...window.__originalSavedReview, id: 'capacity-' + i })
+        for (let i = 0; i < capacity - 2; i++) store.add({ ...window.__originalSavedReview, id: 'capacity-' + i })
         tx.oncomplete = () => { db.close(); resolve() }
       }
-    }))
+    }), SAVED_REVIEWS_CAPACITY)
     await page.getByRole('button', { name: 'Use saved review', exact: true }).click()
     await page.getByText('Saved review opened.', { exact: false }).waitFor()
     const other = await context.newPage()
@@ -3785,7 +3902,7 @@ async function checkSavedReviewStorage(browser) {
         tx.oncomplete = () => db.close()
       }
     }))
-    assert(count === 50, `two-tab save evicted or overfilled the store: ${count}`)
+    assert(count === SAVED_REVIEWS_CAPACITY, `two-tab save evicted or overfilled the store: ${count}`)
     console.log('  saved review storage: quota failure is explicit and retryable; corrupt readings preserve the board; two tabs fill one free slot without eviction')
   } finally { await context.close() }
 }
@@ -3878,8 +3995,8 @@ async function checkSavedReviewEndings(browser) {
       await page.locator('.dialog-section textarea').first().fill(pgn)
       await page.getByRole('button', { name: /Import & Analyze/ }).click()
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       await page.getByRole('button', { name: 'Save review', exact: true }).click()
       await page.getByText('Review saved on this device.', { exact: false }).waitFor()
       await page.getByRole('button', { name: 'Use saved review', exact: true }).click()
@@ -3977,7 +4094,8 @@ async function checkRepetitionReviewCompatibility(browser) {
       await page.getByRole('button', { name: 'Fresh review', exact: true }).click()
       await page.getByTestId('review-run-summary').filter({ hasText: 'Completed review' }).waitFor()
       assert(await countSearches() - before === expected, `review searched ${await countSearches() - before} positions instead of ${expected}`)
-      assert(await page.evaluate(() => window.__engineCount) === (workers === 4 ? 5 : 1), 'the intended serial/pool path did not run')
+      // A limit of 1 still reviews on a pool engine of its own, in the fixed regime.
+      assert(await page.evaluate(() => window.__engineCount) === workers + 1, 'the review did not run on its own pool engines')
       await page.getByRole('button', { name: 'Save review', exact: true }).click()
       await page.getByText('Review saved on this device.', { exact: false }).waitFor()
       const backup = await downloadBackup(page)
@@ -4008,7 +4126,7 @@ async function checkRepetitionReviewCompatibility(browser) {
       await page.getByRole('button', { name: 'Use saved review', exact: true }).click()
       await page.getByTestId('review-run-summary').filter({ hasText: 'Partial review' }).waitFor()
       const resumeBefore = await countSearches()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
       await page.getByTestId('review-run-summary').filter({ hasText: 'Completed review' }).waitFor()
       assert(await countSearches() === resumeBefore, 'resuming searched the known draw or lost reusable readings')
       const restoredBackup = await downloadBackup(page)
@@ -4033,19 +4151,19 @@ async function checkReviewAtRequestedDepth(browser) {
           autoAnalyze: false, searchDepth: 6, engineProfile: 'lite-single-local', reviewMaxWorkers: workers }))
       }, workers)
       await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-      await page.getByRole('button', { name: /^Load / }).first().click()
+      await loadHistoricalGame(page)
       await page.waitForFunction(() => /Browser QA, White/.test(document.querySelector('.board-meta-game')?.textContent || ''))
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       const summary = await page.getByTestId('review-run-summary').innerText()
       assert(summary.includes('Completed review') && summary.includes('Target depth 6'), `depth-6 review was not retained: ${summary}`)
       await page.getByTestId('review-depth-guidance').waitFor()
       assert((await page.locator('.accuracy-summary').innerText()).includes('0/116'), 'shallow or shallow book readings received accuracy grades')
       const completed = await page.evaluate(() => window.__uciCommands.filter(command => command.startsWith('go depth 6')).length)
       assert(completed >= 117, `review did not actually search all positions at depth 6: ${completed}`)
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       assert(await page.evaluate(() => window.__uciCommands.filter(command => command.startsWith('go depth 6')).length) === completed, 'repeat depth-6 review discarded its completed readings')
       await page.getByRole('button', { name: 'Save review', exact: true }).click()
       await page.getByText('Review saved on this device.', { exact: false }).waitFor()
@@ -4062,7 +4180,7 @@ async function checkReviewAtRequestedDepth(browser) {
       assert(layout.height >= 44 && !layout.clips && !layout.overflow, `deepening guidance fails at 200% text: ${JSON.stringify(layout)}`)
       await page.screenshot({ path: `/tmp/web-chess-low-depth-${width}.png` })
       await button.click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       assert((await page.getByTestId('review-run-summary').innerText()).includes('Target depth 10'), 'Deepen review did not capture depth 10')
       assert(await page.evaluate(() => window.__uciCommands.filter(command => command.startsWith('go depth 10')).length) >= 117, 'deepening reused the shallow readings or dispatched a different depth')
       assert(await page.getByTestId('review-depth-guidance').count() === 0, 'deep report still asks for shallow readings to be deepened')
@@ -5351,6 +5469,12 @@ async function checkImportAndReviewIsOnePress(browser) {
  * verifier sent to the token endpoint must hash to the challenge the consent
  * page was given, the explorer must be asked with the new token, and Log out
  * must revoke it and leave no token behind.
+ *
+ * Lichess's token lasts a year, so every way the page lets go of one revokes
+ * it: Log out, Reset saved workspace, and leaving the page, whose revoke has
+ * to reach Lichess while the page unloads. Cancel on the consent page comes
+ * back as `error=access_denied` with Lichess's own description beside it,
+ * and must read as cancelled, not as a failure.
  */
 async function checkLichessLogin(browser) {
   const { createHash } = require('node:crypto')
@@ -5359,14 +5483,30 @@ async function checkLichessLogin(browser) {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   let authorize = null
+  let consentAnswer = 'code'
   await context.route('https://lichess.org/oauth?**', route => {
     authorize = new URL(route.request().url())
     const back = new URL(authorize.searchParams.get('redirect_uri'))
-    back.searchParams.set('code', 'fixture-code')
+    if (consentAnswer === 'cancel') {
+      back.searchParams.set('error', 'access_denied')
+      back.searchParams.set('error_description', 'user cancelled authorization')
+    } else {
+      back.searchParams.set('code', 'fixture-code')
+    }
     back.searchParams.set('state', authorize.searchParams.get('state'))
     return route.fulfill({ contentType: 'text/html', body: `<!doctype html><script>location.replace(${JSON.stringify(back.toString())})</script>` })
   })
+  // Revokes reach the network, so one sent as the page unloads is seen here.
+  const revoked = []
+  await context.route('https://lichess.org/api/token', route => {
+    const request = route.request()
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, DELETE', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' }
+    if (request.method() === 'DELETE') revoked.push(request.headers().authorization)
+    return route.fulfill({ status: 204, headers: cors })
+  })
   try {
+    // Kept before the fake engine's fetch, which answers all of lichess.org.
+    await page.addInitScript(() => { window.__networkFetch = window.fetch.bind(window) })
     await page.addInitScript(fakeEngineScript())
     await page.addInitScript(() => {
       window.__oauthLog = []
@@ -5375,9 +5515,9 @@ async function checkLichessLogin(browser) {
         const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href)
         const headers = new Headers(init.headers || {})
         if (url.hostname === 'lichess.org' && url.pathname === '/api/token') {
-          window.__oauthLog.push({ method: init.method, body: String(init.body || ''), auth: headers.get('Authorization') })
+          window.__oauthLog.push({ method: init.method, body: String(init.body || ''), auth: headers.get('Authorization'), keepalive: Boolean(init.keepalive) })
           return init.method === 'DELETE'
-            ? new Response(null, { status: 204 })
+            ? window.__networkFetch(input, init)
             : new Response(JSON.stringify({ token_type: 'Bearer', access_token: 'lio_fixture', expires_in: 31536000 }), { headers: { 'Content-Type': 'application/json' } })
         }
         if (url.hostname === 'explorer.lichess.org') {
@@ -5393,16 +5533,28 @@ async function checkLichessLogin(browser) {
         workspaceMode: 'analysis', analysisExperience: 'pro', analysisTab: 'analyze', engineProfile: 'lite-single-local', openingSource: 'lichess',
       }))
     })
-    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-    const startFresh = page.getByRole('button', { name: /start fresh/i })
-    if (await startFresh.count()) await startFresh.first().click()
     const card = page.locator('.opening-intel-card')
-    const [popup] = await Promise.all([
-      context.waitForEvent('page'),
-      card.getByRole('button', { name: 'Log in with Lichess', exact: true }).click(),
-    ])
+    const open = async () => {
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const startFresh = page.getByRole('button', { name: /start fresh/i })
+      if (await startFresh.count()) await startFresh.first().click()
+    }
+    const logIn = async () => {
+      const [popup] = await Promise.all([
+        context.waitForEvent('page'),
+        card.getByRole('button', { name: 'Log in with Lichess', exact: true }).click(),
+      ])
+      await popup.waitForEvent('close', { timeout: 5000 }).catch(() => {})
+    }
+    const waitForRevokes = async (count, why) => {
+      const deadline = Date.now() + 10000
+      while (revoked.length < count && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
+      assert(revoked.length === count && revoked.every(auth => auth === 'Bearer lio_fixture'),
+        `${why} did not revoke the login's token on Lichess: ${JSON.stringify(revoked)}`)
+    }
+    await open()
+    await logIn()
     await card.getByTestId('lichess-login-status').waitFor({ timeout: 15000 })
-    await popup.waitForEvent('close', { timeout: 5000 }).catch(() => {})
     assert(authorize, 'the popup never reached the Lichess consent page')
     const params = Object.fromEntries(authorize.searchParams)
     assert(params.response_type === 'code' && params.code_challenge_method === 'S256' && params.client_id && !params.scope
@@ -5420,10 +5572,34 @@ async function checkLichessLogin(browser) {
 
     await card.getByRole('button', { name: 'Log out', exact: true }).click()
     await page.waitForFunction(() => window.__oauthLog.some(entry => entry.method === 'DELETE' && entry.auth === 'Bearer lio_fixture'))
+    await waitForRevokes(1, 'Log out')
     assert(await card.getByLabel('Lichess API token', { exact: true }).inputValue() === '', 'Log out left the token in place')
     assert(await card.getByRole('button', { name: 'Log in with Lichess', exact: true }).count() === 1, 'Log out did not offer the login again')
+
+    // Cancel on Lichess's consent page reads as cancelled.
+    consentAnswer = 'cancel'
+    await logIn()
+    await card.getByRole('alert').filter({ hasText: 'Lichess login cancelled.' }).waitFor({ timeout: 10000 })
+    assert(await card.getByRole('button', { name: 'Log in with Lichess', exact: true }).count() === 1, 'a cancelled login did not offer the login again')
+    consentAnswer = 'code'
+
+    // Reset saved workspace clears the token field, and revokes a login's token.
+    await logIn()
+    await card.getByTestId('lichess-login-status').waitFor({ timeout: 15000 })
+    await page.getByRole('button', { name: /Open settings/ }).click()
+    await page.locator('.settings-body').waitFor({ timeout: 10000 })
+    await page.locator('.advanced-settings summary:has-text("Advanced engine options")').click()
+    await page.getByRole('button', { name: 'Reset saved workspace', exact: true }).click()
+    await waitForRevokes(2, 'Reset saved workspace')
+
+    // Leaving the page revokes it too, on the way out.
+    await open()
+    await logIn()
+    await card.getByTestId('lichess-login-status').waitFor({ timeout: 15000 })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitForRevokes(3, 'Leaving the page')
     assert(errors.length === 0, `Lichess login errors: ${errors.join('; ')}`)
-    console.log('  lichess login: scopeless PKCE popup, verifier matches the challenge, explorer asked with the token, nothing stored, Log out revokes')
+    console.log('  lichess login: scopeless PKCE popup, verifier matches the challenge, explorer asked with the token, nothing stored; Cancel reads as cancelled; Log out, Reset saved workspace and leaving the page each revoke it')
   } finally {
     await context.close()
   }
@@ -5438,13 +5614,19 @@ async function checkLichessLogin(browser) {
  * leaves the queen to a knight (Brilliant). Pro view shows none of them, and
  * the method's numbers are the ones the grading uses.
  */
-async function checkCoachNotes(browser) {
+const OPERA_GAME = '1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0'
+
+/**
+ * The fake engine's script for the Opera game, for the 'practice-ownership'
+ * scenario: 10...cxb5 a blunder, 11.Bxb5+ Great, 12...Rd8 a mistake, 13.Rxd7
+ * a Miss and 16.Qb8+ Brilliant. White's evaluation before each position, and
+ * the engine's move where it is not the one played; everything else is the
+ * move played.
+ */
+function operaGameReadings() {
   const { Chess } = require('chess.js')
-  const pgn = '1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0'
-  const source = new Chess(); source.loadPgn(pgn)
+  const source = new Chess(); source.loadPgn(OPERA_GAME)
   const played = source.history({ verbose: true })
-  // White's evaluation before each position, and the engine's move where it
-  // is not the one played; everything else is the move played.
   const whiteEval = index => index <= 19 ? 30 : index <= 23 ? 300 : index === 24 ? 900 : 500
   const otherBest = { 19: 'e7b4', 23: 'e7b4', 24: 'b5d7' }
   const game = new Chess(), readings = { byFen: {}, byMoves: {} }, moves = []
@@ -5456,6 +5638,12 @@ async function checkCoachNotes(browser) {
     readings.byFen[game.fen()] = reading; readings.byMoves[moves.join(' ')] = reading
     if (index < played.length) { game.move(played[index].san); moves.push(played[index].lan) }
   }
+  return readings
+}
+
+async function checkCoachNotes(browser) {
+  const pgn = OPERA_GAME
+  const readings = operaGameReadings()
   for (const view of ['beginner', 'pro']) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
     const page = await context.newPage(), errors = []
@@ -5489,8 +5677,9 @@ async function checkCoachNotes(browser) {
         assert(JSON.stringify(noted) === JSON.stringify(['Bxb5+ Great', 'Rxd7 Miss', 'Qb8+ Brilliant']),
           `the coach notes are not on the scripted moves: ${JSON.stringify(noted)}`)
         assert(/brilliant 1/i.test(summary) && /great 1/i.test(summary) && /miss 1/i.test(summary), `the coach notes summary is wrong: ${summary}`)
-        const label = await page.locator('.review-move-row', { hasText: 'Qb8+' }).getAttribute('aria-label')
-        assert(/Brilliant/.test(label), `the Brilliant note is not in the row's name: ${label}`)
+        // The row is named by its content: the move, then its grade and note.
+        const named = await page.getByRole('button', { name: /^Go to 16\. Qb8\+\W+Best\W+Brilliant\b/ }).count()
+        assert(named === 1, `the Brilliant note is not in the row's name (${named} rows named so)`)
         // Black played none of them: the counts follow the side filter.
         await page.locator('.review-filter-row').getByRole('button', { name: 'Black', exact: true }).click()
         assert(await page.getByTestId('review-coach-notes').count() === 0, 'Black-only counts still show White\'s notes')
@@ -5505,6 +5694,291 @@ async function checkCoachNotes(browser) {
       }
       assert(errors.length === 0, `coach notes errors: ${errors.join('; ')}`)
       console.log(`  coach notes (${view}): ${view === 'pro' ? 'none in Pro view' : 'Great after a blunder, Miss after a mistake, Brilliant for the queen offer, counted by side'}; the method shows the thresholds in use`)
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
+ * A finished review leads with its key moments.
+ *
+ * It used to end on the game's last position with "Review Game" still the
+ * first button in the tab and the list of costly moves below the fold, so going
+ * back to the moves that mattered -- the thing a review is for -- was the last
+ * thing on the screen. Now the Key moments card is the top of the tab: one line
+ * saying what was found, "First key moment" as the one primary button, a run of
+ * practice beside it, and the moments grouped as costly moves, missed chances
+ * and good moves. "Review Game" steps back below them as a quiet "Re-run
+ * review".
+ *
+ * The measure is the milestone's: from a finished review any costly move is
+ * one press away and practice is at most two, at 1280px and at 375px. On the
+ * phone the card's top has to be on screen when the review ends, under the
+ * pinned board -- scroll anchoring had left it 188px above the viewport.
+ */
+async function checkAFinishedReviewLeadsWithItsKeyMoments(browser) {
+  const readings = operaGameReadings()
+  for (const [view, width, height, theme] of [['beginner', 1280, 900, 'dark'], ['beginner', 375, 812, 'light'], ['pro', 1280, 900, 'light']]) {
+    const touch = width <= 900
+    const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce', hasTouch: touch })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    const label = `${view}, ${width}px`
+    try {
+      await page.addInitScript(fakeEngineScript('practice-ownership'))
+      await page.addInitScript(({ view, readings, theme }) => {
+        window.__practiceReadings = readings
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', analysisExperience: view, autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, theme }))
+      }, { view, readings, theme })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
+      await page.locator('.pgn-dialog textarea').fill(OPERA_GAME)
+      await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      const card = page.getByTestId('key-moments')
+      await card.waitFor({ timeout: 30000 })
+      await page.waitForTimeout(300)
+
+      // Landed: the card's heading, summary and first button can be seen and hit.
+      const first = card.getByRole('button', { name: /^First key moment, / })
+      const landed = await first.evaluate(button => {
+        const section = button.closest('[data-testid="key-moments"]')
+        const heading = section.querySelector('h3').getBoundingClientRect()
+        const box = button.getBoundingClientRect()
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+        const headingHit = document.elementFromPoint(heading.x + 24, heading.y + heading.height / 2)
+        return {
+          buttonHit: button.contains(hit),
+          headingHit: Boolean(headingHit && section.contains(headingHit)),
+          headingTop: Math.round(heading.top), viewport: innerHeight,
+        }
+      })
+      assert(landed.buttonHit && landed.headingHit && landed.headingTop >= 0 && landed.headingTop < landed.viewport,
+        `(${label}) the finished review did not land on its key moments: ${JSON.stringify(landed)}`)
+
+      const summary = (await page.getByTestId('key-moments-summary').innerText()).trim()
+      assert(summary === '2 costly moves · 1 missed chance · 2 good moves', `(${label}) the summary reads "${summary}"`)
+
+      // One primary action in the card, and the review's own button quiet below it.
+      const order = await page.evaluate(() => {
+        const section = document.querySelector('[data-testid="key-moments"]')
+        const primaries = [...section.querySelectorAll('.btn-primary')].map(el => el.textContent.trim())
+        const rerun = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Re-run review')
+        const reviewGame = [...document.querySelectorAll('button')].filter(button => button.textContent.trim() === 'Review Game').length
+        return {
+          primaries,
+          rerun: Boolean(rerun),
+          rerunPrimary: Boolean(rerun?.classList.contains('btn-primary')),
+          rerunAfter: Boolean(rerun && (section.compareDocumentPosition(rerun) & Node.DOCUMENT_POSITION_FOLLOWING)),
+          reviewGame,
+        }
+      })
+      assert(order.primaries.length === 1 && /^First key moment/.test(order.primaries[0]),
+        `(${label}) the card's primary action is not "First key moment": ${JSON.stringify(order.primaries)}`)
+      assert(order.rerun && !order.rerunPrimary && order.rerunAfter && order.reviewGame === 0,
+        `(${label}) a finished review still leads with its button: ${JSON.stringify(order)}`)
+
+      const groups = await page.evaluate(() => Object.fromEntries(['costly', 'missed', 'good'].map(group => [group,
+        [...document.querySelectorAll(`.key-moment-group-${group} .critical-moment-move`)]
+          .map(move => move.textContent.replace(/\s+/g, ' ').trim())])))
+      const coach = view === 'beginner'
+      const expected = {
+        costly: ['10... cxb5 Blunder', '12... Rd8 Mistake'],
+        missed: [`13. Rxd7 Inaccuracy${coach ? ' · Miss' : ''}`],
+        good: [`11. Bxb5+ Best${coach ? ' · Great' : ''}`, `16. Qb8+ Best${coach ? ' · Brilliant' : ''}`],
+      }
+      assert(JSON.stringify(groups) === JSON.stringify(expected),
+        `(${label}) the moments are not grouped as scripted: ${JSON.stringify(groups)}`)
+
+      // Any costly move is one press away: the first, the next, and a row.
+      await first.click()
+      await waitForBoardPiece(page, 'b5', 'White knight')
+      const count = page.locator('.key-moment-count')
+      assert(await count.innerText() === 'Key moment 1 of 5', `(${label}) First key moment did not stand on the first: ${await count.innerText()}`)
+      await card.getByRole('button', { name: 'Next key moment, 11. Bxb5+', exact: true }).click()
+      await count.filter({ hasText: 'Key moment 2 of 5' }).waitFor()
+      await card.getByRole('button', { name: 'Previous key moment, 10... cxb5', exact: true }).click()
+      await count.filter({ hasText: 'Key moment 1 of 5' }).waitFor()
+      // A row is named by what it shows, the grade included, not the move alone.
+      await card.getByRole('button', { name: /^Review position before 13\. Rxd7 Inaccuracy\b/ }).click()
+      await count.filter({ hasText: 'Key moment 4 of 5' }).waitFor()
+      await waitForBoardPiece(page, 'd7', 'Black knight')
+
+      // Practice is one press, and the run carries on through the three faults.
+      await card.getByRole('button', { name: 'Practice these 3 moments', exact: true }).click()
+      const prompt = page.locator('[data-review-practice]')
+      for (const [at, move] of [[1, '10... cxb5'], [2, '12... Rd8'], [3, '13. Rxd7']]) {
+        await prompt.locator('.practice-run-count').filter({ hasText: `${at}/3` }).waitFor()
+        const status = await prompt.getByRole('status').getAttribute('aria-label')
+        assert(status === `Practice the position before ${move}. Find a better move.`,
+          `(${label}) practice ${at} of 3 asks the wrong position: ${status}`)
+        assert(await page.locator('.critical-moment-best').count() === 0, `(${label}) the answers are on show during practice ${at}`)
+        await prompt.getByRole('button', { name: 'Show move', exact: true }).click()
+        const next = prompt.getByRole('button', { name: `Next moment, ${at + 1} of 3`, exact: true })
+        if (at < 3) await next.click()
+        else assert(await prompt.locator('.practice-run-next').count() === 0, `(${label}) the run offers a moment past its last`)
+      }
+      await prompt.getByRole('button', { name: 'Exit', exact: true }).click()
+      await prompt.waitFor({ state: 'detached' })
+
+      // Re-run is still there for a changed depth or engine, and leads back here.
+      await page.getByRole('button', { name: 'Re-run review', exact: true }).click()
+      await card.getByRole('button', { name: /^(First|Next) key moment, / }).waitFor({ timeout: 30000 })
+      assert(errors.length === 0, `(${label}) page errors: ${errors.join('; ')}`)
+      console.log(`  key moments (${label}): landed on the card, "${summary}"; First/Next/Previous and a row each one press; practice ran 3 moments; Re-run quiet below`)
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
+ * A game short enough to read every reading of: 2...Qg5 puts the queen where
+ * the knight takes it, 3.d3 lets it go, and 3...Qg6 takes it home. One blunder that leaves a piece
+ * to be taken, cited from after it, and one that misses the win of it, cited
+ * from before -- the two sides of a why-line (`whyLines.ts`). The lines are
+ * scripted whole, so the cited moves are known.
+ */
+const QUEEN_LEFT_GAME = '1. e4 e5 2. Nf3 Qg5 3. d3 Qg6 *'
+
+function queenLeftReadings() {
+  const { Chess } = require('chess.js')
+  // Side to move's point of view, as the engine reports it.
+  const script = [
+    { cp: 30, move: 'e2e4' },
+    { cp: -30, move: 'e7e5' },
+    { cp: 30, move: 'g1f3' },
+    { cp: -30, move: 'b8c6', pv: 'b8c6 f1b5' },
+    { cp: 900, move: 'f3g5', pv: 'f3g5 g8f6 d2d3' },
+    { cp: 0, move: 'g5g6', pv: 'g5g6 b1c3' },
+    { cp: 30, move: 'b1c3' },
+  ]
+  const game = new Chess(), readings = { byFen: {}, byMoves: {} }, moves = []
+  const played = ['e2e4', 'e7e5', 'g1f3', 'd8g5', 'd2d3', 'g5g6']
+  script.forEach((reading, index) => {
+    const scripted = { ...reading, depths: [16, 22] }
+    readings.byFen[game.fen()] = scripted; readings.byMoves[moves.join(' ')] = scripted
+    const uci = played[index]
+    if (uci) { game.move({ from: uci.slice(0, 2), to: uci.slice(2, 4) }); moves.push(uci) }
+  })
+  return readings
+}
+
+/**
+ * Every mistake and blunder says why, in a sentence that cites a line.
+ *
+ * Standing at a fault -- before it, where "Next key moment" lands, or just
+ * after it, where a row of the move list goes -- the Key moments card reads
+ * the reason off the two readings that graded the move and prints the line
+ * they hold, each move a button that shows where it lands and plays the line
+ * on the board when pressed. Coach view keeps a line back while it would
+ * answer the practice question in front of the reader, the engine's move
+ * from before a fault, or the reply to a blunder the next move missed, and
+ * says the sentence without the move instead; showing the answer shows the
+ * line.
+ */
+async function checkAMistakeSaysWhy(browser) {
+  const readings = queenLeftReadings()
+  for (const [view, width, height, theme] of [['pro', 1280, 900, 'light'], ['beginner', 375, 812, 'dark']]) {
+    const touch = width <= 900
+    const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce', hasTouch: touch })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    const label = `${view}, ${width}px`
+    try {
+      await page.addInitScript(fakeEngineScript('practice-ownership'))
+      await page.addInitScript(({ view, readings, theme }) => {
+        window.__practiceReadings = readings
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', analysisExperience: view, autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, theme }))
+      }, { view, readings, theme })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
+      await page.locator('.pgn-dialog textarea').fill(QUEEN_LEFT_GAME)
+      await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      const card = page.getByTestId('key-moments')
+      await card.waitFor({ timeout: 30000 })
+      const summary = (await page.getByTestId('key-moments-summary').innerText()).trim()
+      // 3...Qg6, the engine's move straight after 3.d3, is Great.
+      assert(summary === '1 costly move · 1 missed chance · 1 good move', `(${label}) the summary reads "${summary}"`)
+
+      const whyLines = page.getByTestId('why-lines')
+      assert(await whyLines.getAttribute('aria-live') === 'polite', `(${label}) the why-lines are not read out as they change`)
+      // At the end of the game the board stands at no fault, and nothing is said.
+      assert(await page.getByTestId('why-line').count() === 0, `(${label}) a why-line shows away from any fault`)
+      const read = () => page.getByTestId('why-line').evaluateAll(lines => lines.map(line => ({
+        text: line.querySelector('.why-line-text').textContent.replace(/\s+/g, ' ').trim(),
+        moves: [...line.querySelectorAll('button.pv-move')].map(button => button.getAttribute('aria-label')),
+        overflow: line.scrollWidth - line.clientWidth,
+      })))
+      const line = ['Play this line up to 3. Nxg5', 'Play this line up to 3... Nf6', 'Play this line up to 4. d3']
+      const coach = view === 'beginner'
+
+      // Before 2...Qg5: why it was a blunder. Its line, the reply, is the move
+      // 3.d3 then missed, so Coach view says the sentence and keeps the line.
+      await card.getByRole('button', { name: 'First key moment, 2... Qg5', exact: true }).click()
+      await waitForBoardPiece(page, 'd8', 'Black queen')
+      const qg5 = coach
+        ? { text: '2... Qg5 · Blunder. This leaves the queen on g5 to be taken.', moves: [], overflow: 0 }
+        : { text: '2... Qg5 · Blunder. This leaves the queen on g5 to be taken:', moves: line, overflow: 0 }
+      let said = await read()
+      assert(JSON.stringify(said) === JSON.stringify([qg5]), `(${label}) before 2... Qg5 the card says ${JSON.stringify(said)}`)
+
+      // Before 3.d3, which is also just after 2...Qg5: both, in the order played.
+      await card.getByRole('button', { name: 'Next key moment, 3. d3', exact: true }).click()
+      await waitForBoardPiece(page, 'g5', 'Black queen')
+      const d3 = coach
+        ? { text: '3. d3 · Blunder · Miss. The queen on g5 could have been won.', moves: [], overflow: 0 }
+        : { text: '3. d3 · Blunder. 3. Nxg5 would have won the queen on g5:', moves: line, overflow: 0 }
+      said = await read()
+      assert(JSON.stringify(said) === JSON.stringify([qg5, d3]), `(${label}) before 3. d3 the card says ${JSON.stringify(said)}`)
+
+      if (coach) {
+        // Showing the answer shows the lines; the next question hides them again.
+        await card.getByRole('button', { name: 'Practice these 2 moments', exact: true }).click()
+        const prompt = page.locator('[data-review-practice]')
+        await prompt.locator('.practice-run-count').filter({ hasText: '1/2' }).waitFor()
+        said = await read()
+        assert(JSON.stringify(said) === JSON.stringify([qg5]), `(${label}) the first question shows a line: ${JSON.stringify(said)}`)
+        await prompt.getByRole('button', { name: 'Show move', exact: true }).click()
+        await page.getByTestId('why-line').locator('button.pv-move').first().waitFor()
+        said = await read()
+        assert(said.length === 1 && said[0].moves.join() === line.join() && /taken:$/.test(said[0].text),
+          `(${label}) the answer is shown and the line is not: ${JSON.stringify(said)}`)
+        await prompt.getByRole('button', { name: 'Next moment, 2 of 2', exact: true }).click()
+        await prompt.locator('.practice-run-count').filter({ hasText: '2/2' }).waitFor()
+        said = await read()
+        assert(JSON.stringify(said) === JSON.stringify([qg5, d3]), `(${label}) the second question shows a line: ${JSON.stringify(said)}`)
+        await prompt.getByRole('button', { name: 'Show move', exact: true }).click()
+        await page.getByTestId('why-line').nth(1).locator('button.pv-move').first().waitFor()
+        said = await read()
+        assert(said.map(entry => entry.moves.join()).join('|') === [line.join(), line.join()].join('|')
+          && said[1].text === '3. d3 · Blunder · Miss. 3. Nxg5 would have won the queen on g5:',
+        `(${label}) the second answer is shown and its lines are not: ${JSON.stringify(said)}`)
+      }
+      assert(said.every(entry => entry.overflow <= 0), `(${label}) a why-line spills out of its card: ${JSON.stringify(said)}`)
+
+      // A move of the line shows where it lands, without leaving the game.
+      const reply = page.getByTestId('why-line').nth(1).getByRole('button', { name: 'Play this line up to 3... Nf6', exact: true })
+      await reply.focus()
+      await page.locator('.board-meta-preview').filter({ hasText: '3... Nf6' }).waitFor()
+      await waitForBoardPiece(page, 'g5', 'White knight')
+      await waitForBoardPiece(page, 'f6', 'Black knight')
+      await reply.blur()
+      await page.locator('.board-meta-preview').waitFor({ state: 'detached' })
+      await waitForBoardPiece(page, 'g5', 'Black queen')
+
+      // And plays it on the board when pressed: a variation, as any engine
+      // line, and the end of the practice question it answers.
+      await page.getByTestId('why-line').nth(1).getByRole('button', { name: 'Play this line up to 4. d3', exact: true }).click()
+      if (coach) await page.locator('[data-review-practice]').waitFor({ state: 'detached' })
+      await waitForBoardPiece(page, 'g5', 'White knight')
+      await waitForBoardPiece(page, 'd3', 'White pawn')
+      await waitForBoardPiece(page, 'f6', 'Black knight')
+      const moves = await page.locator('.moves-list').first().innerText()
+      assert(/Nxg5/.test(moves) && /d3/.test(moves), `(${label}) the line did not land in the move list: ${moves}`)
+
+      assert(errors.length === 0, `(${label}) page errors: ${errors.join('; ')}`)
+      console.log(`  why-lines (${label}): "${qg5.text}" and "${d3.text}"; a move previews in place and plays as a variation${coach ? '; lines kept back until the answer shows' : ''}`)
     } finally {
       await context.close()
     }
@@ -5855,12 +6329,26 @@ async function checkAHintSaysWhereToLookOnlyIfItIsDrawn(browser) {
  * The readout is only drawn while the sweep is unfinished, so this watches it
  * rather than waiting for it to read N/N, which is the one thing it can never
  * say.
+ *
+ * The sweep is background work, and the Analyze tab does not offer to stop
+ * it: its Stop came and went with each 70ms search, too briefly to press, and
+ * where it wrapped (320px at 200% text) the panel under it jumped 64px in and
+ * out every ~55ms. Counted by a MutationObserver from the first frame, so one
+ * appearance between two polls is enough to fail.
  */
 async function checkAnImportSweepRunsToTheEnd(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const page = await context.newPage()
   try {
     await page.addInitScript(fakeEngineScript())
+    await page.addInitScript(() => {
+      window.__stopAppearances = 0
+      new MutationObserver(records => {
+        for (const record of records) for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && (node.matches('.analysis-stop') || node.querySelector('.analysis-stop'))) window.__stopAppearances += 1
+        }
+      }).observe(document, { subtree: true, childList: true })
+    })
     await page.goto(BASE, { waitUntil: 'domcontentloaded' })
     const startFresh = page.getByRole('button', { name: /start fresh/i })
     if (await startFresh.count()) await startFresh.first().click()
@@ -5884,6 +6372,10 @@ async function checkAnImportSweepRunsToTheEnd(browser) {
     let gone = false
     while (Date.now() < deadline) {
       const now = await readSweep()
+      // Stop is counted from the sweep's first readout: before it the engine
+      // boots and then reads the board's own position, and both of those are
+      // a search the reader may stop.
+      if (now && !seen) await page.evaluate(() => { window.__stopAppearances = 0 })
       if (now) { seen = now; gone = false }
       else if (seen) { gone = true; break }
       await page.waitForTimeout(120)
@@ -5891,7 +6383,9 @@ async function checkAnImportSweepRunsToTheEnd(browser) {
     assert(seen, 'the import queued no background sweep, so nothing here was measured')
     assert(seen.total > 1, `a sweep of ${seen.total} position(s) proves nothing about one that has to make progress`)
     assert(gone, `the sweep stopped at ${seen.done}/${seen.total} and the readout never closed`)
-    console.log(`  import sweep: reached ${seen.done}/${seen.total} and closed`)
+    const stops = await page.evaluate(() => window.__stopAppearances)
+    assert(stops === 0, `the Analyze tab offered Stop ${stops} times for the background sweep`)
+    console.log(`  import sweep: reached ${seen.done}/${seen.total} and closed, with no Stop offered for it`)
   } finally {
     await context.close()
   }
@@ -6279,7 +6773,7 @@ async function checkOpponentRetry(browser, scenarios = ['step', 'chosen-focus', 
           && Math.abs(document.querySelector('.main-container').getBoundingClientRect().height - innerHeight) < 1)
         const viaCommand = scenario.startsWith('command')
         const paletteInput = page.getByRole('combobox', { name: 'Search commands', exact: true })
-        const retryCommand = page.locator('[data-command-id="retry-opponent"] button')
+        const retryCommand = page.locator('[data-command-id="retry-opponent"]')
         const queryRetry = async () => {
           if (scenario === 'command') await page.keyboard.press('Control+k')
           else await page.getByTestId('command-palette-btn').click()
@@ -6329,7 +6823,7 @@ async function checkOpponentRetry(browser, scenarios = ['step', 'chosen-focus', 
           if (scenario === 'position-root') await page.getByRole('button', { name: 'Go to first position', exact: true }).click()
           await page.getByTestId('command-palette-btn').click()
           await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Play from this position')
-          await page.locator('[data-command-id="play-from-here"] button').click()
+          await page.locator('[data-command-id="play-from-here"]').click()
           assert(await page.locator('.mtree-chip').count() === 0, 'Play from here kept the old moves instead of the selected root')
           assert(await page.locator('#chessboard-square-e4 [data-piece="wP"]').count() === (scenario === 'position-game' ? 1 : 0), 'Play from here changed its selected position')
           await page.evaluate(scenario => { window.__previewEndingPv = scenario === 'position-game' ? 'g1f3' : 'e7e5' }, scenario)
@@ -6532,6 +7026,95 @@ async function checkAnEngineIsNotChargedForItsOwnBoot(browser) {
   } finally {
     await context.close()
   }
+}
+
+/**
+ * react-chessboard 5.10 added a page-wide `contextmenu` listener for every
+ * drag of a piece and never took it away (react-chessboard #233): a long
+ * game left hundreds of them on `window`, each one a closure over a finished
+ * drag. 5.12 removes it when the drag ends. Counted here by wrapping
+ * `window.addEventListener`, across drops that land and drops that bounce.
+ *
+ * 5.12 also reads arrow colours from a `colors` table before the older
+ * single-colour props, and its defaults bring their own: an upgrade that left
+ * the table out drew every right-drag arrow in the library's colours. Arrows
+ * take the colours a square mark takes, by the same rule -- Shift for the
+ * second, Control, Command or Option for the third.
+ */
+async function checkBoardDragsLeaveNoListeners(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const page = await context.newPage()
+  try {
+    await page.addInitScript(() => {
+      const live = new Set()
+      const add = window.addEventListener, remove = window.removeEventListener
+      window.addEventListener = function (type, listener, options) {
+        if (type === 'contextmenu') live.add(listener)
+        return add.call(this, type, listener, options)
+      }
+      window.removeEventListener = function (type, listener, options) {
+        if (type === 'contextmenu') live.delete(listener)
+        return remove.call(this, type, listener, options)
+      }
+      window.__contextMenuListeners = () => live.size
+    })
+    await page.addInitScript(fakeEngineScript())
+    await page.addInitScript(() => localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({
+      workspaceMode: 'analysis', analysisExperience: 'pro', analysisTab: 'analyze', autoAnalyze: false,
+    })))
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    const startFresh = page.getByRole('button', { name: /start fresh/i })
+    if (await startFresh.count()) await startFresh.first().click()
+    await page.locator('#chessboard-square-g1 [data-piece="wN"]').waitFor()
+    const centre = async square => {
+      const box = await page.locator(`#chessboard-square-${square}`).boundingBox()
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }
+    const drag = async (from, to, button = 'left') => {
+      const a = await centre(from), b = await centre(to)
+      await page.mouse.move(a.x, a.y)
+      await page.mouse.down({ button })
+      for (let step = 1; step <= 5; step += 1) await page.mouse.move(a.x + (b.x - a.x) * step / 5, a.y + (b.y - a.y) * step / 5)
+      await page.mouse.up({ button })
+    }
+    // The first mouse action also brings Playwright's own hit-target listener,
+    // so the count starts after one drag.
+    await drag('g1', 'g5')
+    await page.locator('#chessboard-square-g1 [data-piece="wN"]').waitFor()
+    const before = await page.evaluate(() => window.__contextMenuListeners())
+    // Six that bounce back to g1, then a move for each side.
+    for (let index = 0; index < 6; index += 1) {
+      await drag('g1', 'g5')
+      await page.locator('#chessboard-square-g1 [data-piece="wN"]').waitFor()
+    }
+    await drag('g1', 'f3')
+    await page.locator('#chessboard-square-f3 [data-piece="wN"]').waitFor()
+    await drag('g8', 'f6')
+    await page.locator('#chessboard-square-f6 [data-piece="bN"]').waitFor()
+    await page.waitForTimeout(200)
+    const after = await page.evaluate(() => window.__contextMenuListeners())
+    assert(after <= before, `eight drags left ${after - before} page-wide contextmenu listeners behind (${before} before, ${after} after)`)
+
+    const arrowColour = async (from, to, modifier) => {
+      if (modifier) await page.keyboard.down(modifier)
+      await drag(from, to, 'right')
+      if (modifier) await page.keyboard.up(modifier)
+      const arrow = page.locator(`.board-surface path[marker-end*="-${from}-${to}"]`)
+      // Attached, not visible: Playwright calls an SVG path hidden.
+      await arrow.waitFor({ state: 'attached', timeout: 3000 })
+      return (await arrow.getAttribute('stroke') || '').toLowerCase()
+    }
+    const colours = {
+      none: await arrowColour('e2', 'e4'),
+      Shift: await arrowColour('d2', 'd4', 'Shift'),
+      Control: await arrowColour('c2', 'c4', 'Control'),
+      Meta: await arrowColour('b1', 'c3', 'Meta'),
+      Alt: await arrowColour('a2', 'a4', 'Alt'),
+    }
+    const expected = { none: '#3b82f6', Shift: '#e879f9', Control: '#f8fafc', Meta: '#f8fafc', Alt: '#f8fafc' }
+    assert(JSON.stringify(colours) === JSON.stringify(expected), `right-drag arrows are not drawn in the mark colours: ${JSON.stringify(colours)}`)
+    console.log(`  board drags: ${before} page-wide contextmenu listener(s) before eight drags and ${after} after; arrows take the mark colours for no key, Shift, Control, Command and Option`)
+  } finally { await context.close() }
 }
 
 /**
@@ -6852,7 +7435,7 @@ async function checkAPaletteTabCommandGoesThere(browser) {
     const choose = async id => {
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
       await page.locator('.command-palette').waitFor()
-      await page.locator(`[data-command-id="${id}"] button`).click()
+      await page.locator(`[data-command-id="${id}"]`).click()
       await page.locator('.command-palette').waitFor({ state: 'detached' })
     }
     const preference = () => page.evaluate(() => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1')).rightPanelWidth)
@@ -7015,7 +7598,7 @@ async function checkASmallDeviceGetsSmallDefaults(browser) {
     // bottom tier in the other two.
     assert(hash === 16, `a 2GB device was given ${hash} MB of hash`)
     assert(multiPv === 1, `a 2GB dual-core device was given ${multiPv} analysis lines`)
-    assert(/up to 1 engine, 1 thread each, 16 MB hash each/i.test(plan),
+    assert(/up to 1 engine, 1 thread and 16 MB hash each, cleared before every position/i.test(plan),
       `a 2GB dual-core device was planned a bigger review pool: ${JSON.stringify(plan)}`)
     console.log(`  small device: 2GB dual-core gets 16 MB hash, 1 line, and "${plan.replace(/^Long reviews: /, '').split('.')[0]}"`)
   } finally {
@@ -7480,7 +8063,7 @@ async function checkPositionSetupKeyboard(browser) {
       await page.locator('#chessboard-square-e4 [data-piece="wP"]').waitFor()
       await page.getByTestId('command-palette-btn').click()
       await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('set up position')
-      const command = page.locator('[data-command-id="setup-position"] button')
+      const command = page.locator('[data-command-id="setup-position"]')
       assert(await command.isEnabled(), 'Commands cannot open the position editor from the starting board')
       await command.focus()
       await page.keyboard.press('Enter')
@@ -9833,7 +10416,7 @@ async function checkInternationalLibrarySearch(browser) {
       await page.getByTestId('command-palette-btn').click()
       const commands = page.getByRole('combobox', { name: 'Search commands', exact: true })
       await commands.fill('re\u0301view')
-      await page.locator('[data-command-id="tab-review"] button').waitFor()
+      await page.locator('[data-command-id="tab-review"]').waitFor()
       await commands.press('Enter')
       await page.getByRole('button', { name: 'Review', exact: true }).waitFor()
       assert(await page.getByRole('button', { name: 'Review', exact: true }).getAttribute('aria-pressed') === 'true', 'accented Commands query did not open the matching tab')
@@ -9877,7 +10460,7 @@ async function checkLibraryEditing(browser) {
       await page.getByTestId('command-palette-btn').click()
       const commands = page.getByRole('combobox', { name: 'Search commands', exact: true })
       await commands.fill('save game')
-      assert(await page.locator('[data-command-id="save-library"] button').isEnabled(), 'Save game to Library is unavailable after a move')
+      assert(await page.locator('[data-command-id="save-library"]').isEnabled(), 'Save game to Library is unavailable after a move')
       await commands.press('Enter')
       const dialog = page.locator('.library-dialog')
       const name = dialog.locator('[data-library-name]')
@@ -10423,7 +11006,7 @@ async function checkAutoSaveCursor(browser) {
       const fen = async () => {
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('copy fen')
-        await page.locator('[data-command-id="copy-fen"] button').click()
+        await page.locator('[data-command-id="copy-fen"]').click()
         await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
         return page.evaluate(() => window.__cursorCopies.at(-1))
       }
@@ -10653,11 +11236,11 @@ async function checkPositionStudyNotes(browser) {
       const copyCommand = async () => {
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('copy pgn')
-        return page.locator('[data-command-id="copy-pgn"] button')
+        return page.locator('[data-command-id="copy-pgn"]')
       }
       assert(await (await copyCommand()).isDisabled(), 'the untouched standard board offers an empty game copy')
       await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('save game')
-      const saveCommand = page.locator('[data-command-id="save-library"] button')
+      const saveCommand = page.locator('[data-command-id="save-library"]')
       assert(await saveCommand.isDisabled() && (await page.locator('[data-command-id="save-library"]').innerText()).includes('before saving'), 'an untouched board offers a save without a reason')
       await page.keyboard.press('Escape')
       const importText = async text => {
@@ -10974,10 +11557,10 @@ async function checkADatabaseIsAddedOnce(browser) {
     const area = page.locator('.dialog-panel textarea').first()
     await area.waitFor({ timeout: 10000 })
     await area.fill(file)
-    await page.locator('.dialog-database-offer button').waitFor({ timeout: 15000 })
+    await page.locator('.dialog-database-offer .btn-start').waitFor({ timeout: 15000 })
 
     const pressed = await page.evaluate(() => {
-      const button = document.querySelector('.dialog-database-offer button')
+      const button = document.querySelector('.dialog-database-offer .btn-start')
       if (!button || button.disabled) return false
       button.click(); button.click(); button.click()
       return true
@@ -11050,7 +11633,7 @@ async function checkKeyboardPremoves(browser, cases = [['White', 'queued'], ['Bl
           await pgn.waitFor({ state: 'detached' })
           await page.getByTestId('command-palette-btn').click()
           await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Play from this position')
-          await page.locator('[data-command-id="play-from-here"] button').click()
+          await page.locator('[data-command-id="play-from-here"]').click()
         }
         await page.getByRole('button', { name: 'Set AI speed to Fast', exact: true }).click()
         if (side === 'White') {
@@ -12268,7 +12851,7 @@ async function checkPreviewMaterial(browser) {
         const material = page.locator('.board-meta-material')
         const assertMaterial = async (label, stage) => {
           if (label === null) assert(await material.count() === 0, `${stage}: equal material still shows an advantage`)
-          else assert(await material.count() === 1 && (await material.locator('[aria-hidden="true"]').textContent()).trim() === label,
+          else assert(await material.count() === 1 && (await material.locator('.board-meta-material-label').textContent()).trim() === label,
             `${stage}: material does not describe the displayed board (expected ${label}, found ${(await material.allTextContents()).join(' ') || 'none'})`)
         }
         await assertMaterial(original, 'initial position')
@@ -13387,7 +13970,7 @@ async function checkAnArchiveFetchBringsBackTheGames(browser) {
         const hint = panel?.querySelector('.pgn-database-hint')
         return {
           error: (panel?.querySelector('.dialog-error')?.textContent || '').trim(),
-          offer: (panel?.querySelector('.dialog-database-offer button')?.textContent || '').replace(/\s+/g, ' ').trim(),
+          offer: (panel?.querySelector('.dialog-database-offer .btn-start')?.textContent || '').replace(/\s+/g, ' ').trim(),
           events: (area.match(/\[Event "[^"]*"\]/g) || []).map(tag => tag.slice(8, -2)),
           mentionsCount: /\b\d+ games\b/.test(text),
           invalid: input?.getAttribute('aria-invalid'),
@@ -13442,21 +14025,1312 @@ async function checkAnArchiveFetchBringsBackTheGames(browser) {
 }
 
 /**
- * The first screen's Historical Library loads a game.
+ * Piece sets, and the captured pieces beside the material count (F5).
  *
- * Ten of them are offered in the analysis column and none had ever been
- * pressed by this suite. They are among the first things a reader can do with
- * the app and their games come over the network, so a broken request here is
- * a spinner and an empty board on first use.
+ * The board draws with react-chessboard's own set unless the reader picks
+ * another in Settings; the others are SVG files in chunks of their own, each
+ * credited with its author and licence. Asserted: the picker and its credit,
+ * the licence text it links to, every piece on the board in the chosen set,
+ * the promotion chooser and the material strip in the same set, a reload that
+ * never shows the standard pieces first, the position picture drawn in the
+ * set, and the set still there offline. The strip shows the captures that do
+ * not cancel out -- a knight "for" a pawn -- and on a phone drops the word.
+ */
+async function checkPieceSetsAndCapturedPieces(browser) {
+  const FRIED_LIVER = ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'd5', 'exd5', 'Nxd5', 'Nxf7', 'Kxf7']
+  const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+  const playLine = async page => {
+    await page.getByRole('button', { name: 'Pass and play', exact: true }).click()
+    await page.locator('.move-entry summary').click()
+    const input = page.locator('.move-entry input')
+    for (const move of FRIED_LIVER) { await input.fill(move); await input.press('Enter') }
+    await page.locator('.board-meta-material-label').waitFor()
+  }
+  const pieceSources = page => page.evaluate(() => [...document.querySelectorAll('[data-piece]')].map(piece => {
+    const image = piece.querySelector(':scope > img')
+    return image ? decodeURIComponent(image.src.split(',')[1] || '') : piece.querySelector(':scope > svg') ? 'standard' : 'none'
+  }))
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  try {
+    await page.addInitScript(fakeEngineScript())
+    // Whether the standard pieces were ever drawn, from the first paint on.
+    await page.addInitScript(() => {
+      window.__standardPiecesSeen = false
+      new MutationObserver(() => {
+        if (document.querySelector('[data-piece] > svg')) window.__standardPiecesSeen = true
+      }).observe(document, { subtree: true, childList: true })
+    })
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-piece]').first().waitFor()
+    assert((await pieceSources(page)).every(source => source === 'standard'), 'a new reader does not start with the standard pieces')
+
+    // The picker: three sets, the standard one chosen, and a credit for the others.
+    await openSettings(page)
+    const group = page.getByRole('group', { name: 'Pieces', exact: true })
+    const options = group.getByRole('button')
+    assert(await options.count() === 3, `the picker offers ${await options.count()} sets`)
+    assert(await group.getByRole('button', { name: 'Standard pieces', exact: true }).getAttribute('aria-pressed') === 'true', 'the standard set is not marked as chosen')
+    assert(await page.locator('.piece-set-credit').count() === 0, 'the standard set carries a credit it does not need')
+    await waitForAsyncCondition(page, () => document.querySelectorAll('.piece-set-chip img').length === 4, null, { message: 'the picker never showed the other sets’ knights' })
+    await group.getByRole('button', { name: 'Chessnut pieces', exact: true }).click()
+    assert(await group.getByRole('button', { name: 'Chessnut pieces', exact: true }).getAttribute('aria-pressed') === 'true', 'Chessnut is not marked as chosen')
+    const credit = page.locator('.piece-set-credit')
+    assert((await credit.textContent()).trim() === 'Chessnut pieces by Alexis Luengas, Apache 2.0', `the credit reads ${await credit.textContent()}`)
+    const licenceHref = await credit.getByRole('link').getAttribute('href')
+    assert(licenceHref === '/web-chess/pieces/chessnut/LICENSE.txt', `the licence link is ${licenceHref}`)
+    const licence = await page.evaluate(async href => { const response = await fetch(href); return { status: response.status, text: await response.text() } }, licenceHref)
+    assert(licence.status === 200 && licence.text.includes('Apache License') && licence.text.includes('Version 2.0'), 'the linked licence text is not served')
+    await closeSettings(page)
+
+    // Every piece on the board in the set, the white king the set's own.
+    await waitForAsyncCondition(page, () => document.querySelectorAll('[data-piece] > img').length === 32, null, { message: 'the board did not change to the chosen set' })
+    const onBoard = await pieceSources(page)
+    assert(onBoard.every(source => source.includes('<svg')), 'some pieces are not drawn from the set')
+    assert(await page.evaluate(() => decodeURIComponent(document.querySelector('[data-square="e1"] [data-piece] > img').src.split(',')[1])).then(svg => svg.includes('white_king')),
+      'the king on e1 is not the set’s white king')
+    assert(await page.evaluate(() => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1')).pieceSetId) === 'chessnut', 'the choice was not saved')
+
+    // The material count: Black is a knight up for a pawn.
+    await playLine(page)
+    const material = page.locator('.board-meta-material')
+    assert((await material.locator('.board-meta-material-label').textContent()).trim() === 'Black +2', `the strip says ${await material.textContent()}`)
+    assert(await material.getAttribute('title') === 'Black is up 2. White has taken two pawns; Black has taken a knight and a pawn.', `the strip’s sentence is ${await material.getAttribute('title')}`)
+    const drawn = await material.evaluate(element => [...element.querySelectorAll('.board-meta-material-visual > *')].map(part =>
+      part.classList.contains('material-pieces')
+        ? [...part.querySelectorAll('img')].map(image => decodeURIComponent(image.src.split(',')[1]).match(/id="(white|black)_(\w+)"/)?.slice(1).join(' ') || '?').join(',')
+        : part.textContent.trim()))
+    assert(JSON.stringify(drawn) === JSON.stringify(['Black +2', 'white knight', 'for', 'black pawn']), `the strip draws ${JSON.stringify(drawn)}`)
+    assert(await material.locator('.material-for').isVisible(), 'the word "for" is hidden on a wide screen')
+
+    // The promotion chooser draws the same set.
+    await page.goto(`${BASE}#fen=${encodeURIComponent('8/1P6/8/k7/8/8/8/7K w - - 0 1')}`, { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-square="b7"] [data-piece]').waitFor()
+    await page.locator('[data-square="b7"]').click()
+    await page.locator('[data-square="b8"]').click()
+    const chooser = page.locator('.promotion-chooser')
+    await chooser.waitFor()
+    const promotions = await chooser.locator('.promotion-glyph img').evaluateAll(images =>
+      images.map(image => decodeURIComponent(image.src.split(',')[1]).match(/id="white_(\w+)"/)?.[1]))
+    assert(JSON.stringify(promotions) === JSON.stringify(['queen', 'rook', 'bishop', 'knight']), `the chooser draws ${JSON.stringify(promotions)}`)
+    await page.keyboard.press('Escape')
+    await chooser.waitFor({ state: 'detached' })
+
+    // A reload starts in the set: the standard pieces are never drawn.
+    await page.goto(`${BASE}#fen=${encodeURIComponent(START)}`, { waitUntil: 'domcontentloaded' })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.locator('[data-piece]').first().waitFor()
+    await page.waitForTimeout(300)
+    assert(await page.evaluate(() => window.__standardPiecesSeen) === false, 'after a reload the standard pieces were drawn before the chosen set')
+    assert((await pieceSources(page)).every(source => source.includes('<svg')), 'after a reload the board is not in the chosen set')
+
+    // The position picture is drawn in the set: Firi's black king is gold.
+    await openSettings(page)
+    await page.getByRole('group', { name: 'Pieces', exact: true }).getByRole('button', { name: 'Firi pieces', exact: true }).click()
+    assert((await page.locator('.piece-set-credit').textContent()).trim() === 'Firi pieces by James Faure, CC BY 4.0', 'Firi is not credited')
+    await closeSettings(page)
+    await waitForAsyncCondition(page, () => [...document.querySelectorAll('[data-piece] > img')].length === 32
+      && decodeURIComponent(document.querySelector('[data-square="e8"] [data-piece] > img').src.split(',')[1]).includes('linearGradient'), null, { message: 'the board did not change to Firi' })
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+    await page.locator('.command-palette').waitFor()
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-command-id="download-position-image"]').click()])
+    const bytes = fs.readFileSync(await download.path())
+    const gold = await page.evaluate(async base64 => {
+      const image = new Image()
+      image.src = `data:image/png;base64,${base64}`
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const context = canvas.getContext('2d')
+      context.drawImage(image, 0, 0)
+      // e8, seen from White: column 4, row 0.
+      const { data } = context.getImageData(4 * 90, 0, 90, 90)
+      let count = 0
+      for (let index = 0; index < data.length; index += 4) {
+        const [r, g, b] = [data[index], data[index + 1], data[index + 2]]
+        if (r > 150 && g > 100 && b < 90 && r - b > 90) count += 1
+      }
+      return count / (90 * 90)
+    }, bytes.toString('base64'))
+    assert(gold > 0.03, `the picture’s black king is not Firi’s gold one (${(gold * 100).toFixed(1)}% gold pixels)`)
+
+    // Offline, once the worker has stored the build, the set is still drawn.
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 30000 })
+    await waitForAsyncCondition(page, async () => {
+      const list = await (await fetch('build-files.json', { cache: 'no-store' })).json()
+      const cache = await caches.open('web-chess-v1:runtime')
+      for (const file of list.files) if (!(await cache.match(new URL(file, location.href).href, { ignoreVary: true }))) return false
+      return true
+    }, null, { timeout: 20000, message: 'the worker had not stored the build' })
+    await context.setOffline(true)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitForAsyncCondition(page, () => document.querySelectorAll('[data-piece] > img').length === 32, null, { message: 'offline, the board lost the chosen set' })
+    await context.setOffline(false)
+    assert(errors.length === 0, `the page threw: ${errors.join('; ')}`)
+  } finally {
+    await context.setOffline(false).catch(() => {})
+    await context.close()
+  }
+
+  // A phone: the two groups of pieces stay, the word goes.
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 } })
+  const small = await phone.newPage()
+  try {
+    await small.addInitScript(fakeEngineScript())
+    await small.addInitScript(() => localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ pieceSetId: 'chessnut' })))
+    await small.goto(BASE, { waitUntil: 'domcontentloaded' })
+    await playLine(small)
+    const material = small.locator('.board-meta-material')
+    assert(await material.locator('.material-pieces img').count() === 2, 'on a phone the captured pieces are not drawn')
+    assert(!(await material.locator('.material-for').isVisible()), 'on a phone the strip still spends room on "for"')
+    const height = await small.locator('.board-meta-strip').evaluate(element => element.getBoundingClientRect().height)
+    await small.evaluate(() => { for (const part of document.querySelectorAll('.material-pieces')) part.style.display = 'none' })
+    const without = await small.locator('.board-meta-strip').evaluate(element => element.getBoundingClientRect().height)
+    assert(Math.abs(height - without) < 0.5, `the captured pieces make the strip ${height - without}px taller`)
+  } finally {
+    await phone.close()
+  }
+  console.log('  piece sets: picker, credit and licence, board, strip, promotion, no flash on reload, picture and offline; captured pieces on a phone')
+}
+
+/**
+ * The mistake deck (F2): a finished review sends the reader's costly moves to
+ * a deck that asks them again on a schedule.
  *
- * What is asserted beyond "a game arrived": that the button says which game it
- * loads, that the board was empty beforehand so the moves counted are the ones
- * that came, and that the game survives a trip out to Play and back -- it
- * belongs to the board once it lands, not to the card that fetched it.
+ * The Opera game with its players named, reviewed on the scripted readings:
+ * Black's 10...cxb5 (a blunder) and 12...Rd8 (a mistake) both had 12...Qb4 --
+ * e7b4 -- to play instead. No one has claimed a name, so the review asks which
+ * side was the reader's; "I was Black" adds those two, not White's 13.Rxd7,
+ * and remembers the name, so reviewing it again asks nothing and adds nothing
+ * twice. Then the deck: the blunder first, the move from the game refused as
+ * the game's, an illegal move refused, the answer shown (so it comes back at
+ * the end), the mistake answered by typing, the blunder again by clicking,
+ * and a schedule written in whole days. On a phone, with the name already
+ * known, the Start card offers the deck with its count, a card removed stays
+ * removed through another review, and the library backup carries the deck.
+ */
+async function checkTheMistakeDeck(browser) {
+  const readings = operaGameReadings()
+  const black = 'Duke Karl / Count Isouard'
+  const pgn = `[Event "Paris Opera"]\n[White "Paul Morphy"]\n[Black "${black}"]\n[Date "1858.??.??"]\n\n${OPERA_GAME}`
+  const readDeck = page => page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('web-chess-deck', 1)
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const tx = open.result.transaction(['cards', 'meta'], 'readonly')
+      const cards = tx.objectStore('cards').getAll()
+      const meta = tx.objectStore('meta').getAll()
+      tx.oncomplete = () => { open.result.close(); resolve({ cards: cards.result, meta: meta.result }) }
+    }
+  }))
+  const importAndReview = async page => {
+    await page.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
+    await page.locator('.pgn-dialog textarea').fill(pgn)
+    await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+    await page.getByTestId('key-moments').waitFor({ timeout: 30000 })
+  }
+  const settings = extra => ({ workspaceMode: 'analysis', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, ...extra })
+
+  // ── Desktop: asked once, then practised ──
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript('practice-ownership'))
+      await page.addInitScript(({ readings, settings }) => {
+        window.__practiceReadings = readings
+        if (!sessionStorage.getItem('deck-seeded')) {
+          sessionStorage.setItem('deck-seeded', '1')
+          localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify(settings))
+        }
+      }, { readings, settings: settings({}) })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await importAndReview(page)
+
+      const note = page.locator('.deck-review-note')
+      await note.getByText('Which side were you?').waitFor()
+      const sides = await note.getByRole('button').allInnerTexts()
+      assert(JSON.stringify(sides) === JSON.stringify(['I was White (Paul Morphy)', `I was Black (${black})`, 'Neither']),
+        `the review asked with the wrong choices: ${JSON.stringify(sides)}`)
+      await note.getByRole('button', { name: `I was Black (${black})`, exact: true }).click()
+      await note.getByRole('status').filter({ hasText: '2 positions from this game went to your mistake deck.' }).waitFor()
+      await page.waitForFunction(name => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}').playerNames?.[0] === name, black)
+      let stored = await readDeck(page)
+      const labels = stored.cards.map(card => `${card.moveLabel} ${card.label} ${card.bestSan}`).sort()
+      assert(JSON.stringify(labels) === JSON.stringify(['10... cxb5 blunder Qb4+', '12... Rd8 mistake Qb4']),
+        `the deck holds the wrong cards: ${JSON.stringify(labels)}`)
+
+      // Reviewed again: the name is known now, so nothing is asked and nothing is counted twice.
+      await page.getByRole('button', { name: 'Re-run review', exact: true }).click()
+      await note.getByRole('status').filter({ hasText: 'Your costly moves from this game are already in your mistake deck.' }).waitFor({ timeout: 30000 })
+      assert(await note.getByText('Which side were you?').count() === 0, 'the second review asked again')
+      stored = await readDeck(page)
+      assert(stored.cards.length === 2 && stored.cards.every(card => card.games.length === 1), `the second review changed the deck: ${JSON.stringify(stored.cards.map(card => card.games))}`)
+
+      // Practise: the blunder first, on its own board, with focus on what it asks.
+      const trigger = note.getByRole('button', { name: 'Practise now', exact: true })
+      await trigger.click()
+      const dialog = page.getByRole('dialog', { name: 'Your mistakes' })
+      const prompt = dialog.locator('.deck-prompt')
+      const progress = dialog.locator('.deck-progress')
+      const status = dialog.locator('.deck-status')
+      await prompt.filter({ hasText: '10... cxb5 was a blunder' }).waitFor()
+      assert(await progress.innerText() === '2 cards left today', `the deck counts ${await progress.innerText()}`)
+      assert(await prompt.evaluate(el => el === document.activeElement), 'focus did not go to the card')
+      assert((await prompt.innerText()).startsWith('Black to move. In Paul Morphy vs Duke Karl / Count Isouard (1858), 10... cxb5 was a blunder.'),
+        `the card does not say where it came from: ${await prompt.innerText()}`)
+      const orientation = await page.evaluate(() => {
+        const squares = [...document.querySelectorAll('#deck-board-board [data-square], [id^="deck-board"] [data-square]')]
+        return squares.length ? squares[0].getAttribute('data-square') : null
+      })
+      assert(orientation === 'h1', `the deck's board is not turned to Black: first square ${orientation}`)
+      assert(await page.locator('#deck-board-board, [id^="deck-board"]').first().count() === 1, 'the deck has no board of its own')
+
+      const field = dialog.getByLabel('Or type it')
+      await field.fill('cxb5'); await field.press('Enter')
+      await status.filter({ hasText: 'cxb5 is the move from the game. Look for a better one.' }).waitFor()
+      await field.fill('Ke2'); await field.press('Enter')
+      await status.filter({ hasText: 'That move is not legal here.' }).waitFor()
+      await dialog.getByRole('button', { name: 'Show answer', exact: true }).click()
+      await status.filter({ hasText: 'The move was Qb4+.' }).waitFor()
+      const next = dialog.getByRole('button', { name: 'Next card', exact: true })
+      await next.waitFor()
+      assert(await next.evaluate(el => el === document.activeElement), 'focus did not move to Next card')
+      // Shown, so it comes back once at the end of today's cards.
+      await progress.filter({ hasText: '3 cards left today' }).waitFor({ timeout: 5000 })
+        .catch(async () => assert(false, `a shown card was not queued again: ${await progress.innerText()}`))
+      await next.click()
+
+      await prompt.filter({ hasText: '12... Rd8 was a mistake' }).waitFor()
+      assert(await prompt.evaluate(el => el === document.activeElement), 'focus did not go to the second card')
+      await field.fill('Qb4'); await field.press('Enter')
+      await status.filter({ hasText: 'Correct: Qb4.' }).waitFor()
+      await dialog.getByRole('button', { name: 'Next card', exact: true }).click()
+
+      await prompt.filter({ hasText: '10... cxb5 was a blunder' }).waitFor()
+      await progress.filter({ hasText: '1 card left today' }).waitFor({ timeout: 5000 })
+        .catch(async () => assert(false, `the last card counts ${await progress.innerText()}`))
+      await dialog.locator('[data-square="e7"]').click()
+      await dialog.locator('[data-square="b4"]').click()
+      await status.filter({ hasText: 'Correct: Qb4+.' }).waitFor()
+      await dialog.getByRole('button', { name: 'Finish', exact: true }).click()
+      await dialog.getByText('You practised 3 cards. Nothing more is due today.').waitFor()
+      await dialog.getByText('2 cards in your deck.').waitFor()
+
+      // Whole days: nothing answered today is due again today.
+      stored = await readDeck(page)
+      const endOfToday = await page.evaluate(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime() })
+      const today = await page.evaluate(() => { const d = new Date(); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` })
+      assert(stored.cards.every(card => card.schedule && card.schedule.due >= endOfToday && card.introducedOn === today),
+        `a practised card is due again today: ${JSON.stringify(stored.cards.map(card => card.schedule))}`)
+      const days = stored.meta.find(record => record.key === 'practice-days')
+      assert(JSON.stringify(days?.days) === JSON.stringify([today]), `today was not recorded as practised: ${JSON.stringify(days)}`)
+
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Practise now', null, { timeout: 3000 })
+        .catch(async () => assert(false, `closing the deck did not return focus to Practise now, but to ${await page.evaluate(() =>
+          `${document.activeElement?.tagName}.${document.activeElement?.className} "${document.activeElement?.textContent?.trim().slice(0, 40)}"`)}`))
+      assert(errors.length === 0, `mistake deck errors: ${errors.join('; ')}`)
+      console.log('  mistake deck (1280px): asked which side once and remembered it; 2 of Black\'s costly moves added, none twice; refused the game\'s move and an illegal one, re-asked a shown card, accepted typed and clicked answers; scheduled in whole days')
+    } finally {
+      await context.close()
+    }
+  }
+
+  // ── Phone: the Start card, a removal that sticks, and the backup ──
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', hasTouch: true, isMobile: true })
+    const errors = []
+    try {
+      const first = await context.newPage()
+      first.on('pageerror', error => errors.push(error.message))
+      await first.addInitScript(fakeEngineScript('practice-ownership'))
+      await first.addInitScript(({ readings, settings }) => {
+        window.__practiceReadings = readings
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify(settings))
+      }, { readings, settings: settings({ playerNames: [black.toUpperCase()] }) })
+      await first.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await importAndReview(first)
+      await first.locator('.deck-review-note').getByRole('status')
+        .filter({ hasText: '2 positions from this game went to your mistake deck.' }).waitFor()
+      // Its game is saved as it closes; the next visit starts with nothing on the board.
+      await first.close()
+
+      const page = await context.newPage()
+      page.on('pageerror', error => errors.push(error.message))
+      await page.addInitScript(fakeEngineScript('practice-ownership'))
+      await page.addInitScript(({ readings }) => {
+        window.__practiceReadings = readings
+        if (sessionStorage.getItem('deck-fresh')) return
+        sessionStorage.setItem('deck-fresh', '1')
+        localStorage.removeItem('webchess:auto-saved-game:v1')
+        const stored = JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}')
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ ...stored, workspaceMode: 'play' }))
+      }, { readings })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const due = page.getByTestId('deck-due')
+      await due.waitFor({ timeout: 15000 })
+      const offer = (await due.innerText()).replace(/\s+/g, ' ').trim()
+      assert(offer === 'Practise your mistakes 2 due today', `the Start card offers "${offer}"`)
+      await due.click()
+      const dialog = page.getByRole('dialog', { name: 'Your mistakes' })
+      await dialog.locator('.deck-prompt').filter({ hasText: '10... cxb5 was a blunder' }).waitFor()
+      const fit = await page.evaluate(() => {
+        const panel = document.querySelector('.deck-dialog').getBoundingClientRect()
+        const board = document.querySelector('[data-testid="deck-board"]').getBoundingClientRect()
+        const buttons = [...document.querySelectorAll('.deck-actions button')].map(button => button.getBoundingClientRect())
+        return {
+          overflow: document.documentElement.scrollWidth > innerWidth,
+          panelInside: panel.left >= 0 && panel.right <= innerWidth,
+          board: Math.round(board.width), square: Math.abs(board.width - board.height) < 2,
+          buttonsTall: buttons.every(box => box.height >= 40),
+        }
+      })
+      assert(!fit.overflow && fit.panelInside && fit.square && fit.board >= 280 && fit.buttonsTall, `the deck does not fit a phone: ${JSON.stringify(fit)}`)
+      assert(!(await dialog.getByLabel('Or type it').evaluate(el => el === document.activeElement)), 'the phone keyboard was opened for the first card')
+
+      await dialog.getByRole('button', { name: 'Remove from deck', exact: true }).click()
+      await dialog.locator('.deck-prompt').filter({ hasText: '12... Rd8 was a mistake' }).waitFor()
+      assert(await dialog.locator('.deck-progress').innerText() === '1 card left today', 'removing a card did not take it from today')
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      await page.getByTestId('deck-due').filter({ hasText: '1 due today' }).waitFor()
+
+      // Reviewed again from the Start card, the removed card stays removed.
+      await page.getByTestId('start-card').getByRole('button', { name: 'Analyze a game' }).click()
+      await page.locator('.pgn-dialog textarea').fill(pgn)
+      await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      await page.getByTestId('key-moments').waitFor({ timeout: 30000 })
+      await page.locator('.deck-review-note').getByRole('status')
+        .filter({ hasText: 'Your costly moves from this game are already in your mistake deck.' }).waitFor({ timeout: 30000 })
+      const stored = await readDeck(page)
+      const removed = stored.meta.find(record => record.key === 'removed-cards')
+      assert(stored.cards.length === 1 && stored.cards[0].moveLabel === '12... Rd8' && removed?.ids?.length === 1,
+        `the removed card came back: ${JSON.stringify({ cards: stored.cards.map(card => card.moveLabel), removed })}`)
+
+      // The library's backup carries the deck.
+      await page.getByRole('button', { name: 'Open saved games library' }).first().click()
+      const library = page.locator('.library-dialog')
+      await library.waitFor()
+      const [download] = await Promise.all([page.waitForEvent('download'), library.getByRole('button', { name: 'Export backup', exact: true }).click()])
+      const backup = JSON.parse(fs.readFileSync(await download.path(), 'utf8'))
+      assert(backup.deck?.cards?.length === 1 && backup.deck.removed?.length === 1, `the backup does not carry the deck: ${JSON.stringify(backup.deck)?.slice(0, 200)}`)
+      // With no game saved, the deck alone is still worth a backup.
+      await library.getByRole('status').filter({ hasText: 'Exported your mistake deck of 1 card.' }).waitFor()
+      assert(errors.length === 0, `mistake deck (phone) errors: ${errors.join('; ')}`)
+      console.log('  mistake deck (390px): a known name added without asking; the Start card offered "2 due today"; the card fit; a removed card stayed removed through another review; the backup carried the deck')
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
+ * Reviewing your games in the background (F1).
  *
- * The card lives in the left column, which Play mode does not have, so the
- * check goes to Analysis first. Pressing Load from the opening screen finds
- * nothing to press.
+ * Desktop: a Lichess username fetches three games (the request is stood in
+ * for); two are reviewed one after the other and saved, the third is too
+ * short; the reader's own costly moves go to the deck; a finished game opens
+ * on the board from its saved review without asking about the deck again; a
+ * second fetch skips what was already reviewed; and a list left by a closed
+ * tab carries on after a reload with nobody pressing anything.
+ *
+ * Phone: a paused list shows on the Start card and resumes from the dialog,
+ * which fits the screen; a review that is gone says so; and pasted games ask
+ * once which player is the reader, then remember the name.
+ */
+async function checkBackgroundReview(browser) {
+  const readings = operaGameReadings()
+  const me = 'DukeKarl'
+  const tagged = (white, black, site, date, result, moves) =>
+    `[Event "Rated blitz game"]\n[Site "https://lichess.org/${site}"]\n[Date "${date}"]\n[White "${white}"]\n[Black "${black}"]\n[Result "${result}"]\n\n${moves}`
+  const opera = tagged('Morphy', me, 'opera001', '2026.12.03', '1-0', OPERA_GAME)
+  const scholar = tagged(me, 'Rival', 'mate0002', '2026.12.02', '1-0', '1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0')
+  const stub = tagged(me, 'Quitter', 'stub0003', '2026.12.01', '*', '1. e4 *')
+  const archive = [opera, scholar, stub].join('\n\n')
+  const settings = extra => ({ workspaceMode: 'analysis', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, ...extra })
+  const PENDING = 'webchess:bulk-review:pending:v1'
+  /** A store's records, or [] before the app has made the database: opening one here would make it without its stores. */
+  const readStore = (page, db, store) => page.evaluate(async ({ db, store }) => {
+    if (!(await indexedDB.databases()).some(found => found.name === db)) return []
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(db)
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        if (![...open.result.objectStoreNames].includes(store)) { open.result.close(); resolve([]); return }
+        const tx = open.result.transaction(store, 'readonly')
+        const all = tx.objectStore(store).getAll()
+        tx.oncomplete = () => { open.result.close(); resolve(all.result) }
+      }
+    })
+  }, { db, store })
+  const readQueue = async page => (await readStore(page, 'web-chess-bulk-review', 'queue'))[0] ?? null
+  const writeQueue = (page, queue) => page.evaluate(({ queue, key }) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('web-chess-bulk-review', 1)
+    open.onupgradeneeded = () => { open.result.createObjectStore('queue') }
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const tx = open.result.transaction('queue', 'readwrite')
+      tx.objectStore('queue').put(queue, 'current')
+      tx.oncomplete = () => { open.result.close(); localStorage.setItem(key, '1'); resolve() }
+      tx.onerror = () => reject(tx.error)
+    }
+  }), { queue, key: PENDING })
+  const until = async (what, test, timeout = 90000) => {
+    const end = Date.now() + timeout
+    for (;;) {
+      if (await test()) return
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`)
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+  }
+  const rowsOf = dialog => dialog.locator('.bulk-game').evaluateAll(items => items.map(item =>
+    `${item.querySelector('.bulk-game-title').textContent} | ${item.querySelector('.bulk-game-state').textContent}`))
+  const standIn = async (page, extra) => {
+    await page.addInitScript(fakeEngineScript('practice-ownership'))
+    await page.addInitScript(({ readings, settings, archive }) => {
+      window.__practiceReadings = readings
+      window.__archiveRequests = []
+      const prior = window.fetch
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href)
+        if (url.hostname === 'lichess.org' && url.pathname.startsWith('/api/games/user/')) {
+          window.__archiveRequests.push(url.pathname + url.search)
+          return Promise.resolve(new Response(archive, { headers: { 'Content-Type': 'application/x-chess-pgn' } }))
+        }
+        return prior(input, init)
+      }
+      if (sessionStorage.getItem('bulk-seeded')) return
+      sessionStorage.setItem('bulk-seeded', '1')
+      localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify(settings))
+    }, { readings, settings: settings(extra), archive })
+  }
+
+  // ── Desktop: fetch, review, open, skip, and carry on after a reload ──
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await standIn(page, {})
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const openFromPalette = async () => {
+        await page.getByTestId('command-palette-btn').click()
+        await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Review your recent games')
+        await page.locator('[data-command-id="review-my-games"]').click()
+      }
+      await openFromPalette()
+      const dialog = page.getByRole('dialog', { name: 'Review your games' })
+      await dialog.getByRole('button', { name: 'Lichess', exact: true }).click()
+      await dialog.getByLabel('Your Lichess username').fill(me)
+      await dialog.getByLabel('Games', { exact: true }).fill('3')
+      await dialog.getByRole('button', { name: 'Fetch and review', exact: true }).click()
+      await dialog.locator('.bulk-message').filter({ hasText: '2 games to review.' }).waitFor({ timeout: 15000 })
+      await dialog.locator('.bulk-state').filter({ hasText: 'Reviewed 2 games.' }).waitFor({ timeout: 90000 })
+      const requests = await page.evaluate(() => window.__archiveRequests)
+      assert(requests.length === 1 && requests[0].startsWith(`/api/games/user/${me}?max=3`), `the archive was asked for ${JSON.stringify(requests)}`)
+      const rows = await rowsOf(dialog)
+      assert(rows[0] === `Morphy vs ${me} · 2026.12.03 | Reviewed · 2 costly moves` && rows[1].startsWith(`${me} vs Rival · 2026.12.02 | Reviewed`)
+        && rows[2] === `${me} vs Quitter · 2026.12.01 | Too short to review` && rows.length === 3, `the list reads ${JSON.stringify(rows)}`)
+
+      const runs = await readStore(page, 'web-chess-reviews', 'runs')
+      assert(runs.length === 2 && runs.every(run => run.complete && run.evaluated === run.total)
+        && runs.map(run => run.title).sort().join(',') === `${me} – Rival,Morphy – ${me}`, `saved reviews hold ${JSON.stringify(runs.map(run => [run.title, run.complete]))}`)
+      const cards = await readStore(page, 'web-chess-deck', 'cards')
+      const opera = cards.filter(card => card.title.startsWith(`Morphy vs ${me}`)).map(card => `${card.moveLabel} ${card.label}`).sort()
+      assert(JSON.stringify(opera) === JSON.stringify(['10... cxb5 blunder', '12... Rd8 mistake']) && cards.every(card => card.games.length === 1),
+        `the deck holds ${JSON.stringify(cards.map(card => [card.title, card.moveLabel]))}`)
+      let queue = await readQueue(page)
+      assert(queue && queue.items.map(item => item.state).join() === 'done,done,skipped' && queue.items.every(item => item.pgn === ''),
+        `the stored list is ${JSON.stringify(queue?.items.map(item => [item.state, item.pgn.length]))}`)
+      assert(await page.evaluate(key => localStorage.getItem(key), PENDING) === null, 'a finished list still says it has games waiting')
+      await page.waitForFunction(name => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}').playerNames?.includes(name), me)
+
+      // A finished game opens on the board from its saved review, and the deck is not asked about again.
+      await dialog.getByRole('button', { name: `Open the review of Morphy vs ${me} · 2026.12.03`, exact: true }).click()
+      await dialog.waitFor({ state: 'detached' })
+      await page.getByTestId('key-moments').filter({ hasText: 'cxb5' }).waitFor({ timeout: 15000 })
+      assert(await page.locator('.deck-review-note').count() === 0, 'opening a saved review offered the deck again')
+
+      // The same games again: nothing new to review.
+      await openFromPalette()
+      await dialog.getByRole('button', { name: 'Review more games', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Fetch and review', exact: true }).click()
+      await dialog.locator('.bulk-message').filter({ hasText: 'Nothing new to review. 2 games were already reviewed.' }).waitFor({ timeout: 15000 })
+      await dialog.locator('.bulk-state').filter({ hasText: 'Nothing in this list needed reviewing.' }).waitFor()
+      assert((await readStore(page, 'web-chess-reviews', 'runs')).length === 2, 'a game already reviewed was reviewed again')
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+
+      // A list a closed tab left behind carries on after a reload, untouched.
+      const depth = queue.depth
+      await writeQueue(page, {
+        version: 1, id: 'left-behind', source: 'lichess', username: me, depth, createdAt: Date.now(), paused: false,
+        items: [
+          { id: 'done-before', pgn: '', title: 'An earlier game', sides: ['w'], state: 'done', reviewId: 'gone-1', found: 0, added: 0 },
+          { id: 'waiting-1', pgn: tagged(me, 'Second', 'queen004', '2026.11.30', '*', '1. d4 d5 2. c4 e6 3. Nc3 Nf6 *'), title: `${me} vs Second · 2026.11.30`, sides: ['w'], state: 'waiting' },
+        ],
+      })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until('the list left behind to finish', async () => (await readQueue(page))?.items?.[1]?.state === 'done')
+      queue = await readQueue(page)
+      assert(queue.items[1].reviewId && (await readStore(page, 'web-chess-reviews', 'runs')).length === 3, 'the resumed game was not saved')
+      await until('the pending mark to clear', async () => await page.evaluate(key => localStorage.getItem(key), PENDING) === null, 5000)
+      assert(errors.length === 0, `background review errors: ${errors.join('; ')}`)
+      console.log('  background review (1280px): a username fetched 3 games; 2 reviewed and saved in turn, 1 too short; the reader\'s 2 costly moves went to the deck; a finished game opened from its saved review; a second fetch skipped both; a list left by a closed tab finished after a reload untouched')
+    } finally {
+      await context.close()
+    }
+  }
+
+  // ── Phone: a paused list on the Start card, a missing review, and pasted games ──
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', hasTouch: true, isMobile: true })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await standIn(page, { workspaceMode: 'play' })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByTestId('start-card').waitFor({ timeout: 20000 })
+      const fresh = (await page.getByTestId('bulk-review').innerText()).replace(/\s+/g, ' ').trim()
+      assert(fresh === 'Review your recent games From Lichess or Chess.com, in the background', `the Start card offers "${fresh}"`)
+      await writeQueue(page, {
+        version: 1, id: 'paused', source: 'lichess', username: me, depth: 12, createdAt: Date.now(), paused: true,
+        items: [
+          { id: 'gone', pgn: '', title: 'A game reviewed before', sides: ['b'], state: 'done', reviewId: 'gone-2', found: 0, added: 0 },
+          { id: 'opera', pgn: opera, title: `Morphy vs ${me} · 2026.12.03`, sides: ['b'], state: 'waiting' },
+        ],
+      })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      const row = page.getByTestId('bulk-review')
+      await row.filter({ hasText: '1 of 2 reviewed · paused' }).waitFor({ timeout: 15000 })
+      assert((await row.innerText()).replace(/\s+/g, ' ').trim() === 'Reviewing your games 1 of 2 reviewed · paused', `the Start card says "${await row.innerText()}"`)
+      await row.click()
+      const dialog = page.getByRole('dialog', { name: 'Review your games' })
+      await dialog.locator('.bulk-state').filter({ hasText: 'Paused.' }).waitFor()
+      const fit = await page.evaluate(() => {
+        const panel = document.querySelector('.bulk-dialog').getBoundingClientRect()
+        const buttons = [...document.querySelectorAll('.bulk-actions button, .bulk-open')].map(button => button.getBoundingClientRect())
+        return {
+          overflow: document.documentElement.scrollWidth > innerWidth,
+          panelInside: panel.left >= 0 && panel.right <= innerWidth + 0.5,
+          buttonsTall: buttons.every(box => box.height >= 40),
+          buttonsInside: buttons.every(box => box.left >= 0 && box.right <= innerWidth + 0.5),
+        }
+      })
+      assert(!fit.overflow && fit.panelInside && fit.buttonsTall && fit.buttonsInside, `the list does not fit a phone: ${JSON.stringify(fit)}`)
+
+      // A saved review that has since been deleted says so, and the list stays open.
+      await dialog.getByRole('button', { name: 'Open the review of A game reviewed before', exact: true }).click()
+      await dialog.getByRole('alert').filter({ hasText: 'This saved review is missing or unreadable.' }).waitFor()
+      await dialog.getByRole('button', { name: 'Resume', exact: true }).click()
+      await dialog.locator('.bulk-state').filter({ hasText: 'Reviewed 2 games. 2 new cards in your mistake deck.' }).waitFor({ timeout: 90000 })
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'bulk-review', null, { timeout: 3000 })
+        .catch(async () => assert(false, `closing the list did not return focus to the Start card, but to ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`))
+      await row.filter({ hasText: 'Review your recent games' }).waitFor()
+
+      // Pasted games ask once which player is the reader, and remember the answer.
+      await page.getByTestId('start-card').getByRole('button', { name: 'Analyze a game' }).click()
+      const pasted = [
+        '[White "Ann"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 *',
+        '[White "Bob"]\n[Black "Carol"]\n[Result "*"]\n\n1. c4 e5 2. Nc3 Nf6 3. g3 d5 *',
+      ].join('\n\n')
+      await page.locator('.pgn-dialog textarea').fill(pasted)
+      await page.getByRole('button', { name: 'Review all 2 games', exact: true }).click()
+      await dialog.getByRole('group', { name: 'Which player is you?' }).waitFor()
+      const choices = await dialog.locator('.bulk-player').evaluateAll(labels => labels.map(label => label.textContent.replace(/\s+/g, ' ').trim()))
+      assert(JSON.stringify(choices) === JSON.stringify(['Bob2 games', 'Ann1 game', 'Carol1 game', 'None of them']), `the choices are ${JSON.stringify(choices)}`)
+      assert(await dialog.getByRole('radio', { name: /^Bob/ }).isChecked(), 'the player in most games was not offered first')
+      await dialog.getByRole('button', { name: 'Review 2 games', exact: true }).click()
+      await dialog.locator('.bulk-state').filter({ hasText: /^Reviewed 2 games\./ }).waitFor({ timeout: 90000 })
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}').playerNames?.includes('Bob'))
+      const queue = await readQueue(page)
+      assert(queue.source === 'pasted' && queue.items.every(item => item.state === 'done') && JSON.stringify(queue.items.map(item => item.sides)) === '[["b"],["w"]]',
+        `the pasted list is ${JSON.stringify(queue.items.map(item => [item.state, item.sides]))}`)
+      assert(errors.length === 0, `background review (phone) errors: ${errors.join('; ')}`)
+      console.log('  background review (390px): a paused list showed on the Start card and resumed; the dialog fit; a deleted review said so; focus came back; pasted games asked which player once and remembered Bob')
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
+ * axe on every main screen and dialog, on a desktop and a phone (A2): no
+ * WCAG 2.2 A or AA violation, colour contrast included. Each screen is
+ * reached the way a reader reaches it, through the command palette, and
+ * read with its dialog open, so the page behind it counts too. A finished
+ * review is read as it lands and on its first key moment.
+ */
+async function checkAccessibilityAudit(browser) {
+  const axeSource = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8')
+  const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa']
+  const audit = async (page, where) => {
+    // axe reads computed colours: let fades and slides finish first.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await page.waitForTimeout(300)
+    const violations = await page.evaluate(async tags => {
+      const result = await window.axe.run(document, { runOnly: { type: 'tag', values: tags }, resultTypes: ['violations'] })
+      return result.violations.map(violation => ({
+        id: violation.id,
+        impact: violation.impact,
+        count: violation.nodes.length,
+        nodes: violation.nodes.slice(0, 3).map(node => `${node.target.join(' ')}${node.any[0]?.message ? ` (${node.any[0].message})` : ''}`),
+      }))
+    }, TAGS)
+    return violations.map(found => `${where}: ${found.id} [${found.impact}] ×${found.count}: ${found.nodes.join(' | ')}`)
+  }
+  const fromPalette = async (page, query, id) => {
+    await page.getByTestId('command-palette-btn').click()
+    await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill(query)
+    await page.locator(`[data-command-id="${id}"]`).click()
+  }
+  const dialogs = [
+    { name: 'New game', query: 'New game', id: 'new-game' },
+    { name: 'PGN and FEN', query: 'PGN and FEN', id: 'pgn' },
+    { name: 'Library', query: 'Library', id: 'library' },
+    { name: 'Mistake deck', query: 'Practise your mistakes', id: 'practise-mistakes' },
+    { name: 'Background review', query: 'Review your recent games', id: 'review-my-games' },
+    { name: 'Insights', query: 'Insights from your games', id: 'insights' },
+  ]
+  const layouts = [
+    { label: '1280px, dark', options: { viewport: { width: 1280, height: 900 }, colorScheme: 'dark' } },
+    { label: '390px, light', options: { viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true, deviceScaleFactor: 2 } },
+  ]
+  const found = []
+  for (const layout of layouts) {
+    const context = await browser.newContext({ ...layout.options, reducedMotion: 'reduce' })
+    await context.addInitScript({ content: axeSource })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByTestId('start-card').waitFor()
+      found.push(...await audit(page, `Play (${layout.label})`))
+
+      for (const dialog of dialogs) {
+        await fromPalette(page, dialog.query, dialog.id)
+        const shown = page.locator('[role="dialog"][aria-modal="true"]').last()
+        await shown.waitFor()
+        await page.locator('.lazy-dialog-panel').waitFor({ state: 'detached' })
+        found.push(...await audit(page, `${dialog.name} (${layout.label})`))
+        await page.keyboard.press('Escape')
+        await shown.waitFor({ state: 'detached' })
+      }
+
+      await page.getByTestId('command-palette-btn').click()
+      await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('review')
+      found.push(...await audit(page, `Command palette (${layout.label})`))
+      await page.keyboard.press('Escape')
+
+      await fromPalette(page, 'Settings', 'settings')
+      await page.locator('.settings-body .switch-control').first().waitFor()
+      found.push(...await audit(page, `Settings (${layout.label})`))
+      await page.keyboard.press('Escape')
+      await page.locator('.settings-body').waitFor({ state: 'detached' })
+
+      await fromPalette(page, 'Analysis mode', 'mode-analysis')
+      await page.locator('.coach-card').waitFor()
+      found.push(...await audit(page, `Analysis, Analyze tab (${layout.label})`))
+      await fromPalette(page, 'Review', 'tab-review')
+      await page.locator('.review-scaffold').first().waitFor()
+      found.push(...await audit(page, `Analysis, Review tab (${layout.label})`))
+      await fromPalette(page, 'Engine Lab', 'tab-lab')
+      await page.locator('.engine-lab-card').first().waitFor()
+      found.push(...await audit(page, `Analysis, Engine Lab (${layout.label})`))
+
+      // A finished review, then its first key moment with the why-line.
+      const reviewPage = await context.newPage()
+      reviewPage.on('pageerror', error => errors.push(error.message))
+      await reviewPage.addInitScript(fakeEngineScript('practice-ownership'))
+      await reviewPage.addInitScript(readings => {
+        window.__practiceReadings = readings
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1 }))
+      }, operaGameReadings())
+      await reviewPage.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await reviewPage.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
+      await reviewPage.locator('.pgn-dialog textarea').fill(OPERA_GAME)
+      await reviewPage.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      const moments = reviewPage.getByTestId('key-moments')
+      await moments.waitFor({ timeout: 30000 })
+      found.push(...await audit(reviewPage, `Finished review (${layout.label})`))
+      await moments.getByRole('button', { name: /^First key moment, / }).click()
+      await reviewPage.locator('.key-moment-count').filter({ hasText: 'Key moment 1 of' }).waitFor()
+      found.push(...await audit(reviewPage, `Finished review, first key moment (${layout.label})`))
+      assert(errors.length === 0, `accessibility audit (${layout.label}) page errors: ${errors.join('; ')}`)
+    } finally {
+      await context.close()
+    }
+  }
+  assert(found.length === 0, `axe found ${found.length} violation${found.length === 1 ? '' : 's'}:\n  ${found.join('\n  ')}`)
+  console.log('  accessibility: axe finds no WCAG 2.2 A or AA violation on Play, the six dialogs, the palette, Settings, the three Analysis tabs and a finished review, at 1280px dark and 390px light')
+}
+
+/**
+ * Insights from your games (F3).
+ *
+ * Desktop: four games are reviewed in the background (the Opera game twice,
+ * as two games, a quick win, and a game between two strangers), and the
+ * finished list hands over to Insights for the reader's name: the record,
+ * the openings by name, the position gone wrong in twice with a picture of
+ * it, and the review left out. A repeated mistake opens its game on the
+ * board at the position before it, with focus on the analysis status.
+ * Adding a name counts that player's game too.
+ *
+ * Phone: with no reviews, Insights says where they come from and hands over
+ * to the background review; with reviews and no name, it asks which player
+ * is the reader; it fits the screen.
+ */
+async function checkInsights(browser) {
+  const readings = operaGameReadings()
+  const me = 'DukeKarl'
+  const tagged = (white, black, site, date, result, moves) =>
+    `[Event "Rated blitz game"]\n[Site "https://lichess.org/${site}"]\n[Date "${date}"]\n[White "${white}"]\n[Black "${black}"]\n[Result "${result}"]\n\n${moves}`
+  const quick = '1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0'
+  const operaTwice = [
+    tagged('Morphy', me, 'opera0a1', '2026.12.04', '1-0', OPERA_GAME),
+    tagged('Morphy', me, 'opera0b2', '2026.12.03', '1-0', OPERA_GAME),
+  ]
+  const archiveOf = games => games.join('\n\n')
+  const settings = extra => ({ workspaceMode: 'analysis', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, ...extra })
+  const standIn = async (page, archive, extra) => {
+    await page.addInitScript(fakeEngineScript('practice-ownership'))
+    await page.addInitScript(({ readings, settings, archive }) => {
+      window.__practiceReadings = readings
+      const prior = window.fetch
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href)
+        if (url.hostname === 'lichess.org' && url.pathname.startsWith('/api/games/user/')) {
+          return Promise.resolve(new Response(archive, { headers: { 'Content-Type': 'application/x-chess-pgn' } }))
+        }
+        return prior(input, init)
+      }
+      if (sessionStorage.getItem('insights-seeded')) return
+      sessionStorage.setItem('insights-seeded', '1')
+      localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify(settings))
+    }, { readings, settings: settings(extra), archive })
+  }
+  const fromPalette = async (page, query, id) => {
+    await page.getByTestId('command-palette-btn').click()
+    await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill(query)
+    await page.locator(`[data-command-id="${id}"]`).click()
+  }
+  /** Fetch the stood-in archive for the reader and wait for the list to finish. */
+  const reviewArchive = async (page, games) => {
+    await fromPalette(page, 'Review your recent games', 'review-my-games')
+    const bulk = page.getByRole('dialog', { name: 'Review your games' })
+    await bulk.getByRole('button', { name: 'Lichess', exact: true }).click()
+    await bulk.getByLabel('Your Lichess username').fill(me)
+    await bulk.getByLabel('Games', { exact: true }).fill(String(games))
+    await bulk.getByRole('button', { name: 'Fetch and review', exact: true }).click()
+    await bulk.locator('.bulk-state').filter({ hasText: `Reviewed ${games} games.` }).waitFor({ timeout: 150000 })
+    return bulk
+  }
+  const insightsDialog = page => page.getByRole('dialog', { name: 'Insights from your games' })
+  const heading = async dialog => (await dialog.locator('.bulk-count').innerText()).replace(/\s+/g, ' ').trim()
+
+  // ── Desktop: the finished list hands over, a repeated mistake opens its game, a name is added ──
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await standIn(page, archiveOf([...operaTwice, tagged(me, 'Rival', 'quick0c3', '2026.12.02', '1-0', quick), tagged('Ann', 'Bob', 'other0d4', '2026.12.01', '1-0', quick)]), {})
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const bulk = await reviewArchive(page, 4)
+      await bulk.getByRole('button', { name: 'See what your games say', exact: true }).click()
+      await bulk.waitFor({ state: 'detached' })
+      const dialog = insightsDialog(page)
+      await dialog.locator('.bulk-count').waitFor({ timeout: 20000 })
+      const counted = await heading(dialog)
+      assert(counted.startsWith('3 games · 1 win, 0 draws, 2 losses · accuracy '), `Insights counted "${counted}"`)
+      await dialog.getByText('A first look, from 3 games. Patterns firm up over twenty games or so.').waitFor()
+      assert(await dialog.getByRole('heading', { name: 'Where your games go wrong' }).count() === 1, 'there is no phase section')
+      assert(await dialog.locator('.insights-phases > li').count() >= 1, 'the phase section is empty')
+
+      // Openings by name, most played first, each opening onto its games.
+      const openings = await dialog.locator('.insights-opening').evaluateAll(buttons => buttons.map(button => button.innerText.replace(/\s+/g, ' ').trim()))
+      assert(openings.length === 2 && openings[0].startsWith('Philidor Defense C41 2 games · 0 wins, 0 draws, 2 losses')
+        && openings[1].startsWith("Bishop's Opening C23 1 game · 1 win, 0 draws, 0 losses"), `the openings read ${JSON.stringify(openings)}`)
+      const philidor = dialog.locator('.insights-opening').first()
+      await philidor.click()
+      assert(await philidor.getAttribute('aria-expanded') === 'true', 'the opening did not open')
+      const listed = await dialog.locator('.insights-opening-games > li > span').evaluateAll(items => items.map(item => item.textContent))
+      assert(JSON.stringify(listed) === JSON.stringify([`Morphy vs ${me} · 2026.12.04 · loss`, `Morphy vs ${me} · 2026.12.03 · loss`]), `Philidor lists ${JSON.stringify(listed)}`)
+
+      // The position gone wrong in twice: a picture from Black's side, and each time to open.
+      const repeat = dialog.locator('.insights-repeat').first()
+      assert((await repeat.locator('.insights-repeat-text > p').innerText()) === 'You went wrong here in 2 games.', 'the first repeat is not the twice-made blunder')
+      const picture = await repeat.locator('.insights-thumb').evaluate(board => ({
+        squares: board.children.length,
+        pieces: board.querySelectorAll('img, svg').length,
+        square: Math.abs(board.getBoundingClientRect().width - board.getBoundingClientRect().height) < 1.5,
+        hidden: board.getAttribute('aria-hidden'),
+      }))
+      // Before 10... cxb5, after five captures: 14 white pieces and 13 black.
+      assert(picture.squares === 64 && picture.pieces === 27 && picture.square && picture.hidden === 'true', `the picture is ${JSON.stringify(picture)}`)
+      const times = await repeat.locator('.insights-move').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')))
+      assert(JSON.stringify(times) === JSON.stringify([
+        `Open 10... cxb5, a blunder, in Morphy vs ${me} · 2026.12.04`,
+        `Open 10... cxb5, a blunder, in Morphy vs ${me} · 2026.12.03`,
+      ]), `the repeat opens ${JSON.stringify(times)}`)
+      await dialog.getByText('None of these games recorded the clock.').waitFor()
+      await dialog.getByText('1 saved review is not counted: neither player is one of your names.').waitFor()
+
+      // The older time opens on the board, at the position before the blunder.
+      await repeat.getByRole('button', { name: `Open 10... cxb5, a blunder, in Morphy vs ${me} · 2026.12.03`, exact: true }).click()
+      await dialog.waitFor({ state: 'detached' })
+      await page.getByTestId('key-moments').filter({ hasText: 'cxb5' }).waitFor({ timeout: 15000 })
+      await page.waitForFunction(() => document.querySelector('#chessboard-square-b5 [data-piece]')?.getAttribute('data-piece') === 'wN'
+        && document.querySelector('#chessboard-square-c6 [data-piece]')?.getAttribute('data-piece') === 'bP', null, { timeout: 5000 })
+        .catch(() => assert(false, 'the game did not open at the position before 10... cxb5'))
+      await page.waitForFunction(() => document.activeElement?.classList.contains('analysis-context-row'), null, { timeout: 3000 })
+        .catch(async () => assert(false, `focus went to ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`))
+      const opened = await page.evaluate(() => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}'))
+      assert(opened.workspaceMode === 'analysis', 'the review did not open in Analysis')
+
+      // Another name of yours counts that player's games too.
+      await fromPalette(page, 'Insights', 'insights')
+      await dialog.locator('.bulk-count').waitFor({ timeout: 20000 })
+      await dialog.getByRole('button', { name: 'Add a name', exact: true }).click()
+      await dialog.getByRole('group', { name: 'Which player is you?' }).waitFor()
+      const choices = await dialog.locator('.bulk-player').evaluateAll(labels => labels.map(label => label.textContent.replace(/\s+/g, ' ').trim()))
+      assert(JSON.stringify(choices) === JSON.stringify(['Morphy2 games', 'Ann1 game', 'Bob1 game', 'Rival1 game']), `the other players are ${JSON.stringify(choices)}`)
+      assert(await dialog.getByRole('button', { name: 'Show my insights', exact: true }).isDisabled(), 'a name could be added without choosing one')
+      await dialog.getByRole('radio', { name: /^Ann/ }).check()
+      await dialog.getByRole('button', { name: 'Show my insights', exact: true }).click()
+      await dialog.locator('.bulk-count').filter({ hasText: /^4 games · 2 wins, 0 draws, 2 losses/ }).waitFor({ timeout: 20000 })
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}').playerNames?.includes('Ann'))
+      assert(await dialog.getByRole('button', { name: 'Add a name', exact: true }).count() === 0, 'every review counts, yet a name is still asked for')
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'command-palette-btn', null, { timeout: 3000 })
+        .catch(async () => assert(false, `closing Insights left focus on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`))
+      assert(errors.length === 0, `insights (desktop) errors: ${errors.join('; ')}`)
+      console.log('  insights (1280px): the finished list handed over; 3 of 4 reviews counted with their record, openings by name and the blunder made twice, pictured; it opened at the position before; a second name counted the fourth')
+    } finally {
+      await context.close()
+    }
+  }
+
+  // ── Phone: nothing yet, then a question, then a page that fits ──
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', hasTouch: true, isMobile: true })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await standIn(page, archiveOf(operaTwice), { playerNames: [] })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await fromPalette(page, 'Insights', 'insights')
+      const dialog = insightsDialog(page)
+      await dialog.getByText(/^Insights come from games you have reviewed\./).waitFor({ timeout: 20000 })
+      await dialog.getByRole('button', { name: 'Review your recent games', exact: true }).click()
+      const bulk = page.getByRole('dialog', { name: 'Review your games' })
+      await bulk.waitFor()
+      assert(await dialog.count() === 0, 'Insights stayed open under the background review')
+      await page.keyboard.press('Escape')
+      await bulk.waitFor({ state: 'detached' })
+
+      // Reviewed, then the name forgotten: Insights asks whose games these are.
+      await reviewArchive(page, 2)
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => {
+        const stored = JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}')
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ ...stored, playerNames: [] }))
+      })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await fromPalette(page, 'Insights', 'insights')
+      await dialog.getByRole('group', { name: 'Which player is you?' }).waitFor({ timeout: 20000 })
+      const choices = await dialog.locator('.bulk-player').evaluateAll(labels => labels.map(label => label.textContent.replace(/\s+/g, ' ').trim()))
+      assert(JSON.stringify(choices) === JSON.stringify([`${me}2 games`, 'Morphy2 games']), `the players are ${JSON.stringify(choices)}`)
+      assert(await dialog.getByRole('radio', { name: new RegExp(`^${me}`) }).isChecked(), 'the player in the most games was not offered first')
+      await dialog.getByRole('button', { name: 'Show my insights', exact: true }).click()
+      await dialog.locator('.bulk-count').filter({ hasText: /^2 games · 0 wins, 0 draws, 2 losses/ }).waitFor({ timeout: 20000 })
+      const fit = await page.evaluate(() => {
+        const panel = document.querySelector('.insights-dialog').getBoundingClientRect()
+        const buttons = [...document.querySelectorAll('.insights-dialog button')].filter(button => button.getClientRects().length)
+          .map(button => button.getBoundingClientRect())
+        const thumb = document.querySelector('.insights-thumb').getBoundingClientRect()
+        return {
+          overflow: document.documentElement.scrollWidth > innerWidth,
+          panelInside: panel.left >= 0 && panel.right <= innerWidth + 0.5,
+          buttonsTall: buttons.every(box => box.height >= 40),
+          buttonsInside: buttons.every(box => box.left >= 0 && box.right <= innerWidth + 0.5),
+          thumb: Math.round(thumb.width),
+        }
+      })
+      assert(!fit.overflow && fit.panelInside && fit.buttonsTall && fit.buttonsInside && fit.thumb >= 80, `Insights does not fit a phone: ${JSON.stringify(fit)}`)
+      assert(errors.length === 0, `insights (phone) errors: ${errors.join('; ')}`)
+      console.log('  insights (390px): with no reviews it handed over to the background review; with no name it asked whose games these are; the page fit')
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
+ * The installed app opens what is shared with it (F4).
+ *
+ * A share from another app arrives as `?share_text=` and friends (the
+ * manifest's `share_target`), or through `launchQueue` when the app is
+ * already open (`launch_handler: focus-existing`), which also delivers `.pgn`
+ * files (`file_handlers`). Neither the share sheet nor the launch queue exists
+ * in a test browser, so both are stood in for: `navigator.share` records what
+ * it is handed, and `launchQueue` keeps the consumer the app sets.
+ *
+ * Asserted: a Lichess game link is fetched once, with its clocks, and opens a
+ * running review; the address loses the shared fields so a reload does not
+ * import again; a share waits for the auto-save question; the review and a
+ * picture of the position go to the share sheet; the picture is the board,
+ * square by square; a FEN, a chess.com link, a missing game and an unrelated
+ * share each get their own answer; a `.pgn` file opens the import dialog
+ * holding it; and the launch that opened the page is not taken twice.
+ */
+async function checkTheAppOpensWhatIsSharedWithIt(browser) {
+  const ITALIAN = 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3'
+  const stubs = () => {
+    window.__shared = []
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async data => {
+        window.__shared.push({
+          title: data.title ?? null, text: data.text ?? null, url: data.url ?? null,
+          files: (data.files || []).map(file => ({ name: file.name, type: file.type, size: file.size })),
+        })
+        if (data.files?.[0]) window.__sharedFile = data.files[0]
+      },
+    })
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true })
+    window.__launchConsumers = []
+    // Defined, not assigned: Chromium has a launch queue of its own, and an
+    // assignment to it is silently ignored.
+    Object.defineProperty(window, 'launchQueue', { configurable: true, value: { setConsumer: consumer => window.__launchConsumers.push(consumer) } })
+    window.__lichessExports = []
+    const inner = window.fetch
+    window.fetch = (input, init) => {
+      const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href)
+      if (url.hostname === 'lichess.org' && url.pathname.startsWith('/game/export/')) {
+        window.__lichessExports.push(url.pathname + url.search)
+        if (url.pathname.endsWith('/Missing1')) return Promise.resolve(new Response('Not found', { status: 404 }))
+      }
+      return inner(input, init)
+    }
+  }
+  const notice = page => page.evaluate(() => document.querySelector('.app-notice-region')?.textContent || '')
+  const hasPiece = (page, square) => page.evaluate(id => Boolean(document.querySelector(`#chessboard-square-${id} [data-piece]`)), square)
+  const choose = async (page, id) => {
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+    await page.locator('.command-palette').waitFor()
+    await page.locator(`[data-command-id="${id}"]`).click()
+    await page.locator('.command-palette').waitFor({ state: 'detached' })
+  }
+
+  // A Lichess link, shared cold into an app with a game waiting to be restored.
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce', acceptDownloads: true })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.addInitScript(stubs)
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.locator('#chessboard-square-e2').click()
+      await page.locator('#chessboard-square-e4').click()
+      await page.waitForFunction(() => (localStorage.getItem('webchess:auto-saved-game:v1') || '').includes('e4'))
+
+      const shared = `${BASE}?share_title=${encodeURIComponent('Game')}&share_text=${encodeURIComponent('Have a look: https://lichess.org/q7ZvsdUF/black#12')}`
+      await page.goto(shared, { waitUntil: 'domcontentloaded' })
+      await page.locator('.auto-save-recovery').waitFor({ timeout: 15000 })
+      await page.waitForTimeout(400)
+      assert(await page.evaluate(() => window.__lichessExports.length) === 0,
+        'the shared game was fetched while the auto-saved one was still waiting for an answer')
+      assert(await page.evaluate(() => location.search) === '', `the shared fields stayed in the address: ${await page.evaluate(() => location.href)}`)
+      await page.getByRole('button', { name: 'Start fresh', exact: true }).click()
+
+      await page.getByTestId('review-run-summary').filter({ hasText: 'Completed review' }).waitFor({ timeout: 120000 })
+      const exports = await page.evaluate(() => window.__lichessExports)
+      assert(exports.length === 1 && exports[0].startsWith('/game/export/q7ZvsdUF?') && exports[0].includes('clocks=true') && exports[0].includes('evals=false'),
+        `the shared game was fetched as ${JSON.stringify(exports)}`)
+      const opened = await page.evaluate(() => ({
+        mode: document.querySelector('.app-shell')?.getAttribute('data-workspace-mode'),
+        tab: document.querySelector('.analysis-tab-btn.active')?.textContent?.trim(),
+        moments: Boolean(document.querySelector('[data-testid="key-moments"]')),
+      }))
+      assert(opened.mode === 'analysis' && /Review/.test(opened.tab || '') && opened.moments,
+        `a shared game did not open its review: ${JSON.stringify(opened)}`)
+
+      await page.getByRole('button', { name: 'Share review', exact: true }).click()
+      await page.waitForFunction(() => window.__shared.length === 1)
+      const review = (await page.evaluate(() => window.__shared))[0]
+      assert(review.title === 'Browser QA, White vs Browser QA, Black: game review', `the review was shared as "${review.title}"`)
+      assert(/^Browser QA, White \d+\.\d% accuracy.*\. Browser QA, Black \d+\.\d% accuracy.*\. Reviewed on-device with Stockfish in Web Chess\.$/.test(review.text || ''),
+        `the review's summary reads "${review.text}"`)
+      assert(review.url && new URL(review.url).hash.startsWith('#game='), `the review's link is ${review.url}`)
+
+      await choose(page, 'share-position-image')
+      await page.waitForFunction(() => window.__shared.length === 2)
+      const picture = (await page.evaluate(() => window.__shared))[1]
+      assert(picture.files.length === 1 && picture.files[0].type === 'image/png' && /^position-move-\d+-(white|black)-to-move\.png$/.test(picture.files[0].name)
+        && picture.files[0].size > 4000, `the position was shared as ${JSON.stringify(picture.files)}`)
+
+      // Already open: a FEN arrives through the launch queue, without a reload.
+      await page.evaluate(() => { window.__notReloaded = true })
+      await page.evaluate(fen => {
+        for (const consumer of window.__launchConsumers) consumer({ targetURL: `${location.origin}${location.pathname}?share_text=${encodeURIComponent(fen)}`, files: [] })
+      }, ITALIAN)
+      await page.waitForFunction(() => document.querySelector('#chessboard-square-c6 [data-piece]') && !document.querySelector('#chessboard-square-b8 [data-piece]'), null, { timeout: 15000 })
+      assert(await page.evaluate(() => window.__notReloaded === true), 'a launch into the open app reloaded it')
+      assert(await hasPiece(page, 'f3') && !(await hasPiece(page, 'g1')), 'the shared FEN is not the position on the board')
+
+      // The launch that opened the page comes round again through the queue.
+      await page.evaluate(href => { for (const consumer of window.__launchConsumers) consumer({ targetURL: href, files: [] }) }, shared)
+      await page.waitForTimeout(600)
+      assert(await page.evaluate(() => window.__lichessExports.length) === 1, 'the launch that opened the page was taken twice')
+
+      // The picture, saved: 720 pixels square, and the board square by square.
+      const [download] = await Promise.all([page.waitForEvent('download'), choose(page, 'download-position-image')])
+      assert(download.suggestedFilename() === 'position-move-3-white-to-move.png', `the picture is named ${download.suggestedFilename()}`)
+      const bytes = fs.readFileSync(await download.path())
+      assert(bytes.subarray(1, 4).toString() === 'PNG' && bytes.readUInt32BE(16) === 720 && bytes.readUInt32BE(20) === 720,
+        `the picture is not a 720-pixel PNG: ${bytes.subarray(0, 24).toString('hex')}`)
+      const pixels = await page.evaluate(async base64 => {
+        const image = new Image()
+        image.src = `data:image/png;base64,${base64}`
+        await image.decode()
+        const canvas = document.createElement('canvas')
+        canvas.width = image.width
+        canvas.height = image.height
+        const context = canvas.getContext('2d')
+        context.drawImage(image, 0, 0)
+        const at = (column, row, dx = 0.5, dy = 0.5) => [...context.getImageData(Math.floor((column + dx) * 90), Math.floor((row + dy) * 90), 1, 1).data.slice(0, 3)]
+        const screen = square => getComputedStyle(document.querySelector(`[data-square="${square}"]`)).backgroundColor.match(/\d+/g).slice(0, 3).map(Number)
+        return {
+          d4: at(3, 4), d4Screen: screen('d4'),
+          d3: at(3, 5), d3Screen: screen('d3'),
+          e4: at(4, 4, 0.5, 0.62), e4Edge: at(4, 4, 0.06, 0.5),
+        }
+      }, bytes.toString('base64'))
+      const same = (a, b) => a.every((value, index) => Math.abs(value - b[index]) <= 2)
+      assert(same(pixels.d4, pixels.d4Screen) && same(pixels.d3, pixels.d3Screen),
+        `empty squares in the picture are not the board's colours: ${JSON.stringify(pixels)}`)
+      assert(!same(pixels.d4Screen, pixels.d3Screen), 'the board has one square colour, so the comparison proves nothing')
+      assert(!same(pixels.e4, pixels.e4Edge), `there is no pawn on e4 in the picture: ${JSON.stringify(pixels)}`)
+
+      // A .pgn file opened from the system, into the open app.
+      const opera = fs.readFileSync(path.join(__dirname, 'fixtures', 'opera-game.pgn'), 'utf8')
+      await page.evaluate(text => {
+        const handle = { kind: 'file', name: 'opera-game.pgn', getFile: async () => new File([text], 'opera-game.pgn', { type: 'application/x-chess-pgn' }) }
+        for (const consumer of window.__launchConsumers) consumer({ files: [handle] })
+      }, opera)
+      await page.locator('.dialog-file-name').filter({ hasText: 'opera-game.pgn' }).waitFor({ timeout: 15000 })
+      const chars = await page.evaluate(() => document.querySelector('textarea.input-textarea')?.value.length ?? -1)
+      assert(chars > 200, `the import dialog holds ${chars} characters of the opened file`)
+      assert(errors.length === 0, `page errors: ${errors.join('; ')}`)
+      console.log(`  share target: a Lichess link waits for the auto-save answer, is fetched once with clocks and opens a running review; review and picture go to the share sheet; a FEN arrives without a reload; the picture matches the board; a .pgn opens the import holding it`)
+    } finally { await context.close() }
+  }
+
+  // What cannot be opened, each with its own answer.
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.addInitScript(stubs)
+      const open = async query => {
+        await page.goto(`${BASE}?${query}`, { waitUntil: 'domcontentloaded' })
+        await page.locator('#chessboard-square-e2').waitFor({ timeout: 20000 })
+      }
+      await open(`share_text=${encodeURIComponent('https://www.chess.com/game/live/123456789')}`)
+      await page.waitForFunction(() => /Chess\.com does not let other sites fetch a single game/.test(document.querySelector('.app-notice-region')?.textContent || ''))
+      await page.locator('.dialog-file-name, textarea.input-textarea').first().waitFor({ timeout: 10000 })
+      const onImport = await page.evaluate(() => [...document.querySelectorAll('.mode-card')]
+        .some(card => card.getAttribute('aria-pressed') === 'true' && /Import/.test(card.textContent || '')))
+      assert(onImport, 'a chess.com link did not open the import, where the reader can bring the game in')
+
+      await open(`share_url=${encodeURIComponent('https://lichess.org/Missing1')}`)
+      await page.waitForFunction(() => document.querySelector('.app-notice-region')?.textContent === 'Lichess has no game at the shared link.', null, { timeout: 15000 })
+      assert(await hasPiece(page, 'e2') && await page.evaluate(() => location.search) === '', 'a missing game changed the board or kept its fields')
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await page.locator('#chessboard-square-e2').waitFor()
+      await page.waitForTimeout(500)
+      assert(await page.evaluate(() => window.__lichessExports.length) === 0, 'a reload after a share fetched the game again')
+
+      await open(`share_title=Lunch&share_text=${encodeURIComponent('https://example.com/menu')}`)
+      await page.waitForFunction(() => /^Nothing in what was shared is a game or a position/.test(document.querySelector('.app-notice-region')?.textContent || ''))
+      assert(errors.length === 0, `page errors: ${errors.join('; ')}`)
+      console.log('  share target (390x844): a chess.com link opens the import with the reason, a missing game and an unrelated share say so and leave the board, a reload does not fetch again')
+    } finally { await context.close() }
+  }
+}
+
+/**
+ * The engine comes down before it is asked for, and only once someone is
+ * using the page (`enginePrefetch.ts`).
+ *
+ * Play is the first screen, and the analysis engine does not run there, so
+ * the first "Analysis board" used to wait for 1.8 MB of WebAssembly. Now the
+ * press of a key or a pointer, followed by idle time, fetches the analysis
+ * profile's loader and WebAssembly at low priority, once. Nothing is fetched
+ * before that press, nothing where the reader asked to save data, and
+ * nothing in Analysis, where the engine fetches its own files as it starts.
+ */
+async function checkTheEngineDownloadsBeforeItIsAskedFor(browser) {
+  const engineFile = /\/engine\/stockfish-\d+-lite(?:-single)?\.(?:js|wasm)$/
+  for (const [label, saveData, workspaceMode] of [['Play', false, 'play'], ['Play, Save-Data', true, 'play'], ['Analysis', false, 'analysis']]) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.addInitScript(({ engineFile, saveData, workspaceMode }) => {
+        const pattern = new RegExp(engineFile)
+        window.__engineFetches = []
+        const recorded = window.fetch
+        window.fetch = (input, init = {}) => {
+          const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href)
+          if (pattern.test(url.pathname)) window.__engineFetches.push({ path: url.pathname, priority: init.priority ?? null, at: performance.now() })
+          return recorded(input, init)
+        }
+        if (saveData) Object.defineProperty(Navigator.prototype, 'connection', { configurable: true, get: () => ({ saveData: true, effectiveType: '4g' }) })
+        if (workspaceMode === 'analysis') {
+          localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode, autoAnalyze: false }))
+        }
+      }, { engineFile: engineFile.source, saveData, workspaceMode })
+      await page.goto(BASE, { waitUntil: 'load' })
+      // Idle callbacks run in the order they were asked for: one asked for
+      // after the app's runs after it.
+      const afterIdle = () => page.evaluate(() => new Promise(resolve => requestIdleCallback(() => setTimeout(resolve, 50), { timeout: 6000 })))
+      await afterIdle()
+      const fetches = () => page.evaluate(() => window.__engineFetches)
+      assert((await fetches()).length === 0, `(${label}) the engine was fetched before anyone touched the page: ${JSON.stringify(await fetches())}`)
+
+      await page.keyboard.press('Shift')
+      await afterIdle()
+      if (saveData || workspaceMode === 'analysis') {
+        assert((await fetches()).length === 0, `(${label}) the engine was prefetched: ${JSON.stringify(await fetches())}`)
+        assert(errors.length === 0, `(${label}) page errors: ${errors.join('; ')}`)
+        console.log(`  engine prefetch (${label}): nothing fetched after a key press`)
+        continue
+      }
+      await page.waitForFunction(() => window.__engineFetches.length >= 2, null, { timeout: 10000 })
+      const first = await fetches()
+      const stems = new Set(first.map(entry => entry.path.replace(/\.(?:js|wasm)$/, '')))
+      assert(first.length === 2 && stems.size === 1 && first.some(entry => entry.path.endsWith('.js')) && first.some(entry => entry.path.endsWith('.wasm'))
+        && first.every(entry => entry.priority === 'low'),
+      `(${label}) the prefetch is not one profile's loader and WebAssembly at low priority: ${JSON.stringify(first)}`)
+
+      // Once: another press, and the trip into Analysis, ask for nothing more.
+      await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointerdown')))
+      await afterIdle()
+      await page.getByRole('button', { name: 'Analysis board', exact: true }).click()
+      await page.getByRole('button', { name: 'Review', exact: true }).waitFor()
+      await afterIdle()
+      const after = await fetches()
+      assert(after.length === 2, `(${label}) the engine was prefetched again: ${JSON.stringify(after)}`)
+      assert(errors.length === 0, `(${label}) page errors: ${errors.join('; ')}`)
+      console.log(`  engine prefetch (${label}): ${[...stems][0].split('/').pop()} .js and .wasm at low priority after the first key press, once`)
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
+ * The first screen and the review show only what applies to them.
+ *
+ * - A first visit follows the system's theme, and index.html draws it before
+ *   any of the app's scripts or styles arrive: with them held back the page,
+ *   its color-scheme and the boot skeleton are already in that theme, so a
+ *   light system no longer sees a dark page flash to light.
+ * - Beside the Start card nothing names a game mode -- not the status by the
+ *   board ("Human vs Human" beside "Play Stockfish"), not the bottom bar, not
+ *   a lit pill.
+ * - Analysis and its review have no Human vs Human / Human vs AI / AI vs AI
+ *   pills; Play still does.
+ */
+async function checkTheFirstScreenShowsOnlyWhatApplies(browser) {
+  for (const colorScheme of ['light', 'dark']) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme })
+    const page = await context.newPage()
+    try {
+      await page.addInitScript(fakeEngineScript())
+      const held = /\/assets\/[^?]+\.(js|css)(\?|$)/
+      await page.route(held, route => route.abort())
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const early = await page.evaluate(() => {
+        const name = document.querySelector('#root .boot-name')
+        const [r, g, b] = (name ? getComputedStyle(name).color : '').match(/\d+/g)?.map(Number) || []
+        return {
+          theme: document.documentElement.dataset.theme,
+          scheme: document.querySelector('meta[name="color-scheme"]')?.content,
+          skeleton: Boolean(name),
+          inkIsDark: (r + g + b) / 3 < 128,
+        }
+      })
+      assert(early.skeleton && early.theme === colorScheme && early.scheme === colorScheme && early.inkIsDark === (colorScheme === 'light'),
+        `before the app arrived a ${colorScheme} system got ${JSON.stringify(early)}`)
+      await page.unroute(held)
+
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await page.getByTestId('start-card').waitFor({ timeout: 20000 })
+      const first = await page.evaluate(() => ({
+        theme: document.documentElement.dataset.theme,
+        stored: JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}').theme,
+        status: document.querySelector('.board-meta-status')?.textContent ?? null,
+        bottom: document.querySelector('.bottom')?.textContent || '',
+        lit: [...document.querySelectorAll('[data-mode-group="game"] [aria-pressed="true"]')].map(pill => pill.textContent.trim()),
+        pills: document.querySelectorAll('[data-mode-group="game"] button').length,
+      }))
+      assert(first.theme === colorScheme && [undefined, 'system'].includes(first.stored),
+        `a first visit on a ${colorScheme} system drew ${first.theme} and stored ${first.stored}`)
+      assert(first.status === null && !/Human vs|AI vs AI/.test(first.bottom) && first.lit.length === 0,
+        `the first screen named a mode nobody chose: ${JSON.stringify(first)}`)
+      assert(first.pills === 3, `Play offers ${first.pills} game-mode pills, not three`)
+
+      await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
+      await page.getByRole('button', { name: 'Open PGN and FEN dialog' }).click()
+      await page.locator('.dialog-panel textarea').first().fill('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *')
+      await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      await page.locator('.dialog-panel').waitFor({ state: 'detached', timeout: 10000 })
+      await page.getByTestId('review-run-summary').waitFor({ timeout: 20000 })
+      const review = await page.evaluate(() => ({
+        pills: document.querySelectorAll('[data-mode-group="game"]').length,
+        named: /Human vs Human|Human vs AI|AI vs AI/.test(document.body.innerText),
+      }))
+      assert(review.pills === 0 && !review.named, `the review showed game-mode controls: ${JSON.stringify(review)}`)
+      await page.getByRole('button', { name: 'Play', exact: true }).first().click()
+      await page.locator('[data-mode-group="game"] button').first().waitFor()
+      console.log(`  ${colorScheme} system: drawn ${colorScheme} before the app's scripts and after; first screen names no mode; Analysis and its review have no game-mode pills, Play has three`)
+    } finally { await context.close() }
+  }
+}
+
+/**
+ * The historical games load from the Library.
+ *
+ * Ten of them used to sit under the graphs in the Analysis column, so the
+ * first thing beside any game a reader analysed or reviewed was a list of
+ * somebody else's. They are a way to find a game, which is what the Library is
+ * for: they are there now, after the reader's own games, open by themselves
+ * only while there are none, and reachable from the first screen without
+ * going to Analysis.
+ *
+ * Beyond "a game arrived": the column no longer offers them, the button says
+ * which game it loads, the filter divides the ten, the board was empty
+ * beforehand so the moves counted are the ones that came, loading closes the
+ * Library, and the game survives a trip out to Play and back -- it belongs to
+ * the board once it lands. A reader with games of their own finds the list
+ * folded away.
  */
 async function checkTheHistoricalLibraryLoadsAGame(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
@@ -13469,38 +15343,64 @@ async function checkTheHistoricalLibraryLoadsAGame(browser) {
     const startFresh = page.getByRole('button', { name: /start fresh/i })
     if (await startFresh.count()) await startFresh.first().click()
     await page.locator('#chessboard-square-e2').waitFor({ timeout: 20000 })
-    // The library lives in the left column, which Play mode does not have.
+
     await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
-    await page.waitForTimeout(1200)
+    await page.waitForTimeout(600)
+    assert(await page.locator('.panel.left').getByRole('button', { name: /^Load / }).count() === 0
+      && await page.locator('.panel.left').getByText('Historical', { exact: false }).count() === 0,
+    'the Analysis column still offers the historical games')
+    await page.getByRole('button', { name: 'Play', exact: true }).first().click()
 
-    const loaders = page.locator('.sample-game-actions button')
+    // From the first screen, as a newcomer would.
+    await page.getByRole('button', { name: 'Open saved games library' }).click()
+    const dialog = page.locator('.library-dialog')
+    await dialog.waitFor({ timeout: 15000 })
+    const section = dialog.locator('.historical-games')
+    await page.waitForFunction(() => document.querySelector('.historical-games')?.open === true, null, { timeout: 5000 })
+      .catch(() => fail('with no saved games the historical games did not start open'))
+
+    const loaders = section.getByRole('button', { name: /^Load / })
     const count = await loaders.count()
-    assert(count >= 2, `the historical library offers ${count} games, so this check has nothing to press`)
-
+    assert(count === 10, `the Library offers ${count} historical games, not ten`)
     const named = await loaders.first().getAttribute('aria-label')
-    assert(/^Load .+ vs .+/.test(named || ''),
-      `a sample button does not say which game it loads: ${JSON.stringify(named)}`)
+    assert(/^Load .+ vs .+, .+/.test(named || ''), `a historical game's button does not say which game it loads: ${JSON.stringify(named)}`)
+    const filtered = {}
+    for (const name of ['Classical', 'Rapid/Blitz', 'All']) {
+      await section.getByRole('button', { name, exact: true }).click()
+      assert(await section.getByRole('button', { name, exact: true }).getAttribute('aria-pressed') === 'true', `the ${name} filter is not marked as chosen`)
+      filtered[name] = await loaders.count()
+    }
+    assert(filtered.Classical > 0 && filtered['Rapid/Blitz'] > 0 && filtered.Classical + filtered['Rapid/Blitz'] === count && filtered.All === count,
+      `the filter does not divide the ten: ${JSON.stringify(filtered)}`)
 
     const moves = () => page.evaluate(() => document.querySelectorAll('.mtree-chip').length)
     assert(await moves() === 0, 'the board already held a game before anything was loaded')
-
     await loaders.first().click()
-    await page.waitForFunction(() => document.querySelectorAll('.mtree-chip').length > 10,
-                               null, { timeout: 20000 })
+    await dialog.waitFor({ state: 'detached', timeout: 20000 })
+    await page.waitForFunction(() => document.querySelectorAll('.mtree-chip').length > 10, null, { timeout: 20000 })
     const loaded = await moves()
-    assert(loaded > 10, `loading a historical game put ${loaded} moves on the board`)
 
-    // The game is the board's now, not the card's: it survives leaving the
-    // workspace the card lives in and coming back.
     await page.getByRole('button', { name: 'Play', exact: true }).first().click()
     await page.waitForTimeout(600)
     await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
     await page.waitForTimeout(800)
     const stillThere = await moves()
-    assert(stillThere === loaded,
-      `the loaded game did not survive a trip through Play: ${stillThere} against ${loaded}`)
-    assert(errors.length === 0, `page errors while loading a sample: ${errors.join('; ')}`)
-    console.log(`  historical library: ${count} games offered, ${loaded} moves loaded from the first`)
+    assert(stillThere === loaded, `the loaded game did not survive a trip through Play: ${stillThere} against ${loaded}`)
+
+    // With a game of the reader's own, theirs come first and these fold away.
+    await page.getByRole('button', { name: 'Open saved games library' }).click()
+    await dialog.waitFor({ timeout: 15000 })
+    await dialog.locator('form.library-save-row').getByRole('button').first().click()
+    await dialog.locator('.library-row').first().waitFor({ timeout: 10000 })
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: 'Open saved games library' }).click()
+    await dialog.locator('.library-row').first().waitFor({ timeout: 10000 })
+    assert(await section.evaluate(el => el.open) === false, 'the historical games opened over a library with games in it')
+    await section.locator('summary').click()
+    assert(await loaders.count() === 10, 'the folded historical games did not open')
+    assert(errors.length === 0, `page errors while loading a historical game: ${errors.join('; ')}`)
+    console.log(`  historical games: ${count} in the Library (${filtered.Classical} classical, ${filtered['Rapid/Blitz']} rapid/blitz), none in the Analysis column; ${loaded} moves loaded, the Library closed; folded once the reader had a game`)
   } finally {
     await context.close()
   }
@@ -13676,15 +15576,23 @@ async function checkAFailedLookupSaysSoPlainly(browser) {
       await inAnalysis(page)
       await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
       await page.waitForTimeout(1200)
-      await page.locator('.sample-game-actions button').first().click()
+      // The historical games live in the Library; a failed load leaves it open
+      // on the game the reader pressed, with the reason under the filter.
+      await page.getByRole('button', { name: 'Open saved games library' }).first().click()
+      const section = page.locator('.library-dialog .historical-games')
+      await section.waitFor({ timeout: 15000 })
+      if (!await section.evaluate(el => el.open)) await section.locator('summary').click()
+      await section.locator('.historical-game button').first().click()
       await page.waitForTimeout(4000)
       const state = await page.evaluate(() => {
-        const card = document.querySelector('.sample-library-card')
-        const button = card?.querySelector('.sample-game-actions button')
-        return { message: (card?.querySelector('.error-copy')?.textContent || '').trim(),
+        const section = document.querySelector('.library-dialog .historical-games')
+        const button = section?.querySelector('.historical-game button')
+        return { message: (section?.querySelector('[role="alert"]')?.textContent || '').trim(),
                  stillLoading: /Loading/.test(button?.getAttribute('aria-label') || ''),
+                 dialogOpen: Boolean(section),
                  moves: document.querySelectorAll('.mtree-chip').length }
       })
+      assert(state.dialogOpen, `historical game, ${name}: the Library closed on a game that never arrived`)
       readsAsASentence(state.message, `historical game, ${name}`)
       assert(!state.stillLoading, `historical game, ${name}: the button is still loading after it failed`)
       assert(state.moves === 0, `historical game, ${name}: something was put on the board anyway`)
@@ -13856,7 +15764,7 @@ async function checkKeepSearchingIsUnbounded(browser) {
   }
 
   const bounded = await goAfterMove(false)
-  assert(/^go depth \d+$/.test(bounded), `with the switch off the move was searched as "${bounded}"`)
+  assert(/^go depth \d+ movetime 30000$/.test(bounded), `with the switch off the move was searched as "${bounded}"`)
   const unbounded = await goAfterMove(true)
   assert(unbounded === 'go infinite', `with the switch on the move was searched as "${unbounded}"`)
   console.log(`  keep searching: off asks for "${bounded}", on asks for "${unbounded}"`)
@@ -14296,6 +16204,122 @@ async function checkBlunderIsPointedOut(browser) {
   }
 }
 
+
+/**
+ * The nudge measures the human's move from the opponent's *played* move. At
+ * the weaker levels the opponent plays a worse line on purpose; here it reads
+ * +0.30 for 1...e5 and plays 1...f6 at -1.50 instead, and the human's next
+ * move takes it back to +0.30. That hands back 1.8 pawns, a mistake. Measured
+ * from the best line, as it was, nothing had been lost, and the gentlest
+ * levels, which vary most, warned least.
+ */
+async function checkGiftHandedBackIsPointedOut(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const page = await context.newPage()
+  try {
+    await page.addInitScript(fakeEngineScript('gift-handed-back'))
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    const startFresh = page.getByRole('button', { name: /start fresh/i })
+    if (await startFresh.count()) await startFresh.first().click()
+    await page.getByRole('button', { name: 'Play', exact: true }).first().click()
+    await startGameMode(page, 'Human vs AI')
+    await page.waitForFunction(() => /ready to play/.test(document.body.innerText), null, { timeout: 20000 })
+    const play = async (from, to) => {
+      await page.click(`#chessboard-square-${from}`)
+      await page.click(`#chessboard-square-${to}`)
+    }
+    await play('e2', 'e4')
+    await page.waitForFunction(() => /f6/.test(document.querySelector('.mtree-scroll')?.textContent || ''), null, { timeout: 10000 })
+    await play('a2', 'a3')
+    await page.waitForFunction(() => /Nc6/.test(document.querySelector('.mtree-scroll')?.textContent || ''), null, { timeout: 10000 })
+    const nudge = await page.locator('.blunder-nudge').textContent({ timeout: 5000 }).catch(() => null)
+    assert(nudge && /a3 looks like a mistake/.test(nudge), `handing back the opponent's gift was not pointed out: ${nudge}`)
+    assert(/1\.8 pawns/.test(nudge), `the nudge did not measure from the move the opponent played: ${nudge}`)
+    console.log('  nudge: measured from the opponent\'s played move, so a gift handed straight back is pointed out')
+  } finally {
+    await context.close()
+  }
+}
+
+/**
+ * An engine that crashes mid-search used to be reported as one that had
+ * failed to start -- "ran out of memory while starting", twenty positions into
+ * a review -- and the review was put away with what it had. A crash after the
+ * engine was up now restarts it once, and the review asks the position it
+ * lost again and finishes. A second crash before the restarted engine has
+ * finished a search stops the review with what it graded, saying what might
+ * help, rather than waiting on an engine that is gone or handing the rest to
+ * the shared engine, which searches another way; Review Game then searches
+ * only the positions still missing. Reviews run on engines of their own, so
+ * none of this touches the shared engine.
+ */
+async function checkEngineCrashMidReviewRecovers(browser) {
+  for (const crashes of [[3], [3, 4]]) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const page = await context.newPage()
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.addInitScript(() => localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({
+        workspaceMode: 'analysis', analysisExperience: 'pro', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1,
+      })))
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const startFresh = page.getByRole('button', { name: /start fresh/i })
+      if (await startFresh.count()) await startFresh.first().click()
+      await page.waitForFunction(() => window.__engineCount >= 1, null, { timeout: 20000 })
+      for (const [from, to] of [['a2', 'a3'], ['h7', 'h6'], ['a3', 'a4'], ['h6', 'h5'], ['a1', 'a3'], ['h8', 'h6']]) {
+        await page.click('#chessboard-square-' + from)
+        await page.click('#chessboard-square-' + to)
+        await page.waitForTimeout(150)
+      }
+      const enginesBefore = await page.evaluate(crashes => { window.__crashReviewSearches = crashes; return window.__engineCount }, crashes)
+      await page.getByRole('button', { name: 'Review', exact: true }).first().click()
+      await page.getByRole('button', { name: /review game/i }).first().click()
+      const notice = page.locator('.app-notice')
+
+      if (crashes.length === 1) {
+        await notice.filter({ hasText: 'stopped while searching and was restarted' }).waitFor({ timeout: 10000 })
+        const said = await notice.innerText()
+        assert(said.includes('The review carries on.') && !/while starting/.test(said), `a crash mid-review read "${said}"`)
+        await page.waitForFunction(
+          () => /Pending 0/.test(document.querySelector('.review-chips')?.textContent || ''),
+          null, { timeout: 30000 })
+        const searched = await page.evaluate(() => ({ crashed: window.__crashedPositions, searches: window.__reviewSearches, engines: window.__engineCount }))
+        const lost = searched.crashed[0]
+        assert(searched.searches.slice(3).includes(lost),
+          `the position the crash lost was not searched again: ${JSON.stringify(searched.searches)}`)
+        // The review's own engine, then its one replacement.
+        assert(searched.engines === enginesBefore + 2, `a crash restarted ${searched.engines - enginesBefore - 1} engines, not one`)
+        assert(await page.getByRole('button', { name: 'Retry engine', exact: true }).count() === 0, 'a recovered crash left the engine in error')
+        console.log('  engine crash mid-review: restarted once, said so without calling it a startup failure, asked the lost position again and finished the review')
+      } else {
+        await notice.filter({ hasText: 'stopped again while reviewing' }).waitFor({ timeout: 10000 })
+        const said = await notice.innerText()
+        const counts = said.match(/stopped with (\d+) of (\d+) positions graded/)
+        assert(counts && /fewer review engines or a Lite profile/.test(said) && /Review Game carries on from there/.test(said)
+          && !/while starting|hash|retry/i.test(said), `a second crash read "${said}"`)
+        const [graded, total] = [Number(counts[1]), Number(counts[2])]
+        assert(graded === 2 && total > graded, `the review kept ${graded} of ${total} positions; expected the two searched before the crashes`)
+        await page.waitForTimeout(500)
+        assert(await page.evaluate(() => window.__engineCount) === enginesBefore + 2, 'a second crash was restarted as well')
+        assert(await page.getByRole('button', { name: /stop review/i }).count() === 0, 'the review kept waiting on an engine that was gone')
+        assert(await page.getByRole('button', { name: 'Retry engine', exact: true }).count() === 0, 'a review engine crash put the shared engine in error')
+        assert(await page.evaluate(() => window.__uciCommands.filter(c => /\bmovetime 10000\b/.test(c)).length) === 4,
+          'the shared engine took over the review after its engines crashed')
+
+        const before = await page.evaluate(() => window.__reviewSearches.length)
+        await page.getByRole('button', { name: /review game/i }).first().click()
+        await page.waitForFunction(
+          () => /Pending 0/.test(document.querySelector('.review-chips')?.textContent || ''),
+          null, { timeout: 30000 })
+        const resumed = await page.evaluate(() => window.__reviewSearches.length) - before
+        assert(resumed === total - graded, `Review Game searched ${resumed} positions after the crash; ${total - graded} were missing`)
+        console.log(`  engine crash mid-review, twice: the review stopped with ${graded} of ${total} graded and said what might help; Review Game searched only the ${resumed} missing`)
+      }
+    } finally {
+      await context.close()
+    }
+  }
+}
 
 /**
  * A finished review is a report, and a report does not move while you read it.
@@ -15459,7 +17483,7 @@ async function checkReadingSpace(browser) {
         }
         if (scale === 1) assert(Math.abs(initialWidth - layout.width) <= 1, 'restoring normal text left the board at its enlarged-text size')
         if (width > 900) assert(layout.headerPosition === (scale === 1 ? 'sticky' : 'static'), 'analysis header reserves the reading space at the wrong size')
-        const review = page.getByRole('button', { name: 'Review Game', exact: true })
+        const review = page.getByRole('button', { name: REVIEW_GAME })
         // Native focus scrolling must account for a sticky header, too.
         await review.focus()
         const focus = await review.evaluate(el => {
@@ -16132,7 +18156,7 @@ async function checkNativeBrowserZoom() {
   let context
   try {
     context = await chromium.launchPersistentContext(path.join(temporary, 'profile'), {
-      channel: 'chromium', headless: true, viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce',
+      channel: EXECUTABLE_PATH ? undefined : 'chromium', executablePath: EXECUTABLE_PATH, headless: true, viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce',
       args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
     })
     const worker = context.serviceWorkers().find(item => item.url().startsWith('chrome-extension://'))
@@ -16220,7 +18244,12 @@ async function checkNormalizedConsoleHistory(browser) {
           engineProfile: 'lite-single-local', theme, labCommandHistory: [...Array(20).fill(' uci '), 'isready', ' position startpos ', null, 42, ''] }))
       }, theme)
       await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-      const ready = () => page.waitForFunction(() => document.querySelector('.bottom .status')?.textContent === 'ready')
+      // The engine and the Engine Lab arrive separately -- the tab is its own
+      // chunk -- so ready means both: the status says so and the console is drawn.
+      const ready = async () => {
+        await page.waitForFunction(() => document.querySelector('.bottom .status')?.textContent === 'ready')
+        await page.locator('.lab-history-list button').first().waitFor()
+      }
       await ready()
       await page.evaluate(scale => { document.documentElement.style.fontSize = `${scale * 100}%` }, scale)
       const command = page.getByRole('textbox', { name: 'UCI command', exact: true }), history = page.locator('.lab-history-list button')
@@ -17429,7 +19458,9 @@ async function checkThreatShortcutDoesNotRestart(browser) {
 
 async function checkThreatInterruptionRecovery(browser) {
   for (const [width, height, scale, theme] of [[1280, 900, 1, 'dark'], [375, 812, 1, 'light'], [320, 812, 2, 'light'], [844, 390, 2, 'dark']]) {
-    for (const reason of ['leave-analysis', 'engine-profile', 'worker-error']) {
+    // One crash restarts the engine by itself; a second before it has finished
+    // a search leaves it failed, for Retry engine.
+    for (const reason of ['leave-analysis', 'engine-profile', 'worker-error', 'worker-errors']) {
       const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' })
       const page = await context.newPage(), errors = []
       page.on('pageerror', error => errors.push(error.message))
@@ -17464,8 +19495,14 @@ async function checkThreatInterruptionRecovery(browser) {
           await page.getByRole('button', { name: 'Analyze', exact: true }).click()
         } else {
           await page.evaluate(() => window.__consoleEngine.onerror({ message: 'QA interrupted threat worker' }))
-          await waitStatus('error')
-          await page.locator('.coach-threat-answer.error-copy').filter({ hasText: 'Ask again when the engine is ready.' }).waitFor()
+          await waitStatus('ready')
+          await page.locator('.coach-threat-answer.error-copy')
+            .filter({ hasText: 'The engine stopped while reading the threat and was restarted. Ask again when the engine is ready.' }).waitFor()
+          if (reason === 'worker-errors') {
+            await page.evaluate(() => window.__consoleEngine.onerror({ message: 'QA interrupted threat worker again' }))
+            await waitStatus('error')
+            await page.locator('.coach-threat-answer.error-copy').filter({ hasText: 'Ask again when the engine is ready.' }).waitFor()
+          }
         }
         await page.waitForFunction(() => document.querySelector('.coach-threat-btn')?.disabled === false)
         assert(await page.locator('.coach-threat-answer:not(.error-copy)').count() === 0, 'an interrupted search produced a threat answer')
@@ -17479,7 +19516,8 @@ async function checkThreatInterruptionRecovery(browser) {
         })
         assert(await page.locator('.coach-threat-answer:not(.error-copy)').count() === 0
           && await page.evaluate(sent => window.__uciCommands.length === sent, sent), 'a late terminated-worker reply revived the cancelled threat')
-        if (reason === 'worker-error') {
+        if (reason === 'worker-error') await page.evaluate(() => { window.__withholdEngineInfo = false })
+        if (reason === 'worker-errors') {
           await page.evaluate(() => { window.__withholdEngineInfo = false })
           await page.getByRole('button', { name: 'Retry engine', exact: true }).click()
           await waitStatus('ready')
@@ -17581,7 +19619,7 @@ async function checkEngineRelease(browser) {
       await waitStatus('unloaded')
       await page.evaluate(() => { window.__withholdEngineInfo = true })
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
       await page.getByRole('button', { name: /^Stop review/ }).waitFor()
       await lab.click()
       assert(await release.isDisabled(), 'Release remained available during game review')
@@ -17627,7 +19665,7 @@ async function checkEngineRelease(browser) {
     assert(await page.evaluate(() => window.__engineCount === 1), 'import restarted the released worker')
     await page.evaluate(() => { window.__withholdEngineInfo = true })
     await page.getByRole('button', { name: 'Review', exact: true }).click()
-    await page.getByRole('button', { name: 'Review Game', exact: true }).click()
+    await page.getByRole('button', { name: REVIEW_GAME }).click()
     await page.waitForFunction(() => window.__engineCount === 4 && document.querySelector('.bottom .status')?.textContent === 'ready')
     await page.getByRole('button', { name: 'Engine Lab', exact: true }).click()
     assert(await page.getByRole('button', { name: 'Release engine', exact: true }).isDisabled(), 'Ready foreground worker hid the busy review pool')
@@ -17966,7 +20004,7 @@ async function checkShortDesktopWindow(browser) {
         null, { timeout: 2000 },
       ).then(() => true, () => false)
       assert(workspaceFilled, 'the workspace still receives only a sliver of height')
-      await visible(page.getByRole('button', { name: 'Review Game', exact: true }), 'Review Game')
+      await visible(page.getByRole('button', { name: REVIEW_GAME }), 'Review Game')
       for (const square of ['a8', 'h1']) await visible(page.locator(`[data-square="${square}"] [role="button"]`), `${square} piece`)
       for (const control of await page.locator('.top .mobile-actions button, .top .gc-pill, .top .settings-menu > summary').all()) {
         await visible(control, await control.getAttribute('aria-label') || await control.innerText())
@@ -18005,10 +20043,10 @@ async function checkShortDesktopWindow(browser) {
       }), 'move navigation did not reveal the whole board')
       await page.screenshot({ path: `/tmp/web-chess-short-window-${width}-${experience}.png` })
       if (experience === 'beginner') {
-        await page.getByRole('button', { name: /^Load / }).first().click()
+        await loadHistoricalGame(page)
         await page.getByRole('button', { name: 'Review', exact: true }).click()
-        await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-        await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+        await page.getByRole('button', { name: REVIEW_GAME }).click()
+        await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
         await page.getByRole('button', { name: /^Practice the position before / }).first().click()
         const practice = page.locator('[data-review-practice]')
         await practice.waitFor()
@@ -18248,7 +20286,7 @@ async function checkShortDesktopDialogs(browser) {
       }
       await input.fill('settings')
       await visible(input, 'Commands filtered search', false)
-      const settings = page.locator('[data-command-id="settings"] button')
+      const settings = page.locator('[data-command-id="settings"]')
       await visible(settings, 'Commands Settings')
       await page.screenshot({ path: `/tmp/web-chess-short-dialogs-${height}-${rem}-${theme}-commands-after.png` })
       await settings.press('Enter')
@@ -18294,20 +20332,25 @@ async function checkCompactToolbar(browser) {
         assert(!geometry.overflow && geometry.headingCount === 1, 'compact toolbar lost the heading or overflowed the document')
         assert(geometry.compact === (scale === 2), `${width}px / ${scale}× chose the wrong toolbar layout`)
         if (scale === 2) assert(geometry.height <= 215, `enlarged toolbar still takes too much height: ${geometry.height}`)
-        const controls = await page.locator('.top .mobile-actions button, .top .gc-pill, .top .settings-menu > summary').all()
-        assert(controls.length === 11, `expected all 11 top-bar controls, got ${controls.length}`)
-        for (const control of controls) {
-          await control.focus()
-          assert(await control.evaluate(el => {
-            const r = el.getBoundingClientRect(), top = document.querySelector('.top').getBoundingClientRect()
-            const text = document.createRange(); text.selectNodeContents(el)
-            const t = text.getBoundingClientRect()
-            return r.top >= top.top && r.bottom <= top.bottom + 1
-              && t.left >= r.left - 1 && t.right <= r.right + 1
-              && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-          }), `${width}px / ${scale}× hides a toolbar control or its label: ${await control.getAttribute('aria-label') || await control.innerText()}`)
-          if (scale === 2) assert(await control.evaluate(el => el.getBoundingClientRect().height >= 44), 'compact control is smaller than 44px')
+        // Eight in Analysis: the five actions, Play and Analysis, Settings. The
+        // three game modes join them in Play, checked below once a game starts.
+        const reachable = async (expected, where) => {
+          const controls = await page.locator('.top .mobile-actions button, .top .gc-pill, .top .settings-menu > summary').all()
+          assert(controls.length === expected, `expected all ${expected} top-bar controls in ${where}, got ${controls.length}`)
+          for (const control of controls) {
+            await control.focus()
+            assert(await control.evaluate(el => {
+              const r = el.getBoundingClientRect(), top = document.querySelector('.top').getBoundingClientRect()
+              const text = document.createRange(); text.selectNodeContents(el)
+              const t = text.getBoundingClientRect()
+              return r.top >= top.top && r.bottom <= top.bottom + 1
+                && t.left >= r.left - 1 && t.right <= r.right + 1
+                && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+            }), `${width}px / ${scale}× hides a toolbar control or its label in ${where}: ${await control.getAttribute('aria-label') || await control.innerText()}`)
+            if (scale === 2) assert(await control.evaluate(el => el.getBoundingClientRect().height >= 44), 'compact control is smaller than 44px')
+          }
         }
+        await reachable(8, 'Analysis')
         // Each action is exercised at enlarged size, including modal dismissal.
         if (scale === 2) {
           for (const name of ['Start new game', 'Open PGN and FEN dialog', 'Open saved games library', 'Open the Commands palette', 'Open settings']) {
@@ -18318,6 +20361,11 @@ async function checkCompactToolbar(browser) {
           }
           await startGameMode(page, 'Human vs Human')
           assert(await page.locator('.app-shell').getAttribute('data-workspace-mode') === 'play', 'starting a game stopped switching to Play')
+          // The widest the bar gets: every control, enlarged.
+          await page.waitForTimeout(250)
+          const playHeight = await page.evaluate(() => document.querySelector('.top').getBoundingClientRect().height)
+          assert(playHeight <= 215, `the enlarged Play toolbar takes too much height: ${playHeight}`)
+          await reachable(11, 'Play')
           await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
           await page.getByRole('button', { name: 'Flip board', exact: true }).click()
           await page.waitForFunction(() => document.querySelector('#chessboard-square-a1').getBoundingClientRect().x
@@ -18326,7 +20374,7 @@ async function checkCompactToolbar(browser) {
         }
       }
       assert(errors.length === 0, `compact toolbar page errors: ${errors.join('; ')}`)
-      console.log(`  compact toolbar (${width}px): 100% → 200% → 100%, eleven reachable controls, all dialogs, modes and Flip; enlarged top bar stays within 215px`)
+      console.log(`  compact toolbar (${width}px): 100% → 200% → 100%, eight reachable controls in Analysis and eleven in Play, all dialogs, modes and Flip; enlarged top bar stays within 215px`)
     } finally { await context.close() }
   }
 }
@@ -18709,8 +20757,10 @@ async function checkObservedLayout(browser) {
 /**
  * The review card does not call an inaccuracy a mistake.
  *
- * The row that steps through the flagged moves counts inaccuracies, mistakes
- * *and* blunders, and it sits directly under a chip reading "Mistake N".
+ * The row that stepped through the flagged moves counted inaccuracies, mistakes
+ * *and* blunders, and it sat directly under a chip reading "Mistake N". The
+ * Key moments card that replaced it splits the same set into costly moves and
+ * missed chances; neither may be called "mistakes" either.
  * Measured on the sample game before the fix: the chips read "Inaccuracy 6"
  * and "Mistake 2" and the row one line below read **"8 mistakes"** -- two
  * numbers, one word, in the same card. Stepping into it then said "Mistake 3
@@ -18736,10 +20786,10 @@ async function checkTheReviewCardNamesItsSet(browser) {
     await textarea.fill(SAMPLE_PGN)
     await page.getByRole('button', { name: /Import & Analyze/ }).click()
     await page.getByTestId('review-offer').click()
-    // The row only exists once the review has found something to step to, so
-    // waiting for it waits for the whole review. 116 positions takes a while
-    // even against a fake engine.
-    await page.locator('.review-jump-count').waitFor({ timeout: 60000 })
+    // The summary only exists once the review has finished, so waiting for it
+    // waits for the whole review. 116 positions takes a while even against a
+    // fake engine.
+    await page.getByTestId('key-moments-summary').waitFor({ timeout: 60000 })
     await page.waitForTimeout(700)
 
     const card = await page.evaluate(() => {
@@ -18752,7 +20802,7 @@ async function checkTheReviewCardNamesItsSet(browser) {
         inaccuracy: number('Inaccuracy'),
         mistake: number('Mistake'),
         blunder: number('Blunder'),
-        jump: (document.querySelector('.review-jump-count')?.textContent || '').trim(),
+        summary: (document.querySelector('[data-testid="key-moments-summary"]')?.textContent || '').trim(),
       }
     })
 
@@ -18762,13 +20812,16 @@ async function checkTheReviewCardNamesItsSet(browser) {
     assert(card.inaccuracy + card.mistake > 0,
       'the sample game produced no inaccuracies or mistakes, so this proves nothing')
 
-    const counted = Number((card.jump.match(/(\d+)/) || [])[1])
+    // Key moments split the three grades into costly moves and missed
+    // chances, so it is those two that have to add up to the chips.
+    const group = name => Number((card.summary.match(new RegExp(`(\\d+) ${name}`)) || [])[1] || 0)
+    const counted = group('costly move') + group('missed chance')
     assert(counted === card.inaccuracy + card.mistake + card.blunder,
-      `the row says "${card.jump}" but the chips add to ${card.inaccuracy + card.mistake + card.blunder}`)
-    assert(!/\bmistakes?\b/i.test(card.jump),
-      `the row says "${card.jump}", which is the name of one of the three grades it is adding up`)
+      `the card says "${card.summary}" but the chips add to ${card.inaccuracy + card.mistake + card.blunder}`)
+    assert(!/\bmistakes?\b/i.test(card.summary),
+      `the card says "${card.summary}", which is the name of one of the three grades it is adding up`)
 
-    console.log(`  review: the row reads "${card.jump}" for ${card.inaccuracy} inaccuracies, ${card.mistake} mistakes and ${card.blunder} blunders`)
+    console.log(`  review: the card reads "${card.summary}" for ${card.inaccuracy} inaccuracies, ${card.mistake} mistakes and ${card.blunder} blunders`)
   } finally { await context.close() }
 }
 
@@ -18819,10 +20872,13 @@ async function checkAFullLibraryStopsReadingTheFile(browser) {
       name: 'capacity.pgn', mimeType: 'application/x-chess-pgn', buffer: Buffer.from(database),
     })
 
-    const offer = page.locator('.dialog-database-offer button')
+    const offer = page.locator('.dialog-database-offer .btn-start')
     await offer.waitFor({ timeout: 15000 })
     const offered = (await offer.textContent()).trim()
     assert(/560/.test(offered), `the offer reads "${offered}", so the file did not split into 560 games`)
+    // The background review takes only the first games of a file this long, and says so.
+    const reviewOffer = (await page.locator('.dialog-database-offer .btn-cancel').textContent()).trim()
+    assert(reviewOffer === 'Review the first 50 games', `the review offer for 560 games reads "${reviewOffer}"`)
 
     // Every frame the browser actually gets to draw, and the label it drew. The
     // work is 3.1s on the thread that paints, so unless the press yields a frame
@@ -18830,7 +20886,7 @@ async function checkAFullLibraryStopsReadingTheFile(browser) {
     await page.evaluate(() => {
       window.__frames = []
       const tick = () => {
-        const b = document.querySelector('.dialog-database-offer button')
+        const b = document.querySelector('.dialog-database-offer .btn-start')
         if (b) window.__frames.push(b.textContent.trim())
         requestAnimationFrame(tick)
       }
@@ -18911,7 +20967,7 @@ async function checkABigFileIsDescribedNotShown(browser) {
         boxChars: document.querySelector('textarea.input-textarea')?.value.length ?? -1,
         summary: document.querySelector('.dialog-file-summary p')?.textContent?.trim() || null,
         chip: document.querySelector('.dialog-file-name')?.textContent?.trim() || null,
-        offer: document.querySelector('.dialog-database-offer button')?.textContent?.trim() || null,
+        offer: document.querySelector('.dialog-database-offer .btn-start')?.textContent?.trim() || null,
       }))
     }
 
@@ -20214,8 +22270,8 @@ async function checkTheLibrarySurvivesABackup(browser) {
     await page.locator('input[type=file].dialog-file-input').setInputFiles({
       name: 'seed.pgn', mimeType: 'application/x-chess-pgn', buffer: Buffer.from(database, 'utf8'),
     })
-    await page.locator('.dialog-database-offer button').waitFor({ timeout: 30000 })
-    await page.evaluate(() => setTimeout(() => document.querySelector('.dialog-database-offer button').click(), 0))
+    await page.locator('.dialog-database-offer .btn-start').waitFor({ timeout: 30000 })
+    await page.evaluate(() => setTimeout(() => document.querySelector('.dialog-database-offer .btn-start').click(), 0))
     await page.waitForFunction(() => /Added/.test(document.querySelector('.pgn-import-status')?.textContent || ''),
       null, { timeout: 120000 })
     await page.keyboard.press('Escape')
@@ -21176,7 +23232,7 @@ async function checkPgnDownloadRecovery(browser) {
         const exportCommand = async () => {
           await page.getByTestId('command-palette-btn').click()
           await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('export pgn')
-          return page.locator('[data-command-id="export-pgn"] button')
+          return page.locator('[data-command-id="export-pgn"]')
         }
         const unavailable = await exportCommand()
         assert(await unavailable.isDisabled() && (await page.locator('[data-command-id="export-pgn"]').textContent()).includes('No game or position study'), 'the empty standard board offers a meaningless PGN export')
@@ -22527,6 +24583,8 @@ async function checkPracticeOwnsTheBoard(browser) {
       await page.addInitScript(fakeEngineScript('practice-ownership'))
       await page.addInitScript(({ theme, readings }) => {
         window.__practiceReadings = readings
+        // The judge's verdict on the wrong answer this check plays: well short of e4.
+        window.__judgeScores = { e2e4: 0, d2d4: -300 }
         localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, theme }))
       }, { theme, readings })
       await page.goto(BASE, { waitUntil: 'domcontentloaded' })
@@ -22538,16 +24596,16 @@ async function checkPracticeOwnsTheBoard(browser) {
       await page.locator('.pgn-dialog textarea').fill('1. f3 e5 2. g4 Qh4# 0-1')
       await page.getByRole('button', { name: 'Import & Analyze', exact: true }).click()
       await page.getByRole('button', { name: 'Review', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-      await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
       const deepen = page.getByRole('button', { name: 'Deepen review', exact: true })
-      if (await deepen.count()) { await deepen.click(); await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor() }
+      if (await deepen.count()) { await deepen.click(); await page.getByRole('button', { name: REVIEW_GAME }).waitFor() }
       const practice = page.getByRole('button', { name: 'Practice the position before 1. f3', exact: true })
       await practice.waitFor()
       const practiceCommand = async () => {
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('show practice move')
-        return page.locator('[data-command-id="practice-reveal"] button')
+        return page.locator('[data-command-id="practice-reveal"]')
       }
       const disabledPracticeCommand = async reason => {
         const command = await practiceCommand()
@@ -22583,6 +24641,9 @@ async function checkPracticeOwnsTheBoard(browser) {
       await page.waitForFunction(() => document.querySelector('[data-review-practice] [role="status"]')?.getAttribute('aria-label')?.startsWith('Not quite.'))
       await page.locator('#chessboard-square-d2 [data-piece="wP"]').waitFor()
       await play('d2', 'd4')
+      // A miss is judged before it counts, so the second one lands a search later.
+      await page.waitForFunction(() => document.querySelector('[data-review-practice] [role="status"]')?.getAttribute('aria-label')?.includes('Attempt 2.'), null, { timeout: 3000 })
+        .catch(() => fail('two practice misses did not reveal the answer'))
       const revealed = await prompt.getByRole('status').getAttribute('aria-label')
       assert(revealed.includes('The best move is e4.'), 'two practice misses did not reveal the answer')
       await play('d2', 'd4')
@@ -22675,6 +24736,148 @@ async function checkPracticeOwnsTheBoard(browser) {
   }
 }
 
+/**
+ * Practice asked for the engine's move and nothing else, so a reader who
+ * found an equally good one was told "Not quite" and sent back. A move other
+ * than the engine's is now checked by a search that scores both, and is
+ * accepted when the review would grade it Excellent or better.
+ *
+ * The judge's search is held so the in-between can be looked at: the move is
+ * on the board, nothing else can be played, and nothing is recorded until the
+ * verdict. A refused move leaves no trace in the tree; one the engine could
+ * not judge is not counted against the reader; and a verdict that arrives
+ * after the reader has left the question changes nothing.
+ */
+async function checkPracticeJudgesAnotherMove(browser) {
+  const { Chess } = require('chess.js')
+  const game = new Chess(), readings = { byFen: {}, byMoves: {} }, moves = []
+  const sans = ['f3', 'e5', 'g4', 'Qh4#'], best = ['e2e4', 'e7e5', 'g2g3', 'd8h4', '0000'], scores = [0, 900, -900, 2000, 0]
+  for (let index = 0; index <= sans.length; index += 1) {
+    const reading = { cp: scores[index], move: best[index], depths: [16, 22] }
+    readings.byFen[game.fen()] = reading; readings.byMoves[moves.join(' ')] = reading
+    if (index < sans.length) {
+      const move = game.move(sans[index])
+      moves.push(move.from + move.to + (move.promotion || ''))
+    }
+  }
+  // Nf3 is 10cp short of e4: Excellent. f4 is 250cp short: a mistake.
+  const judgeScores = { e2e4: 0, g1f3: -10, f2f4: -250 }
+  for (const [width, height, theme] of [[1280, 900, 'dark'], [375, 812, 'light']]) {
+    const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce', hasTouch: width <= 900 })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript('practice-ownership'))
+      await page.addInitScript(({ theme, readings, judgeScores }) => {
+        window.__practiceReadings = readings
+        window.__judgeScores = judgeScores
+        window.__holdJudgeSearch = true
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, theme }))
+      }, { theme, readings, judgeScores })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
+      await page.locator('.pgn-dialog textarea').fill('1. f3 e5 2. g4 Qh4# 0-1')
+      await page.getByRole('button', { name: 'Import & Analyze', exact: true }).click()
+      await page.getByRole('button', { name: 'Review', exact: true }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).click()
+      await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
+      const practice = page.getByRole('button', { name: 'Practice the position before 1. f3', exact: true })
+      await practice.waitFor()
+      const prompt = page.locator('[data-review-practice]')
+      const status = prompt.getByRole('status')
+      const label = () => status.getAttribute('aria-label')
+      const play = async (from, to) => {
+        await page.locator(`#chessboard-square-${from}`).click()
+        await page.locator(`#chessboard-square-${to}`).click()
+      }
+      const judgeCommands = () => page.evaluate(() => window.__uciCommands.filter(command => command.includes('searchmoves')))
+      const release = () => page.evaluate(() => {
+        const engine = window.__judgeEngine
+        window.__judgeEngine = null
+        engine.finishSearch()
+      })
+      const variations = () => page.locator('.mtree-chip').count()
+
+      await practice.click()
+      await prompt.waitFor()
+      const chipsBefore = await variations()
+
+      // Accepted: Nf3 is checked, shown while it is, then recorded as the answer.
+      await play('g1', 'f3')
+      await status.filter({ hasText: 'Checking Nf3…' }).waitFor({ timeout: 3000 })
+      assert(await label() === 'Checking Nf3 against the engine\'s move.', `checking read "${await label()}"`)
+      await page.locator('#chessboard-square-f3 [data-piece="wN"]').waitFor()
+      assert(await prompt.getByRole('button', { name: 'Show move', exact: true }).count() === 0, 'Show move was offered while a move was being checked')
+      await page.waitForFunction(() => Boolean(window.__judgeEngine))
+      const [judged] = await judgeCommands()
+      assert(/^go depth \d+ movetime 3000 searchmoves e2e4 g1f3$/.test(judged), `the judge searched "${judged}"`)
+      // One move at a time: the board is the move being checked.
+      await play('d2', 'd4')
+      await page.waitForTimeout(150)
+      assert((await judgeCommands()).length === 1, 'a second move was judged while the first was being checked')
+      await page.locator('#chessboard-square-d2 [data-piece="wP"]').waitFor()
+      assert(await variations() === chipsBefore, 'a move being checked was recorded before its verdict')
+      await release()
+      await prompt.getByRole('button', { name: 'Done', exact: true }).waitFor({ timeout: 3000 })
+      assert(await label() === 'Correct. Nf3 is as good as the engine\'s move, e4.', `an accepted Nf3 read "${await label()}"`)
+      assert((await status.innerText()).startsWith('Correct · Nf3'), `an accepted Nf3 showed "${await status.innerText()}"`)
+      await page.locator('#chessboard-square-f3 [data-piece="wN"]').waitFor()
+      assert(await variations() === chipsBefore + 1, 'the accepted move was not recorded as one variation')
+      await prompt.getByRole('button', { name: 'Done', exact: true }).click()
+      await prompt.waitFor({ state: 'detached' })
+      await page.locator('#chessboard-square-g1 [data-piece="wN"]').waitFor()
+
+      // Refused: f4 is a mistake by the review's ladder, counted, and gone.
+      await practice.click()
+      await prompt.waitFor()
+      await play('f2', 'f4')
+      await status.filter({ hasText: 'Checking f4…' }).waitFor({ timeout: 3000 })
+      await page.waitForFunction(() => Boolean(window.__judgeEngine))
+      await release()
+      await page.waitForFunction(() => document.querySelector('[data-review-practice] [role="status"]')?.getAttribute('aria-label')?.startsWith('Not quite.'))
+      assert((await label()).includes('Attempt 1.'), `a refused f4 read "${await label()}"`)
+      await page.locator('#chessboard-square-f2 [data-piece="wP"]').waitFor()
+      assert(await variations() === chipsBefore + 1, 'a refused move was left in the tree')
+
+      // Unjudged: a search that does not score the move is not a verdict on it.
+      await page.evaluate(() => { delete window.__judgeScores.b1c3 })
+      await play('b1', 'c3')
+      await page.waitForFunction(() => Boolean(window.__judgeEngine))
+      await release()
+      await status.filter({ hasText: 'Couldn’t check · try again' }).waitFor({ timeout: 3000 })
+      assert((await label()).startsWith('Nc3 could not be checked, so it does not count.'), `an unjudged Nc3 read "${await label()}"`)
+      await page.locator('#chessboard-square-b1 [data-piece="wN"]').waitFor()
+      await play('f2', 'f4')
+      await page.waitForFunction(() => Boolean(window.__judgeEngine))
+      await release()
+      await page.waitForFunction(() => document.querySelector('[data-review-practice] [role="status"]')?.getAttribute('aria-label')?.startsWith('Try again. The best move is e4. Attempt 2.'))
+      // With the answer shown, practice asks for it and judges nothing else.
+      const judgedSoFar = (await judgeCommands()).length
+      await play('f2', 'f4')
+      await page.waitForFunction(() => document.querySelector('[data-review-practice] [role="status"]')?.getAttribute('aria-label')?.includes('Attempt 3.'))
+      assert((await judgeCommands()).length === judgedSoFar, 'a move was judged after the answer was shown')
+      await prompt.getByRole('button', { name: 'Exit', exact: true }).click()
+      await prompt.waitFor({ state: 'detached' })
+
+      // Left behind: Exit while Nf3 is checked, and its verdict finds nothing to answer.
+      await practice.click()
+      await prompt.waitFor()
+      await play('g1', 'f3')
+      await page.waitForFunction(() => Boolean(window.__judgeEngine))
+      await prompt.getByRole('button', { name: 'Exit', exact: true }).click()
+      await prompt.waitFor({ state: 'detached' })
+      await page.locator('#chessboard-square-g1 [data-piece="wN"]').waitFor()
+      await release()
+      await page.waitForTimeout(200)
+      assert(await page.locator('#chessboard-square-g1 [data-piece="wN"]').count() === 1, 'a verdict after Exit played its move')
+      assert(await prompt.count() === 0, 'a verdict after Exit brought the question back')
+      assert(await variations() === chipsBefore + 1, 'a verdict after Exit recorded its move')
+      assert(errors.length === 0, `practice judging raised page errors: ${errors.join(' | ')}`)
+      console.log(`  practice judge (${width}×${height}, ${theme}): an equally good move is checked on the board and accepted; a worse one is refused and left out of the tree; an unjudged one does not count; a late verdict changes nothing`)
+    } finally { await context.close() }
+  }
+}
+
 async function checkReturnToDrill(browser) {
   const pgn = '1. e4 (1. d4 d5 2. c4) e5 2. Nf3 Nc6 3. Bb5 a6 *'
   for (const [width, height, scale, theme] of [[1280, 900, 1, 'dark'], [375, 812, 1, 'light'], [320, 812, 2, 'light'], [844, 390, 2, 'dark']]) {
@@ -22700,7 +24903,7 @@ async function checkReturnToDrill(browser) {
           await page.getByTestId('command-palette-btn').click()
           await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Return to the drill question')
           const row = page.locator('[data-command-id="drill-return"]')
-          assert(await row.locator('button').isDisabled() && (await row.innerText()).includes(reason), `the unavailable return command omits its reason: ${reason}`)
+          assert(await row.isDisabled() && (await row.innerText()).includes(reason), `the unavailable return command omits its reason: ${reason}`)
           await page.keyboard.press('Escape')
           await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
         }
@@ -22764,7 +24967,7 @@ async function checkReturnToDrill(browser) {
         assert(await card.count() === 0, 'the fixture did not leave the drill card behind')
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Return to the drill question')
-        await page.locator('[data-command-id="drill-return"] button').click({ timeout: 5000 })
+        await page.locator('[data-command-id="drill-return"]').click({ timeout: 5000 })
         await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
         assert(await page.getByRole('button', { name: 'Analyze', exact: true }).getAttribute('aria-pressed') === 'true', 'the return command left the drill card in another tab')
         await card.getByText(`Not the line. It plays ${answer}.`, { exact: true }).waitFor()
@@ -22959,7 +25162,7 @@ async function checkDrillRevealAction(browser) {
           await page.getByTestId('command-palette-btn').click()
           await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Show the drill move')
           const row = page.locator('[data-command-id="drill-reveal"]')
-          assert(await row.locator('button').isDisabled() && (await row.innerText()).includes(reason), `the unavailable hint command omits its reason: ${reason}`)
+          assert(await row.isDisabled() && (await row.innerText()).includes(reason), `the unavailable hint command omits its reason: ${reason}`)
           await page.keyboard.press('Escape')
           await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
         }
@@ -23007,7 +25210,7 @@ async function checkDrillRevealAction(browser) {
         }
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Show the drill move')
-        await page.locator('[data-command-id="drill-reveal"] button').click()
+        await page.locator('[data-command-id="drill-reveal"]').click()
         await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
         const next = side === 'White' ? 'Nf3' : 'Nc6'
         await card.getByText(`The line plays ${next}.`, { exact: true }).waitFor()
@@ -23218,6 +25421,11 @@ async function checkCrossOriginIsolationIsRestored(browser) {
   const requestsByPath = new Map()
   let removedAsset = null
   let serverFailureStatus = 0
+  // A network that drops every connection. Stands in for setOffline in
+  // WebKit, where Playwright's offline switch fails every navigation with
+  // "WebKit encountered an internal error" before the service worker can
+  // answer it, with or without this app.
+  let networkDown = false
   // Stands in for a later deploy's build-files.json, which is what sw.js
   // reads to decide which cached chunks are still wanted.
   let buildFilesOverride = null
@@ -23229,6 +25437,10 @@ async function checkCrossOriginIsolationIsRestored(browser) {
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, `http://127.0.0.1:${BARE_PORT}`)
     requestsByPath.set(url.pathname, (requestsByPath.get(url.pathname) || 0) + 1)
+    if (networkDown) {
+      request.socket.destroy()
+      return
+    }
     if (serverFailureStatus) {
       response.writeHead(serverFailureStatus, { 'Cache-Control': 'no-store' }).end('server unavailable')
       return
@@ -23293,11 +25505,20 @@ async function checkCrossOriginIsolationIsRestored(browser) {
         await cache.put('/sentinel', new Response('keep me'))
       }
     })
+    let loads = 0
+    const countLoad = () => { loads += 1 }
+    page.on('load', countLoad)
     await page.goto(bare, { waitUntil: 'domcontentloaded' })
 
     // The worker registers and reloads the page once; give it that round trip.
-    await page.waitForFunction(() => self.crossOriginIsolated === true, null, { timeout: 30000 })
+    // Safari's engine is not isolated and must not reload: it only waits for
+    // the worker, which serves it offline all the same.
+    await page.waitForFunction(isolates => isolates
+      ? self.crossOriginIsolated === true
+      : Boolean(navigator.serviceWorker && navigator.serviceWorker.controller), WORKER_ISOLATES, { timeout: 30000 })
       .catch(() => {})
+    if (!WORKER_ISOLATES) await page.waitForTimeout(1500)
+    page.off('load', countLoad)
 
     const state = await page.evaluate(() => ({
       isolated: self.crossOriginIsolated === true,
@@ -23306,16 +25527,23 @@ async function checkCrossOriginIsolationIsRestored(browser) {
     }))
 
     assert(state.controlled, 'the COI service worker never took control on a host without the headers')
-    assert(state.isolated,
-      'the page is not cross-origin isolated: multi-threaded Stockfish is unreachable on GitHub Pages')
-    assert(state.sharedArrayBuffer, 'SharedArrayBuffer is missing even though the page reports isolation')
+    if (WORKER_ISOLATES) {
+      assert(state.isolated,
+        'the page is not cross-origin isolated: multi-threaded Stockfish is unreachable on GitHub Pages')
+      assert(state.sharedArrayBuffer, 'SharedArrayBuffer is missing even though the page reports isolation')
+    } else {
+      assert(!state.isolated, `${BROWSER_NAME} was made cross-origin isolated, which puts it in reach of the threaded engine that crashes there`)
+      assert(loads === 1, `${BROWSER_NAME} reloaded ${loads - 1} time(s) for an isolation it is not given`)
+    }
     const cacheNames = await page.evaluate(() => caches.keys())
     assert(cacheNames.includes('web-katrain-v1:runtime') && cacheNames.includes('unrelated-app'),
       'activating Web Chess deleted another app’s offline cache')
     assert(!cacheNames.includes('web-chess-v0:runtime') && !cacheNames.includes('web-chess-v10:runtime'),
       'obsolete Web Chess caches survived activation')
     console.log('  cache ownership: sibling apps preserved; obsolete chess caches removed')
-    console.log('  headerless host: service worker restored cross-origin isolation')
+    console.log(WORKER_ISOLATES
+      ? '  headerless host: service worker restored cross-origin isolation'
+      : `  headerless host: ${BROWSER_NAME} stays single-threaded on purpose, one load, no isolation, worker in control`)
 
     await page.locator('#chessboard-square-e2').waitFor()
     const assetPaths = await page.evaluate(() =>
@@ -23435,20 +25663,38 @@ async function checkCrossOriginIsolationIsRestored(browser) {
       const recovered = await page.reload({ waitUntil: 'domcontentloaded' })
       assert(recovered.status() === 200, `a server outage replaced the cached app with HTTP ${recovered.status()}`)
       await page.locator('#chessboard-square-e2').waitFor()
-      assert(await page.evaluate(() => self.crossOriginIsolated), 'server-error fallback lost isolation')
+      assert(await page.evaluate(() => self.crossOriginIsolated) === WORKER_ISOLATES, 'server-error fallback changed isolation')
       const uncached = await page.evaluate(async () => (await fetch('never-cached.txt')).status)
       assert(uncached === 503, 'an uncached resource had its server failure hidden')
       serverFailureStatus = 403
       const forbidden = await page.evaluate(async () => (await fetch('index.html')).status)
       assert(forbidden === 403, 'a permission error was hidden by the cached document')
-      console.log('  server outage: cached app stays playable and isolated; cache misses and permission errors stay visible')
+      console.log(`  server outage: cached app stays playable${WORKER_ISOLATES ? ' and isolated' : ''}; cache misses and permission errors stay visible`)
     } finally { serverFailureStatus = 0 }
 
     // Offline, on the same worker. This is the half that made the merge worth
     // doing, and the half that is easy to get wrong: a response served from
     // the cache has to carry the isolation headers too, or the first offline
     // load quietly drops to one engine thread.
-    await context.setOffline(true)
+    //
+    // First, a Lichess login's callback page, a navigation in the worker's
+    // scope. It used to be cached under the app shell's key, so the next
+    // offline launch showed "Login cancelled. You can close this window."
+    const callback = await context.newPage()
+    await callback.goto(`${bare}lichess-callback.html?error=access_denied&state=suite`, { waitUntil: 'load' })
+    await callback.close()
+    await waitForAsyncCondition(page, async () => {
+      const list = await (await fetch('build-files.json', { cache: 'no-store' })).json()
+      const cache = await caches.open('web-chess-v1:runtime')
+      for (const file of list.files) if (!(await cache.match(new URL(file, location.href).href, { ignoreVary: true }))) return false
+      return true
+    }, null, { timeout: 15000, message: 'the worker did not store every file of the deployed build' })
+    const goOffline = async offline => {
+      if (BROWSER_NAME !== 'webkit') return context.setOffline(offline)
+      networkDown = offline
+      if (offline) server.closeAllConnections()
+    }
+    await goOffline(true)
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
       const offline = await page.evaluate(() => ({
@@ -23456,20 +25702,198 @@ async function checkCrossOriginIsolationIsRestored(browser) {
         isolated: self.crossOriginIsolated === true,
         sharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined',
         title: document.title,
+        callbackShown: /You can close this window/.test(document.body.innerText),
       }))
 
+      assert(!offline.callbackShown, 'the offline app shell was replaced by the Lichess callback page')
       assert(offline.rendered, 'the app did not render from the cache with the network down')
       assert(offline.title.length > 0, 'the offline document has no title, so the shell is not the app')
-      assert(offline.isolated,
-        'the offline page is not cross-origin isolated: a cached response lost the headers')
-      assert(offline.sharedArrayBuffer, 'SharedArrayBuffer is missing on the offline load')
-      console.log('  offline: app rendered from cache, still isolated')
+      assert(offline.isolated === WORKER_ISOLATES, WORKER_ISOLATES
+        ? 'the offline page is not cross-origin isolated: a cached response lost the headers'
+        : `the offline page was made isolated in ${BROWSER_NAME}`)
+      assert(offline.sharedArrayBuffer === WORKER_ISOLATES, 'SharedArrayBuffer does not match the isolation on the offline load')
+      await expectLazyDialogsOffline(page)
+      console.log(`  offline: app rendered from cache, ${WORKER_ISOLATES ? 'still isolated' : 'unisolated as online'}; every dialog loaded on demand, Settings and the Analysis tabs, never opened online, still open`)
     } finally {
-      await context.setOffline(false)
+      await goOffline(false)
     }
   } finally {
     await context.close()
     await new Promise(resolve => server.close(resolve))
+  }
+}
+
+/**
+ * Opens each part of the app that loads on demand, and closes it again: the
+ * dialogs, the Settings controls and the three Analysis tabs. Offline, these
+ * load only if the service worker stored the whole build: before it did, a
+ * dialog the reader had not opened online answered "That dialog could not be
+ * loaded" with no way back short of going online.
+ */
+async function expectLazyDialogsOffline(page) {
+  const loadFailure = page.getByText(/could not be loaded/)
+  for (const [button, label] of [
+    [/^Analyze a game$/, 'PGN import'],
+    [/^Open saved games library$/, 'Library'],
+    [/^Choose settings$/, 'New game settings'],
+  ]) {
+    await page.getByRole('button', { name: button }).first().click()
+    const dialog = page.locator('[role=dialog]').first()
+    await dialog.waitFor({ state: 'visible', timeout: 10000 }).catch(() => fail(`offline, the ${label} dialog did not open`))
+    assert(!(await loadFailure.count()), `offline, the ${label} dialog failed to load`)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden', timeout: 5000 })
+  }
+  // The rest are reached through the command palette.
+  const fromPalette = async (query, id) => {
+    await page.getByTestId('command-palette-btn').click()
+    await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill(query)
+    await page.locator(`[data-command-id="${id}"]`).click()
+  }
+  for (const [query, id, label] of [
+    ['Practise your mistakes', 'practise-mistakes', 'mistake deck'],
+    ['Review your recent games', 'review-my-games', 'background review'],
+    ['Insights from your games', 'insights', 'Insights'],
+  ]) {
+    await fromPalette(query, id)
+    const dialog = page.locator('[role="dialog"][aria-modal="true"]').last()
+    await dialog.waitFor({ state: 'visible', timeout: 10000 }).catch(() => fail(`offline, the ${label} dialog did not open`))
+    await page.locator('.lazy-dialog-panel').waitFor({ state: 'detached', timeout: 10000 }).catch(() => fail(`offline, the ${label} dialog stayed loading`))
+    assert(!(await loadFailure.count()), `offline, the ${label} dialog failed to load`)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached', timeout: 5000 })
+  }
+  for (const [query, id, ready, label] of [
+    ['Settings', 'settings', '.settings-body .switch-control', 'Settings controls'],
+    ['Analysis mode', 'mode-analysis', '.coach-card', 'Analyze tab'],
+    ['Review', 'tab-review', '.review-scaffold', 'Review tab'],
+    ['Engine Lab', 'tab-lab', '.engine-lab-card', 'Engine Lab'],
+  ]) {
+    await fromPalette(query, id)
+    await page.locator(ready).first().waitFor({ timeout: 10000 }).catch(() => fail(`offline, the ${label} did not load`))
+    assert(!(await loadFailure.count()), `offline, the ${label} failed to load`)
+    if (id === 'settings') {
+      await page.keyboard.press('Escape')
+      await page.locator('.settings-body').waitFor({ state: 'detached', timeout: 5000 })
+    }
+  }
+}
+
+/**
+ * Safari, and every browser on iPhone and iPad, runs the single-threaded
+ * engine on purpose: the threaded build crashes there. On a host without the
+ * headers the worker must not isolate it, so it loads once instead of
+ * reloading for an isolation it will not use; on a host that isolates it
+ * anyway, the engine must still be the single-threaded one.
+ *
+ * Before, Safari's first visit reloaded, came back isolated and booted the
+ * threaded engine, and every later visit came back unisolated. Elsewhere it
+ * runs a browser of its own that says it is Safari, which the page and the
+ * worker both go by, so the policy is checked wherever the suite runs; in
+ * WebKit it checks the real thing. Browser-wide rather than a context's
+ * `userAgent`, which Chromium's service workers never see.
+ */
+async function checkSafariStaysSingleThreaded(browser) {
+  const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15'
+  const ownBrowser = BROWSER_NAME === 'webkit' ? null : await browser.browserType().launch(BROWSER_NAME === 'firefox'
+    ? { firefoxUserPrefs: { 'general.useragent.override': SAFARI } }
+    : { executablePath: EXECUTABLE_PATH, args: [`--user-agent=${SAFARI}`] })
+  const safari = ownBrowser || browser
+  const port = BARE_PORT + 1
+  const dist = path.join(ROOT, 'dist')
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' }
+  // Like GitHub Pages: no COOP or COEP.
+  const server = http.createServer((request, response) => {
+    let filePath = decodeURIComponent(new URL(request.url, 'http://localhost').pathname).replace(/^\/web-chess\/?/, '') || 'index.html'
+    if (filePath.endsWith('/')) filePath += 'index.html'
+    fs.readFile(path.join(dist, filePath), (error, body) => {
+      if (error) return response.writeHead(404).end('not found')
+      response.writeHead(200, { 'Content-Type': types[path.extname(filePath)] || 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body)
+    })
+  })
+  await new Promise(resolve => server.listen(port, '127.0.0.1', resolve))
+  try {
+    for (const [host, url, hostIsolates] of [['a host without the headers', `http://127.0.0.1:${port}/web-chess/`, false], ['a host that sends them', BASE, true]]) {
+      const context = await safari.newContext({ viewport: { width: 1280, height: 800 } })
+      const page = await context.newPage()
+      try {
+        await page.addInitScript(() => localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', autoAnalyze: true })))
+        const engineFiles = new Set()
+        context.on('request', request => {
+          const file = /\/engine\/(stockfish-[^/?]+\.(?:js|wasm))/.exec(request.url())
+          if (file) engineFiles.add(file[1])
+        })
+        let loads = 0
+        page.on('load', () => { loads += 1 })
+        await page.goto(url, { waitUntil: 'domcontentloaded' })
+        if (ownBrowser) assert(await page.evaluate(() => navigator.userAgent) === SAFARI, 'the stand-in browser does not say it is Safari')
+        await page.waitForFunction(() => Boolean(navigator.serviceWorker && navigator.serviceWorker.controller), null, { timeout: 30000 })
+        await page.locator('.analysis-context-row', { hasText: /ready/ }).waitFor({ timeout: 60000 })
+        // Long enough for an isolation reload, had one been coming.
+        await page.waitForTimeout(1500)
+        const isolated = await page.evaluate(() => self.crossOriginIsolated === true)
+        const files = [...engineFiles]
+        assert(loads === 1, `Safari on ${host} loaded ${loads} times: it reloaded for isolation`)
+        assert(isolated === hostIsolates, `Safari on ${host} was ${isolated ? '' : 'not '}cross-origin isolated`)
+        assert(files.length > 0 && files.every(file => /-single\.(?:js|wasm)$/.test(file)),
+          `Safari on ${host} loaded a threaded engine: ${JSON.stringify(files)}`)
+        // The next load comes through the worker, which must not isolate it either.
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await page.locator('.analysis-context-row', { hasText: /ready/ }).waitFor({ timeout: 60000 })
+        assert(await page.evaluate(() => self.crossOriginIsolated === true) === hostIsolates,
+          `Safari on ${host} changed isolation on its second load, through the worker`)
+        assert([...engineFiles].every(file => /-single\.(?:js|wasm)$/.test(file)),
+          `Safari on ${host} loaded a threaded engine on its second load: ${JSON.stringify([...engineFiles])}`)
+        console.log(`  safari (${BROWSER_NAME === 'webkit' ? 'WebKit' : 'its user agent in Chromium'}) on ${host}: no isolation reload, ${isolated ? 'isolated by the host' : 'not isolated'} on both loads, single-threaded engine`)
+      } finally {
+        await context.close()
+      }
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+    if (ownBrowser) await ownBrowser.close()
+  }
+}
+
+/**
+ * A host that sends COOP/COEP itself (here `vite preview`) never reloads the
+ * page into the worker, so nothing the first visit loads passes through it.
+ * The worker has to store the build on its own, or offline mode only begins on
+ * the second visit.
+ */
+async function checkOfflineAfterOneVisitWithServerHeaders(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const page = await context.newPage()
+  try {
+    let loads = 0
+    page.on('load', () => { loads += 1 })
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => self.crossOriginIsolated === true && navigator.serviceWorker.controller !== null, null, { timeout: 30000 })
+    assert(loads === 1, `a host that sends the headers reloaded the page ${loads - 1} time(s)`)
+    await waitForAsyncCondition(page, async () => {
+      const list = await (await fetch('build-files.json', { cache: 'no-store' })).json()
+      const cache = await caches.open('web-chess-v1:runtime')
+      if (!(await cache.match(new URL('index.html', location.href).href, { ignoreVary: true }))) return false
+      for (const file of list.files) if (!(await cache.match(new URL(file, location.href).href, { ignoreVary: true }))) return false
+      return true
+    }, null, { timeout: 20000, message: 'after one visit the worker had not stored the build' })
+    if (BROWSER_NAME === 'webkit') {
+      // Playwright's offline switch fails every WebKit navigation, and this
+      // host is the suite's own server, which cannot be dropped like the one
+      // in checkCrossOriginIsolationIsRestored. That check loads WebKit
+      // offline; this one has shown the first visit stored everything.
+      console.log('  offline after one visit to a host with headers: build stored; the offline load is checked on the header-less host in webkit')
+      return
+    }
+    await context.setOffline(true)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('.board-area', { timeout: 10000 }).catch(() => fail('offline after one visit, the app did not render'))
+    assert(await page.evaluate(() => self.crossOriginIsolated === true), 'offline after one visit, the app lost isolation')
+    await expectLazyDialogsOffline(page)
+    console.log('  offline after one visit to a host with headers: app, isolation, every dialog loaded on demand, Settings and the Analysis tabs')
+  } finally {
+    await context.setOffline(false).catch(() => {})
+    await context.close()
   }
 }
 
@@ -23606,6 +26030,16 @@ function contrastProbe(scope = 'body *') {
     if (!text || element.children.length > 0) continue
     const box = element.getBoundingClientRect()
     if (box.width < 2 || box.height < 2) continue
+    // Text that is laid out but never painted: the body of a closed
+    // <details>, or anything under `content-visibility: hidden`. Chromium
+    // skips restyling it, so its computed colour can be the theme it was
+    // mounted under -- the dark theme's grey on a light panel, at the font size
+    // before the reader's 200% -- which is a failure nobody can see, and came
+    // and went with render timing. Opening it restyles it, so it is measured
+    // whenever it is open.
+    const closedDetails = element.closest('details:not([open])')
+    if (closedDetails && element.closest('summary')?.parentElement !== closedDetails) continue
+    if (element.checkVisibility && !element.checkVisibility()) continue
     const style = getComputedStyle(element)
     if (style.visibility === 'hidden' || style.opacity === '0' || style.display === 'none') continue
     if (element.closest('[inert],[aria-hidden="true"]')) continue
@@ -23919,7 +26353,7 @@ async function checkCommandCopyFailures(browser) {
       await page.evaluate(() => { window.__commandCopyMode = 'success' })
       await page.getByTestId('command-palette-btn').click()
       await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('copy position link')
-      await page.locator('[data-command-id="copy-position-link"] button').click()
+      await page.locator('[data-command-id="copy-position-link"]').click()
       await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
       const initialLink = await page.evaluate(() => window.__commandCopies.at(-1))
       assert(new URLSearchParams(new URL(initialLink).hash.slice(1)).get('fen') === new (require('chess.js').Chess)().fen(), 'the untouched board cannot share an exact starting-position link')
@@ -23930,7 +26364,7 @@ async function checkCommandCopyFailures(browser) {
       const run = async (id, query) => {
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill(query)
-        await page.locator(`[data-command-id="${id}"] button`).click()
+        await page.locator(`[data-command-id="${id}"]`).click()
         await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
       }
       const commands = [['copy-fen', 'copy fen', 'FEN'], ['copy-pgn', 'copy pgn', 'PGN'], ['copy-game-link', 'copy game link', 'Game link'], ['copy-position-link', 'copy position link', 'Position link']]
@@ -24000,7 +26434,7 @@ async function checkCommandCopyFailures(browser) {
       await shared.keyboard.press('Escape')
       await shared.getByTestId('command-palette-btn').click()
       await shared.getByRole('combobox', { name: 'Search commands', exact: true }).fill('copy position link')
-      assert(await shared.locator('[data-command-id="copy-position-link"] button').isEnabled(), 'a standalone position cannot share its own link')
+      assert(await shared.locator('[data-command-id="copy-position-link"]').isEnabled(), 'a standalone position cannot share its own link')
       assert(errors.length === 0, `Commands clipboard errors: ${errors.join('; ')}`)
       assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'Commands clipboard feedback overflows')
       console.log(`  command copy (${width}px, ${scale}x): exact FEN, Unicode PGN, replayable game link and an actual variation-position link; zero-move recipient can share; old rejected/successful replies cannot replace newer feedback`)
@@ -24035,54 +26469,48 @@ async function checkCommandPaletteKeyboard(browser) {
       const square = page.locator('#chessboard-square-a1')
       const before = await square.boundingBox()
       /*
-       * Tab until Flip board has focus, rather than assuming how many
-       * presses that takes. Two is Chromium's answer and the suite asserted
-       * it; Firefox stops somewhere else on the way and the whole run died
-       * there, at the thirty-third result line. Where an engine puts its tab
-       * stops is the engine's business -- this pass has already had to learn
-       * that once, from WebKit skipping buttons entirely -- and the property
-       * here is what happens once the command has focus.
+       * The commands are a combobox's options: reached from the search field
+       * with the arrow keys, never by Tab, since an option's content is not a
+       * control a screen reader can name. Tab goes between the field and
+       * Close (WebKit skips buttons, so it may only ever find the field), and
+       * never into the list.
        */
-      const flipFocused = () => page.locator('[data-command-id="flip-board"] button')
-        .evaluate(el => el === document.activeElement)
-      let reachedFlip = false
       const visited = []
-      for (let press = 0; press < 10 && !reachedFlip; press += 1) {
+      for (let press = 0; press < 6; press += 1) {
         await page.keyboard.press('Tab')
         visited.push(await page.evaluate(() => {
           const active = document.activeElement
-          return active?.closest('[data-command-id]')?.getAttribute('data-command-id')
-            || active?.getAttribute('aria-label') || active?.tagName?.toLowerCase() || 'nothing'
+          if (active?.closest('[data-command-id]')) return `command ${active.closest('[data-command-id]').getAttribute('data-command-id')}`
+          if (!active?.closest('.command-palette')) return `outside: ${active?.tagName?.toLowerCase() || 'nothing'}`
+          return active.getAttribute('aria-label') || active.tagName.toLowerCase()
         }))
-        reachedFlip = await flipFocused()
       }
-      /*
-       * WebKit never gets there: it tabs to text fields and skips buttons, so
-       * the path reads ["body","Search commands","body","Search commands",...]
-       * for as long as you press. That is the same platform rule that made
-       * the skip links unreachable in Safari earlier in this pass, and it is
-       * not a defect here -- the palette's keyboard model is the combobox one
-       * it advertises, type to filter and arrow to select, which the block
-       * below this exercises and which works in every engine.
-       *
-       * So where Tab cannot reach a command, focus it and carry on. What is
-       * being tested is what happens once a command has focus, not the route
-       * a given engine takes to it.
-       */
-      if (!reachedFlip) {
-        console.log(`  palette: ${BROWSER_NAME} does not tab to command buttons (${JSON.stringify(visited.slice(0, 4))}); focusing directly`)
-        await page.locator('[data-command-id="flip-board"] button').focus()
-        reachedFlip = await flipFocused()
-      }
-      assert(reachedFlip, `Flip board could not be focused at all; Tab went ${JSON.stringify(visited)}`)
+      // WebKit's Tab, skipping buttons, passes through the page's body on
+      // its way back to the field; what matters is that it stops on no row.
+      const stops = BROWSER_NAME === 'webkit' ? ['Search commands', 'Close Commands', 'outside: body'] : ['Search commands', 'Close Commands']
+      assert(visited.every(stop => stops.includes(stop)), `Tab left the palette's two controls: ${JSON.stringify(visited)}`)
+      assert(await page.locator('.command-palette-list :is([tabindex], button, a, input)').count() === 0,
+        'a command row holds a focusable control')
+
+      // Keys pressed on Close are not the page's shortcuts.
+      await page.getByRole('button', { name: 'Close Commands', exact: true }).focus()
       await page.keyboard.press('f')
       const whileOpen = await square.boundingBox()
-      assert(Math.abs(whileOpen.x - before.x) < 1, 'a background shortcut flipped the board while a command button was focused')
+      assert(Math.abs(whileOpen.x - before.x) < 1, 'a background shortcut flipped the board while the palette had focus')
       assert(await page.locator('.panel.top').evaluate(el => el.inert), 'the modal palette leaves the toolbar interactive')
       assert(await page.locator('.board-stage').evaluate(el => el.inert), 'the modal palette leaves the board interactive')
       await page.keyboard.press('n')
       assert(await page.getByRole('dialog').count() === 1 && await page.locator('.command-palette').isVisible(),
         'a background shortcut opened a second dialog over the palette')
+
+      // Typed in the field, a letter filters; Enter runs the highlighted row.
+      const search = page.getByRole('combobox', { name: 'Search commands', exact: true })
+      await search.focus()
+      await page.keyboard.type('Flip board')
+      const flipBoardIsHighlighted = await search.getAttribute('aria-activedescendant')
+      assert(flipBoardIsHighlighted?.endsWith('-flip-board'), `typing "Flip board" highlighted ${flipBoardIsHighlighted}`)
+      const stillThere = await square.boundingBox()
+      assert(Math.abs(stillThere.x - before.x) < 1, 'typing "f" in the search field flipped the board')
       await page.keyboard.press('Enter')
       await page.waitForFunction(() => !document.querySelector('[role="dialog"]'))
       const after = await square.boundingBox()
@@ -24245,7 +26673,7 @@ async function checkPaletteReading(browser) {
         const box = await input.boundingBox()
         if (width <= 560) assert(Math.abs(box.y - start.y) <= 1, `filtering moved the phone search field: ${JSON.stringify({ width, scale, query, before: start.y, after: box.y })}`)
       }
-      assert(await page.locator('[data-command-id="enter-move"] button').isDisabled(), 'reading an unavailable reason enabled the action')
+      assert(await page.locator('[data-command-id="enter-move"]').isDisabled(), 'reading an unavailable reason enabled the action')
       await page.getByRole('button', { name: 'Close Commands', exact: true }).click()
       assert(errors.length === 0, `palette reading errors: ${errors.join('; ')}`)
       assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'readable palette overflows the viewport')
@@ -24283,15 +26711,126 @@ async function checkCommandPaletteLayout(browser) {
       assert(layout.onScreen && !layout.overflow, `command dialog overflows at ${width}x${height}, ${scale}x`)
       assert(layout.hintFits && layout.labelFits, `command name or disabled reason is clipped at ${width}x${height}, ${scale}x`)
       await input.fill('settings')
-      await page.locator('[data-command-id="settings"] button').click()
+      await page.locator('[data-command-id="settings"]').click()
       await page.locator('.settings-body').waitFor({ state: 'visible' })
       console.log(`  command layout (${width}x${height}, ${scale}x text): dialog, full label and reason fit; selection opens Settings`)
     } finally { await context.close() }
   }
 }
 
+/*
+ * How the checks are run.
+ *
+ * Every check runs, and the failures are listed together at the end. The
+ * suite used to stop at the first one, so a single failing check on main hid
+ * whatever else was broken behind it -- about 260 checks, the last time -- and
+ * each fix bought one more 40-minute run to find the next. A check that fails
+ * leaves its browser contexts behind, so they are closed here before the next
+ * check starts; one that hangs is given up on after CHECK_TIMEOUT_MS.
+ *
+ *   UI_TEST_ONLY=engine-crash,checkThreatInterruptionRecovery
+ *     runs those checks: a key of focusedChecks or a check's function name.
+ *   UI_TEST_SHARD=2/4
+ *     runs every fourth check, starting with the second, so CI can split the
+ *     run across machines. Round-robin rather than in blocks, because the slow
+ *     checks sit together (the engine and review ones).
+ *   UI_TEST_FAIL_FAST=1
+ *     stops at the first failure.
+ */
+const CHECK_TIMEOUT_MS = Number(process.env.UI_TEST_CHECK_TIMEOUT_MS) || 15 * 60_000
+
+function parseShard(value) {
+  if (!value) return { index: 1, count: 1 }
+  const match = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(value)
+  const index = match ? Number(match[1]) : 0
+  const count = match ? Number(match[2]) : 0
+  if (!match || count < 1 || index < 1 || index > count) fail(`UI_TEST_SHARD must look like 2/4, not "${value}"`)
+  return { index, count }
+}
+
+function shardOf(sequence, shard) {
+  return sequence.filter((_, position) => position % shard.count === shard.index - 1)
+}
+
+function shardLabel(shard) {
+  return shard && shard.count > 1 ? ` (shard ${shard.index} of ${shard.count})` : ''
+}
+
+function selectChecks(only, focusedChecks, sequence) {
+  const names = [...new Set(only.split(',').map(name => name.trim()).filter(Boolean))]
+  if (!names.length) fail('UI_TEST_ONLY needs at least one check name')
+  const byName = new Map(sequence)
+  return names.map(name => {
+    const check = focusedChecks[name] || byName.get(name)
+    if (!check) fail(`Unknown UI_TEST_ONLY: ${name}. Name a key of focusedChecks or a check function, such as ${sequence[1][0]}.`)
+    return [name, check]
+  })
+}
+
+async function runChecks(checks, session, { failFast }) {
+  const failures = []
+  for (const [position, [label, check]] of checks.entries()) {
+    const browser = session.browser
+    const before = new Set(browser.contexts())
+    const started = Date.now()
+    let timer
+    console.log(`[${position + 1}/${checks.length}] ${label}`)
+    try {
+      await Promise.race([
+        check(browser),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`did not finish within ${CHECK_TIMEOUT_MS / 60_000} minutes`)), CHECK_TIMEOUT_MS)
+        }),
+      ])
+    } catch (error) {
+      failures.push({ label, error })
+      console.error(`✗ ${label} failed after ${((Date.now() - started) / 1000).toFixed(1)}s`)
+      console.error((error && error.stack) || String(error))
+    } finally {
+      clearTimeout(timer)
+      for (const context of browser.contexts()) {
+        if (!before.has(context)) await context.close().catch(() => {})
+      }
+    }
+    if (failures.length && failFast) break
+    if (!session.browser.isConnected()) {
+      console.error(`  the browser closed during ${label}; starting another for the checks that are left`)
+      session.browser = await session.launch()
+    }
+  }
+  return failures
+}
+
+// GitHub's workflow commands: https://docs.github.com/actions/reference/workflow-commands-for-github-actions
+const escapeCommandData = text => text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
+const escapeCommandProperty = text => escapeCommandData(text).replace(/:/g, '%3A').replace(/,/g, '%2C')
+
+function reportChecks(checks, failures, shard) {
+  const firstLine = error => String((error && error.message) || error).split('\n')[0]
+  const where = shardLabel(shard)
+  if (failures.length) {
+    console.error(`\n${failures.length} of ${checks.length} browser checks failed${where}:`)
+    for (const { label, error } of failures) console.error(`  ✗ ${label}: ${firstLine(error)}`)
+  }
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    for (const { label, error } of failures) {
+      console.log(`::error title=${escapeCommandProperty(label)}::${escapeCommandData(firstLine(error))}`)
+    }
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const cell = text => text.replace(/\|/g, '\\|')
+    const summary = failures.length
+      ? [`### ${failures.length} of ${checks.length} browser checks failed${where}`, '', '| Check | Failure |', '|---|---|',
+          ...failures.map(({ label, error }) => `| \`${label}\` | ${cell(firstLine(error))} |`)]
+      : [`### ${checks.length} browser checks passed${where}`]
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary.join('\n')}\n`)
+  }
+}
+
 async function main() {
 
+  // Read before the build, so a mistyped shard fails in a second, not a minute.
+  const shard = parseShard(process.env.UI_TEST_SHARD)
   const browserName = process.env.UI_TEST_BROWSER || 'chromium'
   if (!['chromium', 'firefox', 'webkit'].includes(browserName)) fail(`Unknown UI_TEST_BROWSER: ${browserName}`)
   const browserType = require('playwright')[browserName]
@@ -24322,32 +26861,38 @@ async function main() {
   preview.stdout.on('data', chunk => previewLog.push(String(chunk)))
   preview.stderr.on('data', chunk => previewLog.push(String(chunk)))
 
-  let browser
+  // `session.browser` is replaced if a check takes the browser down with it.
+  let session
   try {
     await waitForHttp(BASE, 30000)
-    browser = await browserType.launch()
-    /*
-     * Give the other engines longer than Playwright's 30s default.
-     *
-     * Three checks -- the engine release, the evaluation provenance and the
-     * saved reviews -- fail a Firefox run about one time in four, always on a
-     * timeout, and every one of them passes when run on its own. That is what
-     * "this engine is slower" looks like from inside a suite written against
-     * the fastest one: the work is the same, the deadline is not.
-     *
-     * Applied by wrapping `newContext` rather than by touching the hundred
-     * places that call it, so there is one number and one place to find it.
-     * Chromium keeps the 30s default, so a check that hangs there still fails
-     * in the time it always did.
-     */
-    if (BROWSER_NAME !== 'chromium') {
-      const nativeNewContext = browser.newContext.bind(browser)
-      browser.newContext = async options => {
-        const context = await nativeNewContext(options)
-        context.setDefaultTimeout(90_000)
-        return context
+    const launch = async () => {
+      const browser = await browserType.launch({ executablePath: EXECUTABLE_PATH })
+      /*
+       * Give the other engines longer than Playwright's 30s default.
+       *
+       * Three checks -- the engine release, the evaluation provenance and the
+       * saved reviews -- fail a Firefox run about one time in four, always on a
+       * timeout, and every one of them passes when run on its own. That is what
+       * "this engine is slower" looks like from inside a suite written against
+       * the fastest one: the work is the same, the deadline is not.
+       *
+       * Applied by wrapping `newContext` rather than by touching the hundred
+       * places that call it, so there is one number and one place to find it.
+       * Chromium keeps the 30s default, so a check that hangs there still fails
+       * in the time it always did.
+       */
+      if (BROWSER_NAME !== 'chromium') {
+        const nativeNewContext = browser.newContext.bind(browser)
+        browser.newContext = async options => {
+          const context = await nativeNewContext(options)
+          context.setDefaultTimeout(90_000)
+          return context
+        }
       }
+      return browser
     }
+    session = { browser: await launch(), launch }
+
     const focusedChecks = {
       startup: checkEngineStartupTimeout,
       autosave: checkAutosaveFailure,
@@ -24390,6 +26935,8 @@ async function main() {
       'big-text': checkLabelsSurviveBigText,
       targets: checkEveryControlIsFingerSized,
       offline: checkCrossOriginIsolationIsRestored,
+      'offline-first-visit': checkOfflineAfterOneVisitWithServerHeaders,
+      'safari-single-thread': checkSafariStaysSingleThreaded,
       'dialog-download': checkDialogDownloadFailure,
       'slow-dialog': checkSlowDialogDismissal,
       'candidate-score': checkCandidateSearchKeepsPositionScore,
@@ -24441,6 +26988,14 @@ async function main() {
       'archive-keyboard': checkArchiveKeyboardFetch,
       'archive-preferences': checkArchivePreferences,
       'historical': checkTheHistoricalLibraryLoadsAGame,
+      'only-what-applies': checkTheFirstScreenShowsOnlyWhatApplies,
+      'engine-prefetch': checkTheEngineDownloadsBeforeItIsAskedFor,
+      'share-target': checkTheAppOpensWhatIsSharedWithIt,
+      'piece-sets': checkPieceSetsAndCapturedPieces,
+      'mistake-deck': checkTheMistakeDeck,
+      'background-review': checkBackgroundReview,
+      'insights': checkInsights,
+      'accessibility': checkAccessibilityAudit,
       'lookup-failures': checkAFailedLookupSaysSoPlainly,
       'graph-guide': checkGraphEstimateGuide,
       'board-canvas': checkBoardCanvas,
@@ -24530,6 +27085,9 @@ async function main() {
       'drill-hints': checkDrillHiddenHints,
       'drill-return': checkReturnToDrill,
       'practice-ownership': checkPracticeOwnsTheBoard,
+      'practice-judge': checkPracticeJudgesAnotherMove,
+      'board-drag-listeners': checkBoardDragsLeaveNoListeners,
+      'engine-crash': checkEngineCrashMidReviewRecovers,
       'viewport-gesture': checkViewportResizePreservesGesture,
       'library-sorting': checkLibrarySorting,
       'library-lock-fallback': checkLibraryLockFallback,
@@ -24569,10 +27127,13 @@ async function main() {
       'pinned-review': checkPinnedReviewBoardOnPhones,
       diagnostics: checkCopyDiagnostics,
       'coach-notes': checkCoachNotes,
+      'key-moments': checkAFinishedReviewLeadsWithItsKeyMoments,
+      'why-lines': checkAMistakeSaysWhy,
       'lichess-login': checkLichessLogin,
       'archive-link': checkArchiveLinksFillTheImport,
       learner: checkLearnerLevelIsWeakerThanBeginner,
       'nudge': checkBlunderIsPointedOut,
+      'nudge-gift': checkGiftHandedBackIsPointedOut,
       'import-sweep': checkAnImportSweepRunsToTheEnd,
       'hint-copy': checkAHintSaysWhereToLookOnlyIfItIsDrawn,
       'library-backup': checkTheLibrarySurvivesABackup,
@@ -24606,920 +27167,939 @@ async function main() {
       'hidden-analysis': checkHiddenAnalysisPausesAndResumes,
       'opening-boot': checkOpeningTableStaysOutOfBoot,
     }
-    if (process.env.UI_TEST_ONLY) {
-      const selected = [...new Set(process.env.UI_TEST_ONLY.split(',').map(name => name.trim()).filter(Boolean))]
-      if (!selected.length) throw new Error('UI_TEST_ONLY needs at least one check name')
-      for (const name of selected) {
-        if (!focusedChecks[name]) throw new Error(`Unknown UI_TEST_ONLY: ${name}`)
-      }
-      for (const name of selected) await focusedChecks[name](browser)
-      console.log('Focused browser UI checks passed.')
-      return
-    }
 
-    const scenario = 'normal'
-    // Landscape phone is included because it is the size layouts break at and
-    // the one nobody looks at: the board has to stay square while three columns
-    // share 390px of height. It was checked by hand across all three sibling
-    // apps once; this is that check kept.
-    const viewports = [
-      { width: 1280, height: 800, name: 'desktop' },
-      { width: 375, height: 812, name: 'mobile' },
-      { width: 844, height: 390, name: 'mobile landscape' },
-    ]
-    for (const viewport of viewports) {
-      const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } })
-      const page = await context.newPage()
+    // Boot, the engine handshake and the layout at three sizes.
+    const checkStartupAtEveryViewport = async browser => {
+      const scenario = 'normal'
+      // Landscape phone is included because it is the size layouts break at and
+      // the one nobody looks at: the board has to stay square while three columns
+      // share 390px of height. It was checked by hand across all three sibling
+      // apps once; this is that check kept.
+      const viewports = [
+        { width: 1280, height: 800, name: 'desktop' },
+        { width: 375, height: 812, name: 'mobile' },
+        { width: 844, height: 390, name: 'mobile landscape' },
+      ]
+      for (const viewport of viewports) {
+        const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } })
+        const page = await context.newPage()
 
-      const pageErrors = []
-      page.on('pageerror', error => pageErrors.push(String(error)))
-      page.on('console', message => {
-        if (message.type() === 'error') pageErrors.push(`console: ${message.text()}`)
-      })
-
-      await page.addInitScript(fakeEngineScript(scenario))
-      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-
-      // A previous run's auto-save would otherwise open a dialog over everything.
-      const startFresh = page.getByRole('button', { name: /start fresh/i })
-      if (await startFresh.count()) await startFresh.first().click()
-
-      // The app opens in Play mode with the engine on standby, so nothing
-      // constructs a worker until Analysis is chosen. Clicking it is the point:
-      // this is the first test here that drives the app the way a reader does.
-      await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
-
-      // Then wait for the handshake rather than for any particular pixel.
-      await page.waitForFunction(() => (window.__uciCommands || []).includes('uciok') ||
-                                       (window.__uciCommands || []).includes('uci'),
-                                 null, { timeout: 20000 }).catch(() => {})
-
-      const commands = await page.evaluate(() => window.__uciCommands || [])
-      if (!commands.includes('uci')) {
-        const debug = await page.evaluate(() => ({
-          workers: window.__workerUrls || [],
-          isolated: self.crossOriginIsolated,
-          sw: navigator.serviceWorker ? navigator.serviceWorker.controller ? 'controlled' : 'registered-or-none' : 'unsupported',
-          status: document.body.innerText.split('\n').filter(l => /engine|ready|loading|error/i.test(l)).slice(0, 5),
-        }))
-        console.error('  debug:', JSON.stringify(debug))
-      }
-      assert(commands.includes('uci'), `${viewport.name}: the app never sent "uci" to the engine`)
-      assert(commands.includes('isready'), `${viewport.name}: the app never sent "isready"`)
-
-      assert(pageErrors.length === 0, `${viewport.name}: page errors: ${pageErrors.join(' | ')}`)
-
-      // Nothing may stick out sideways at either size.
-      const overflows = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
-      assert(!overflows, `${viewport.name}: the page scrolls horizontally`)
-
-      // Every visible control has a name a screen reader can read.
-      const unnamed = await page.evaluate(() => [...document.querySelectorAll('button')]
-        .filter(el => el.offsetParent !== null && el.getBoundingClientRect().width > 0)
-        .filter(el => !(el.getAttribute('aria-label') || el.textContent.trim() || el.title))
-        .map(el => el.className)
-        .slice(0, 5))
-      assert(unnamed.length === 0, `${viewport.name}: buttons with no accessible name: ${unnamed.join(', ')}`)
-
-      // And so does every square, before anything has been clicked.
-      //
-      // The board is a third party's DOM and the labels are written onto it
-      // afterwards, which used to be three fixed attempts racing the board's
-      // mount. When they lost, a screen reader found sixty-four anonymous divs
-      // and the only thing that would fix it was the interaction the labels
-      // exist to make possible. Asserted here rather than after the review,
-      // because "after a click" is exactly when it used to work.
-      //
-      // Honest about what it covers: a real browser wins that race, so this
-      // passes against the old three-attempt version too. It pins the property
-      // -- every square named, before anything is touched -- not the retry that
-      // makes the property hold on a slow or throttled paint.
-      const boardLabels = await page.evaluate(() => {
-        const squares = [...document.querySelectorAll('div[id^="chessboard-square-"]')]
-        return {
-          total: squares.length,
-          labelled: squares.filter(el => el.getAttribute('aria-label') || el.querySelector('button, [role="button"]')?.getAttribute('aria-label')).length,
-          sample: squares[0]?.getAttribute('aria-label') || squares[0]?.querySelector('button, [role="button"]')?.getAttribute('aria-label') || null,
-        }
-      })
-      assert(boardLabels.total === 64, `${viewport.name}: the board rendered ${boardLabels.total} squares`)
-      assert(boardLabels.labelled === 64,
-        `${viewport.name}: only ${boardLabels.labelled} of 64 squares are labelled before any interaction`)
-      assert(/^[a-h][1-8], /.test(boardLabels.sample || ''),
-        `${viewport.name}: a square label reads "${boardLabels.sample}"`)
-
-      /**
-       * And every piece's box is its square, which is not the same question as
-       * whether the art looks right.
-       *
-       * The board library leaves each piece's SVG `display: inline` inside the
-       * draggable wrapper it gives it, so the wrapper's box is a line box: the
-       * art plus the strut's descender under it. The art is square and
-       * top-aligned, so nothing looks wrong -- but the box is what the browser
-       * focuses and scrolls to, and it stood 7px past the bottom of its square
-       * at every board size, the leading coming from the font rather than the
-       * board.
-       *
-       * Two consequences, which is why this is measured on the running page
-       * rather than asserted over a stylesheet: the focus ring on a near-rank
-       * piece was clipped by the board's own edge, and tabbing to one scrolled
-       * the board's `overflow: hidden` grid down 7px to reveal a box that did
-       * not fit -- the whole board shifting under the reader, with the far rank
-       * sliced off the top.
-       *
-       * Asserted at every viewport because a board that agrees at one size can
-       * disagree at another: the overhang is a constant, so it is a larger share
-       * of a small square, and the landscape phone has the smallest squares the
-       * app draws.
-       */
-      const pieceBoxes = await page.evaluate(() => {
-        const off = []
-        for (const piece of document.querySelectorAll('[data-square] [data-piece]')) {
-          const square = piece.closest('[data-square]')
-          const sr = square.getBoundingClientRect()
-          const pr = piece.getBoundingClientRect()
-          const overhang = Math.max(Math.abs(pr.bottom - sr.bottom), Math.abs(pr.top - sr.top))
-          if (overhang > 0.5) off.push(`${square.getAttribute('data-square')} by ${overhang.toFixed(1)}px`)
-        }
-        const grid = document.querySelector('.board-surface')?.firstElementChild
-        return {
-          off: off.slice(0, 4),
-          counted: document.querySelectorAll('[data-square] [data-piece]').length,
-          spill: grid ? grid.scrollHeight - grid.clientHeight : null,
-        }
-      })
-      assert(pieceBoxes.counted === 32,
-        `${viewport.name}: ${pieceBoxes.counted} pieces on the board, not 32`)
-      assert(pieceBoxes.off.length === 0,
-        `${viewport.name}: pieces standing outside their square: ${pieceBoxes.off.join(', ')}`)
-      assert(pieceBoxes.spill === 0,
-        `${viewport.name}: the board clips ${pieceBoxes.spill}px of its own content`)
-
-      // Which the board proves by holding still while a near-rank piece takes
-      // focus -- the symptom a reader would actually have seen.
-      const shiftOnFocus = await page.evaluate(async () => {
-        const grid = document.querySelector('.board-surface').firstElementChild
-        const before = grid.scrollTop
-        document.querySelector('[data-square="a1"] [role="button"]')?.focus()
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-        const after = grid.scrollTop
-        document.activeElement?.blur()
-        return after - before
-      })
-      assert(shiftOnFocus === 0,
-        `${viewport.name}: focusing a near-rank piece scrolled the board ${shiftOnFocus}px`)
-
-      // The whole point of the tier: a review, driven through the UI, against
-      // an engine that answers the same way every time. Desktop only -- the
-      // mobile layout reaches the same code through a different set of taps,
-      // and one path proving the chain is what this is for.
-      if (viewport.name === 'desktop') {
-        // Named "Load <white> vs <black>, <event>", so match the prefix.
-        const load = page.getByRole('button', { name: /^Load / }).first()
-        await load.waitFor({ timeout: 10000 })
-        await load.click()
-
-        // Wait for the game to actually be loaded before switching tabs;
-        // clicking Review first leaves nothing for Review Game to act on. The
-        // header carries the players once the PGN is in the tree.
-        //
-        // The real import path, with a local PGN fixture supplied by the fake
-        // engine harness. Remote availability is checked separately.
-        await page.waitForFunction(
-          () => /Browser QA, White/.test(document.body.innerText) && /\bMove\s+\d\d/.test(document.body.innerText),
-          null, { timeout: 25000 })
-          .catch(() => fail(
-            'the local sample PGN fixture did not load within 25s.',
-          ))
-
-        await page.getByRole('button', { name: 'Review', exact: true }).first().click()
-        // Pro, because ACPL is a Pro reading. Coach is the default experience
-        // and shows the three accuracy percentages without it -- so a harness
-        // that never switches reads an absent tile as NaN, which is how this
-        // step first failed. Switching here also keeps the assertion honest:
-        // it is checking the number the Pro panel promises.
-        await page.getByRole('button', { name: 'Pro', exact: true }).first().click()
-        const reviewGame = page.getByRole('button', { name: /^review game$/i }).first()
-        await reviewGame.waitFor({ timeout: 10000 })
-        await reviewGame.click()
-
-        // Every move evaluated, not merely some.
-        try {
-          await page.waitForFunction(() => {
-            const match = document.body.innerText.match(/EVALUATED\s+(\d+)\s*\/\s*(\d+)/i)
-            return Boolean(match) && match[1] === match[2] && Number(match[2]) > 0
-          }, null, { timeout: 120000 })
-        } catch (error) {
-          const debug = await page.evaluate(() => ({
-            evaluated: (document.body.innerText.match(/EVALUATED[^\n]*/i) || [''])[0],
-            commands: (window.__uciCommands || []).length,
-            lastCommands: (window.__uciCommands || []).slice(-6),
-            status: document.body.innerText.split('\n').filter(l => /review|engine|deeper/i.test(l)).slice(0, 4),
-          }))
-          console.error('  review debug:', JSON.stringify(debug))
-          throw error
-        }
-
-        // Read the summary out of its own container rather than by regexing
-        // the whole page: "White" and "Black" are also filter buttons, and a
-        // page-wide match picked up their counts instead of the accuracies.
-        const report = await page.evaluate(() => {
-          const panel = document.querySelector('.accuracy-summary')
-          if (!panel) return null
-          const stats = {}
-          for (const row of panel.children) {
-            const label = row.querySelector('span')?.textContent?.trim().toLowerCase()
-            const value = row.querySelector('strong')?.textContent?.trim()
-            if (label) stats[label] = value
-          }
-          const text = document.body.innerText
-          // Every word the review can put on a move. Book and Excellent
-          // arrived together; a list that forgets one reads "11 of 116".
-          const labelTotal = ['Book', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Blunder']
-            .map(label => {
-              const match = text.match(new RegExp(label + '\\s+(\\d+)'))
-              return match ? Number(match[1]) : 0
-            })
-            .reduce((sum, count) => sum + count, 0)
-          return { stats, labelTotal }
+        const pageErrors = []
+        page.on('pageerror', error => pageErrors.push(String(error)))
+        page.on('console', message => {
+          if (message.type() === 'error') pageErrors.push(`console: ${message.text()}`)
         })
 
-        assert(report, 'the review panel never rendered an accuracy summary')
-        const evaluated = String(report.stats.evaluated || '')
-        const [done, total] = evaluated.split('/').map(Number)
-        const accuracy = name => Number.parseFloat(String(report.stats[name] || ''))
-        const summary = {
-          moves: total,
-          done,
-          overall: accuracy('overall'),
-          white: accuracy('white'),
-          black: accuracy('black'),
-          acpl: Number.parseFloat(String(report.stats.acpl || '')),
-          labels: report.labelTotal,
-        }
+        await page.addInitScript(fakeEngineScript(scenario))
+        await page.goto(BASE, { waitUntil: 'domcontentloaded' })
 
-        assert(summary.moves > 20, `review covered only ${summary.moves} moves`)
-        assert(summary.done === summary.moves, `only ${summary.done} of ${summary.moves} moves were evaluated`)
-        for (const name of ['overall', 'white', 'black']) {
-          const value = summary[name]
-          assert(Number.isFinite(value), `${name} accuracy is not a number: ${report.stats[name]}`)
-          assert(value >= 0 && value <= 100, `${name} accuracy ${value} is outside 0-100`)
-        }
-        // Both sides played the same fake engine's evaluations, so neither can
-        // be far from the other; a large gap would mean the sides were mixed up.
-        assert(Math.abs(summary.white - summary.black) < 40,
-          `white ${summary.white} and black ${summary.black} are implausibly far apart`)
-        assert(Number.isFinite(summary.acpl) && summary.acpl >= 0, `ACPL ${summary.acpl} is not a sane average`)
-        assert(summary.labels === summary.moves,
-          `move labels total ${summary.labels} but ${summary.moves} moves were evaluated`)
+        // A previous run's auto-save would otherwise open a dialog over everything.
+        const startFresh = page.getByRole('button', { name: /start fresh/i })
+        if (await startFresh.count()) await startFresh.first().click()
 
-        console.log(`  review: ${summary.moves} moves, overall ${summary.overall}, ` +
-                    `white ${summary.white}, black ${summary.black}, ACPL ${summary.acpl}`)
-
-        // Which path the review took. A pooled review boots engines of its own,
-        // so more than one construction means the pool ran; one means this
-        // runner sized itself down to the shared engine. Both are correct and
-        // both must produce the numbers asserted above -- the point of saying
-        // it is that a suite which silently only ever exercised one of them
-        // would look exactly like this one.
-        const engines = await page.evaluate(() => window.__engineCount || 0)
-        assert(engines >= 1, 'desktop: the review ran without constructing an engine')
-        console.log(`  review engines: ${engines} (${engines > 1 ? 'pooled' : 'single'})`)
-
-        // Coach turns a critical moment into a board exercise rather than
-        // playing the answer for the reader. The answer must disappear before
-        // the exercise begins, the prompt has to reach the board, and Exit has
-        // to return the ordinary analysis surface without a reload.
-        await page.getByRole('button', { name: 'Coach', exact: true }).click()
-        const practiceButtons = page.getByRole('button', { name: /^Practice the position before / })
-        assert(await practiceButtons.count() > 0,
-          'review produced no critical position that Coach could practice')
-        assert(await page.locator('.critical-moment-best').count() === 0,
-          'Coach revealed the critical-moment answer before practice')
-        await practiceButtons.first().click()
-        const practicePrompt = page.locator('[data-review-practice]')
-        await practicePrompt.waitFor({ timeout: 5000 })
-        const practiceLabel = await practicePrompt.getByRole('status').getAttribute('aria-label')
-        assert(/Find a better move/.test(practiceLabel || ''),
-          `practice prompt read "${practiceLabel}"`)
-        assert(await page.locator('.best-move').count() === 0,
-          'Coach practice leaked the answer through the bottom engine status')
-        await practicePrompt.getByRole('button', { name: 'Exit' }).click()
-        await practicePrompt.waitFor({ state: 'detached', timeout: 5000 })
-        console.log('  practice: Coach hides the answer and opens a playable retry position')
-
-
-
-      }
-
-      // The mode strip scrolls sideways at this size, and the pill saying which
-      // mode you are in has to be inside it. Landscape only: it is the one
-      // viewport here where the strip is `nowrap`, so it is the only one that
-      // can park the active pill off-screen.
-      //
-      // Written after finding the effect that does this reading a ref nothing
-      // was attached to: choosing AI vs AI left its pill 62px past the right
-      // edge. Since then the game modes moved into the New game dialog on a
-      // phone, so the strip holds only Play and Analysis, and the game-mode
-      // pills must stay out of it rather than reappear half-scrolled.
-      if (viewport.name === 'mobile landscape') {
-        await page.getByRole('button', { name: 'Play', exact: true }).first().click()
-        const strip = await page.evaluate(async () => {
-          await new Promise(resolve => setTimeout(resolve, 600))
-          const scroller = document.querySelector('.mobile-modes-wrapper')
-          if (!scroller) return null
-          const gameModes = scroller.querySelector('[aria-label="Game mode"]')
-          const active = scroller.querySelector('[aria-label="Workspace mode"] .gc-pill-active')
-          if (!active) return { gameModesShown: false, scrolls: false }
-          const box = active.getBoundingClientRect()
-          const frame = scroller.getBoundingClientRect()
-          return {
-            gameModesShown: Boolean(gameModes && gameModes.getClientRects().length),
-            scrolls: scroller.scrollWidth > scroller.clientWidth,
-            label: active.textContent.trim(),
-            clippedLeft: Math.round(Math.max(0, frame.left - box.left)),
-            clippedRight: Math.round(Math.max(0, box.right - frame.right)),
-          }
-        })
-        assert(strip, 'mobile landscape: no mode strip on the page')
-        assert(!strip.gameModesShown,
-          'mobile landscape: the game-mode pills are back in the strip; the New game dialog carries them on a phone')
-        assert(strip.clippedLeft <= 1 && strip.clippedRight <= 1,
-          `mobile landscape: the active mode pill "${strip.label}" is clipped by `
-          + `${strip.clippedLeft}px on the left and ${strip.clippedRight}px on the right`)
-        console.log(`  mode strip: "${strip.label}" in view, game modes left to the New game dialog`)
+        // The app opens in Play mode with the engine on standby, so nothing
+        // constructs a worker until Analysis is chosen. Clicking it is the point:
+        // this is the first test here that drives the app the way a reader does.
         await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
-      }
 
-      // A chessboard that is not square is the most obvious possible bug and
-      // the easiest to miss in a screenshot at this size.
-      const board = await page.evaluate(() => {
-        const area = document.querySelector('.board-area')
-        if (!area) return null
-        const rect = area.getBoundingClientRect()
-        return { width: Math.round(rect.width), height: Math.round(rect.height) }
-      })
-      assert(board, `${viewport.name}: no board on the page`)
-      assert(Math.abs(board.width - board.height) <= 1,
-        `${viewport.name}: the board is ${board.width}x${board.height}, which is not square`)
-      assert(board.width > 100, `${viewport.name}: the board collapsed to ${board.width}px`)
+        // Then wait for the handshake rather than for any particular pixel.
+        await page.waitForFunction(() => (window.__uciCommands || []).includes('uciok') ||
+                                         (window.__uciCommands || []).includes('uci'),
+                                   null, { timeout: 20000 }).catch(() => {})
 
-      // At 1280px the five action labels used to push Settings onto a second
-      // header row. Every control was technically reachable, so the earlier
-      // bounding-box checks all passed while the toolbar took nearly twice the
-      // vertical space and shrank the playfield. Desktop gets one compact row;
-      // mobile intentionally uses multiple rows to keep 44px touch targets.
-      if (viewport.name === 'desktop') {
-        const headerHeight = await page.evaluate(() => {
-          const header = document.querySelector('.top')
-          return header ? Math.round(header.getBoundingClientRect().height) : null
+        const commands = await page.evaluate(() => window.__uciCommands || [])
+        if (!commands.includes('uci')) {
+          const debug = await page.evaluate(() => ({
+            workers: window.__workerUrls || [],
+            isolated: self.crossOriginIsolated,
+            sw: navigator.serviceWorker ? navigator.serviceWorker.controller ? 'controlled' : 'registered-or-none' : 'unsupported',
+            status: document.body.innerText.split('\n').filter(l => /engine|ready|loading|error/i.test(l)).slice(0, 5),
+          }))
+          console.error('  debug:', JSON.stringify(debug))
+        }
+        assert(commands.includes('uci'), `${viewport.name}: the app never sent "uci" to the engine`)
+        assert(commands.includes('isready'), `${viewport.name}: the app never sent "isready"`)
+
+        assert(pageErrors.length === 0, `${viewport.name}: page errors: ${pageErrors.join(' | ')}`)
+
+        // Nothing may stick out sideways at either size.
+        const overflows = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+        assert(!overflows, `${viewport.name}: the page scrolls horizontally`)
+
+        // Every visible control has a name a screen reader can read.
+        const unnamed = await page.evaluate(() => [...document.querySelectorAll('button')]
+          .filter(el => el.offsetParent !== null && el.getBoundingClientRect().width > 0)
+          .filter(el => !(el.getAttribute('aria-label') || el.textContent.trim() || el.title))
+          .map(el => el.className)
+          .slice(0, 5))
+        assert(unnamed.length === 0, `${viewport.name}: buttons with no accessible name: ${unnamed.join(', ')}`)
+
+        // And so does every square, before anything has been clicked.
+        //
+        // The board is a third party's DOM and the labels are written onto it
+        // afterwards, which used to be three fixed attempts racing the board's
+        // mount. When they lost, a screen reader found sixty-four anonymous divs
+        // and the only thing that would fix it was the interaction the labels
+        // exist to make possible. Asserted here rather than after the review,
+        // because "after a click" is exactly when it used to work.
+        //
+        // Honest about what it covers: a real browser wins that race, so this
+        // passes against the old three-attempt version too. It pins the property
+        // -- every square named, before anything is touched -- not the retry that
+        // makes the property hold on a slow or throttled paint.
+        const boardLabels = await page.evaluate(() => {
+          const squares = [...document.querySelectorAll('div[id^="chessboard-square-"]')]
+          return {
+            total: squares.length,
+            labelled: squares.filter(el => el.getAttribute('aria-label') || el.querySelector('button, [role="button"]')?.getAttribute('aria-label')).length,
+            sample: squares[0]?.getAttribute('aria-label') || squares[0]?.querySelector('button, [role="button"]')?.getAttribute('aria-label') || null,
+          }
         })
-        assert(headerHeight !== null, 'desktop: top bar is missing')
-        assert(headerHeight <= 72,
-          `desktop: top bar wrapped to ${headerHeight}px instead of staying on one row`)
+        assert(boardLabels.total === 64, `${viewport.name}: the board rendered ${boardLabels.total} squares`)
+        assert(boardLabels.labelled === 64,
+          `${viewport.name}: only ${boardLabels.labelled} of 64 squares are labelled before any interaction`)
+        assert(/^[a-h][1-8], /.test(boardLabels.sample || ''),
+          `${viewport.name}: a square label reads "${boardLabels.sample}"`)
 
-        await page.getByRole('button', { name: 'Pro', exact: true }).click()
-        const telemetry = await page.locator('.engine-telemetry-inline').textContent()
-        assert(/SD26/.test(telemetry || ''),
-          `desktop: Pro telemetry omitted selective depth: ${telemetry}`)
-        assert(/Hash 12\.7%/.test(telemetry || ''),
-          `desktop: Pro telemetry omitted hash occupancy: ${telemetry}`)
-        assert(/3 TB hits/.test(telemetry || ''),
-          `desktop: Pro telemetry omitted tablebase hits: ${telemetry}`)
-        await page.getByRole('button', { name: 'Coach', exact: true }).click()
-
-        // Contrast, on the surfaces a reader actually lands on, in both
-        // themes. A hand pass found six of these in one sitting and every one
-        // was a value correct in one theme or one state and not the other, so
-        // the sweep runs twice and covers a dialog as well as the panels.
         /**
-         * The surfaces a reader actually lands on. The dialogs are in here
-         * because two of the seven defects this sweep exists for were in them
-         * -- the New Game dialog's selected time control and the PGN dialog's
-         * Lichess link -- and a gate that never opens a dialog would have
-         * found neither.
+         * And every piece's box is its square, which is not the same question as
+         * whether the art looks right.
+         *
+         * The board library leaves each piece's SVG `display: inline` inside the
+         * draggable wrapper it gives it, so the wrapper's box is a line box: the
+         * art plus the strut's descender under it. The art is square and
+         * top-aligned, so nothing looks wrong -- but the box is what the browser
+         * focuses and scrolls to, and it stood 7px past the bottom of its square
+         * at every board size, the leading coming from the font rather than the
+         * board.
+         *
+         * Two consequences, which is why this is measured on the running page
+         * rather than asserted over a stylesheet: the focus ring on a near-rank
+         * piece was clipped by the board's own edge, and tabbing to one scrolled
+         * the board's `overflow: hidden` grid down 7px to reveal a box that did
+         * not fit -- the whole board shifting under the reader, with the far rank
+         * sliced off the top.
+         *
+         * Asserted at every viewport because a board that agrees at one size can
+         * disagree at another: the overhang is a constant, so it is a larger share
+         * of a small square, and the landscape phone has the smallest squares the
+         * app draws.
          */
-        const openDialog = async (label, panel) => {
-          await page.getByRole('button', { name: label }).first().click()
-          await page.locator(panel).waitFor({ timeout: 5000 })
-        }
-        const closeDialog = async (panel) => {
-          await page.keyboard.press('Escape')
-          await page.locator(panel).waitFor({ state: 'detached', timeout: 5000 })
-        }
-        const sweepSurfaces = async (theme) => {
-          await page.getByRole('button', { name: 'Analyze', exact: true }).first().click()
-          await page.waitForTimeout(300)
-          await assertContrast(page, `${theme} / analyze`)
+        const pieceBoxes = await page.evaluate(() => {
+          const off = []
+          for (const piece of document.querySelectorAll('[data-square] [data-piece]')) {
+            const square = piece.closest('[data-square]')
+            const sr = square.getBoundingClientRect()
+            const pr = piece.getBoundingClientRect()
+            const overhang = Math.max(Math.abs(pr.bottom - sr.bottom), Math.abs(pr.top - sr.top))
+            if (overhang > 0.5) off.push(`${square.getAttribute('data-square')} by ${overhang.toFixed(1)}px`)
+          }
+          const grid = document.querySelector('.board-surface')?.firstElementChild
+          return {
+            off: off.slice(0, 4),
+            counted: document.querySelectorAll('[data-square] [data-piece]').length,
+            spill: grid ? grid.scrollHeight - grid.clientHeight : null,
+          }
+        })
+        assert(pieceBoxes.counted === 32,
+          `${viewport.name}: ${pieceBoxes.counted} pieces on the board, not 32`)
+        assert(pieceBoxes.off.length === 0,
+          `${viewport.name}: pieces standing outside their square: ${pieceBoxes.off.join(', ')}`)
+        assert(pieceBoxes.spill === 0,
+          `${viewport.name}: the board clips ${pieceBoxes.spill}px of its own content`)
+
+        // Which the board proves by holding still while a near-rank piece takes
+        // focus -- the symptom a reader would actually have seen.
+        const shiftOnFocus = await page.evaluate(async () => {
+          const grid = document.querySelector('.board-surface').firstElementChild
+          const before = grid.scrollTop
+          document.querySelector('[data-square="a1"] [role="button"]')?.focus()
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          const after = grid.scrollTop
+          document.activeElement?.blur()
+          return after - before
+        })
+        assert(shiftOnFocus === 0,
+          `${viewport.name}: focusing a near-rank piece scrolled the board ${shiftOnFocus}px`)
+
+        // The whole point of the tier: a review, driven through the UI, against
+        // an engine that answers the same way every time. Desktop only -- the
+        // mobile layout reaches the same code through a different set of taps,
+        // and one path proving the chain is what this is for.
+        if (viewport.name === 'desktop') {
+          await loadHistoricalGame(page)
+
+          // Wait for the game to actually be loaded before switching tabs;
+          // clicking Review first leaves nothing for Review Game to act on. The
+          // header carries the players once the PGN is in the tree.
+          //
+          // The real import path, with a local PGN fixture supplied by the fake
+          // engine harness. Remote availability is checked separately.
+          await page.waitForFunction(
+            () => /Browser QA, White/.test(document.body.innerText) && /\bMove\s+\d\d/.test(document.body.innerText),
+            null, { timeout: 25000 })
+            .catch(() => fail(
+              'the local sample PGN fixture did not load within 25s.',
+            ))
 
           await page.getByRole('button', { name: 'Review', exact: true }).first().click()
-          await page.waitForTimeout(300)
-          await assertContrast(page, `${theme} / review`)
+          // Pro, because ACPL is a Pro reading. Coach is the default experience
+          // and shows the three accuracy percentages without it -- so a harness
+          // that never switches reads an absent tile as NaN, which is how this
+          // step first failed. Switching here also keeps the assertion honest:
+          // it is checking the number the Pro panel promises.
+          await page.getByRole('button', { name: 'Pro', exact: true }).first().click()
+          const reviewGame = page.getByRole('button', { name: /^review game$/i }).first()
+          await reviewGame.waitFor({ timeout: 10000 })
+          await reviewGame.click()
 
-          await openDialog(/start new game/i, '.new-game-dialog')
-          await assertContrast(page, `${theme} / new game`, 15)
-          await closeDialog('.new-game-dialog')
+          // Every move evaluated, not merely some.
+          try {
+            await page.waitForFunction(() => {
+              const match = document.body.innerText.match(/EVALUATED\s+(\d+)\s*\/\s*(\d+)/i)
+              return Boolean(match) && match[1] === match[2] && Number(match[2]) > 0
+            }, null, { timeout: 120000 })
+          } catch (error) {
+            const debug = await page.evaluate(() => ({
+              evaluated: (document.body.innerText.match(/EVALUATED[^\n]*/i) || [''])[0],
+              commands: (window.__uciCommands || []).length,
+              lastCommands: (window.__uciCommands || []).slice(-6),
+              status: document.body.innerText.split('\n').filter(l => /review|engine|deeper/i.test(l)).slice(0, 4),
+            }))
+            console.error('  review debug:', JSON.stringify(debug))
+            throw error
+          }
 
-          // Export, not the Import tab it opens on: the defect that put this
-          // dialog in the sweep was the "Open in Lichess" link, which only
-          // exists on Export. A gate pointed at the wrong tab would have
-          // missed the one thing it was written for.
-          await openDialog(/pgn and fen/i, '.pgn-dialog')
-          await page.locator('.pgn-dialog').getByRole('button', { name: 'Export', exact: true }).click()
-          await page.waitForTimeout(300)
-          await assertContrast(page, `${theme} / pgn export`, 12)
-          await closeDialog('.pgn-dialog')
+          // Read the summary out of its own container rather than by regexing
+          // the whole page: "White" and "Black" are also filter buttons, and a
+          // page-wide match picked up their counts instead of the accuracies.
+          const report = await page.evaluate(() => {
+            const panel = document.querySelector('.accuracy-summary')
+            if (!panel) return null
+            const stats = {}
+            for (const row of panel.children) {
+              const label = row.querySelector('span')?.textContent?.trim().toLowerCase()
+              const value = row.querySelector('strong')?.textContent?.trim()
+              if (label) stats[label] = value
+            }
+            const text = document.body.innerText
+            // Every word the review can put on a move. Book and Excellent
+            // arrived together; a list that forgets one reads "11 of 116".
+            const labelTotal = ['Book', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Blunder']
+              .map(label => {
+                const match = text.match(new RegExp(label + '\\s+(\\d+)'))
+                return match ? Number(match[1]) : 0
+              })
+              .reduce((sum, count) => sum + count, 0)
+            return { stats, labelTotal }
+          })
 
-          // The empty shelf, which is what this suite's browser has: no rows,
-          // and no search or sort either, since there is nothing to search.
-          // It does not reach the favourite star or the status line, whose
-          // inks only appear once something is saved.
-          await openDialog(/saved games library/i, '.library-dialog')
-          await assertContrast(page, `${theme} / library`, 5)
-          await closeDialog('.library-dialog')
+          assert(report, 'the review panel never rendered an accuracy summary')
+          const evaluated = String(report.stats.evaluated || '')
+          const [done, total] = evaluated.split('/').map(Number)
+          const accuracy = name => Number.parseFloat(String(report.stats[name] || ''))
+          const summary = {
+            moves: total,
+            done,
+            overall: accuracy('overall'),
+            white: accuracy('white'),
+            black: accuracy('black'),
+            acpl: Number.parseFloat(String(report.stats.acpl || '')),
+            labels: report.labelTotal,
+          }
 
-          await page.getByRole('button', { name: 'Play', exact: true }).first().click()
-          await page.waitForTimeout(400)
-          await assertContrast(page, `${theme} / play`, 20)
-          await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
-          await page.waitForTimeout(400)
+          assert(summary.moves > 20, `review covered only ${summary.moves} moves`)
+          assert(summary.done === summary.moves, `only ${summary.done} of ${summary.moves} moves were evaluated`)
+          for (const name of ['overall', 'white', 'black']) {
+            const value = summary[name]
+            assert(Number.isFinite(value), `${name} accuracy is not a number: ${report.stats[name]}`)
+            assert(value >= 0 && value <= 100, `${name} accuracy ${value} is outside 0-100`)
+          }
+          // Both sides played the same fake engine's evaluations, so neither can
+          // be far from the other; a large gap would mean the sides were mixed up.
+          assert(Math.abs(summary.white - summary.black) < 40,
+            `white ${summary.white} and black ${summary.black} are implausibly far apart`)
+          assert(Number.isFinite(summary.acpl) && summary.acpl >= 0, `ACPL ${summary.acpl} is not a sane average`)
+          assert(summary.labels === summary.moves,
+            `move labels total ${summary.labels} but ${summary.moves} moves were evaluated`)
+
+          console.log(`  review: ${summary.moves} moves, overall ${summary.overall}, ` +
+                      `white ${summary.white}, black ${summary.black}, ACPL ${summary.acpl}`)
+
+          // Which path the review took. A pooled review boots engines of its own,
+          // so more than one construction means the pool ran; one means this
+          // runner sized itself down to the shared engine. Both are correct and
+          // both must produce the numbers asserted above -- the point of saying
+          // it is that a suite which silently only ever exercised one of them
+          // would look exactly like this one.
+          const engines = await page.evaluate(() => window.__engineCount || 0)
+          assert(engines >= 1, 'desktop: the review ran without constructing an engine')
+          console.log(`  review engines: ${engines} (${engines > 1 ? 'pooled' : 'single'})`)
+
+          // Coach turns a critical moment into a board exercise rather than
+          // playing the answer for the reader. The answer must disappear before
+          // the exercise begins, the prompt has to reach the board, and Exit has
+          // to return the ordinary analysis surface without a reload.
+          await page.getByRole('button', { name: 'Coach', exact: true }).click()
+          const practiceButtons = page.getByRole('button', { name: /^Practice the position before / })
+          assert(await practiceButtons.count() > 0,
+            'review produced no critical position that Coach could practice')
+          assert(await page.locator('.critical-moment-best').count() === 0,
+            'Coach revealed the critical-moment answer before practice')
+          await practiceButtons.first().click()
+          const practicePrompt = page.locator('[data-review-practice]')
+          await practicePrompt.waitFor({ timeout: 5000 })
+          const practiceLabel = await practicePrompt.getByRole('status').getAttribute('aria-label')
+          assert(/Find a better move/.test(practiceLabel || ''),
+            `practice prompt read "${practiceLabel}"`)
+          assert(await page.locator('.best-move').count() === 0,
+            'Coach practice leaked the answer through the bottom engine status')
+          await practicePrompt.getByRole('button', { name: 'Exit' }).click()
+          await practicePrompt.waitFor({ state: 'detached', timeout: 5000 })
+          console.log('  practice: Coach hides the answer and opens a playable retry position')
+
+
+
         }
 
-        await openSettings(page)
-        await assertContrast(page, 'dark / settings', 30)
-        await closeSettings(page)
-        await sweepSurfaces('dark')
+        // The mode strip scrolls sideways at this size, and the pill saying which
+        // mode you are in has to be inside it. Landscape only: it is the one
+        // viewport here where the strip is `nowrap`, so it is the only one that
+        // can park the active pill off-screen.
+        //
+        // Written after finding the effect that does this reading a ref nothing
+        // was attached to: choosing AI vs AI left its pill 62px past the right
+        // edge. Since then the game modes moved into the New game dialog on a
+        // phone, so the strip holds only Play and Analysis, and the game-mode
+        // pills must stay out of it rather than reappear half-scrolled.
+        if (viewport.name === 'mobile landscape') {
+          await page.getByRole('button', { name: 'Play', exact: true }).first().click()
+          const strip = await page.evaluate(async () => {
+            await new Promise(resolve => setTimeout(resolve, 600))
+            const scroller = document.querySelector('.mobile-modes-wrapper')
+            if (!scroller) return null
+            const gameModes = scroller.querySelector('[aria-label="Game mode"]')
+            const active = scroller.querySelector('[aria-label="Workspace mode"] .gc-pill-active')
+            if (!active) return { gameModesShown: false, scrolls: false }
+            const box = active.getBoundingClientRect()
+            const frame = scroller.getBoundingClientRect()
+            return {
+              gameModesShown: Boolean(gameModes && gameModes.getClientRects().length),
+              scrolls: scroller.scrollWidth > scroller.clientWidth,
+              label: active.textContent.trim(),
+              clippedLeft: Math.round(Math.max(0, frame.left - box.left)),
+              clippedRight: Math.round(Math.max(0, box.right - frame.right)),
+            }
+          })
+          assert(strip, 'mobile landscape: no mode strip on the page')
+          assert(!strip.gameModesShown,
+            'mobile landscape: the game-mode pills are back in the strip; the New game dialog carries them on a phone')
+          assert(strip.clippedLeft <= 1 && strip.clippedRight <= 1,
+            `mobile landscape: the active mode pill "${strip.label}" is clipped by `
+            + `${strip.clippedLeft}px on the left and ${strip.clippedRight}px on the right`)
+          console.log(`  mode strip: "${strip.label}" in view, game modes left to the New game dialog`)
+          await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
+        }
 
-        await openSettings(page)
-        await chooseTheme(page, 'Light')
-        await assertContrast(page, 'light / settings', 30)
-        await closeSettings(page)
-        await sweepSurfaces('light')
+        // A chessboard that is not square is the most obvious possible bug and
+        // the easiest to miss in a screenshot at this size.
+        const board = await page.evaluate(() => {
+          const area = document.querySelector('.board-area')
+          if (!area) return null
+          const rect = area.getBoundingClientRect()
+          return { width: Math.round(rect.width), height: Math.round(rect.height) }
+        })
+        assert(board, `${viewport.name}: no board on the page`)
+        assert(Math.abs(board.width - board.height) <= 1,
+          `${viewport.name}: the board is ${board.width}x${board.height}, which is not square`)
+        assert(board.width > 100, `${viewport.name}: the board collapsed to ${board.width}px`)
 
-        // Back to the theme and tab the rest of the suite expects.
-        await openSettings(page)
-        await chooseTheme(page, 'Dark')
-        await closeSettings(page)
-      }
+        // At 1280px the five action labels used to push Settings onto a second
+        // header row. Every control was technically reachable, so the earlier
+        // bounding-box checks all passed while the toolbar took nearly twice the
+        // vertical space and shrank the playfield. Desktop gets one compact row;
+        // mobile intentionally uses multiple rows to keep 44px touch targets.
+        if (viewport.name === 'desktop') {
+          const headerHeight = await page.evaluate(() => {
+            const header = document.querySelector('.top')
+            return header ? Math.round(header.getBoundingClientRect().height) : null
+          })
+          assert(headerHeight !== null, 'desktop: top bar is missing')
+          assert(headerHeight <= 72,
+            `desktop: top bar wrapped to ${headerHeight}px instead of staying on one row`)
 
-      // Every aria-controls has to lead somewhere. The one accepted exception
-      // is a collapsed disclosure -- aria-expanded="false" -- whose content is
-      // rendered on demand and legitimately absent until opened. Anything else
-      // pointing at a missing id promises a screen-reader user a destination
-      // that does not exist, which is worse than saying nothing.
-      //
-      // Written after web-katrain shipped exactly that: a tab whose
-      // aria-controls named a panel React had not mounted. Same check now lives
-      // in all three harnesses.
-      const findDanglingControls = () => page.evaluate(() => Array.from(document.querySelectorAll('[aria-controls]'))
-        .filter((el) => el.getAttribute('aria-expanded') !== 'false')
-        .filter((el) => !document.getElementById(el.getAttribute('aria-controls')))
-        .map((el) => `${el.getAttribute('aria-label') || el.tagName}->#${el.getAttribute('aria-controls')}`))
-      const assertNoDanglingControls = async (state) => {
-        const dangling = await findDanglingControls()
-        assert(dangling.length === 0,
-          `${viewport.name} (${state}): aria-controls pointing at nothing: ${dangling.join(', ')}`)
-      }
-      // Checked closed and again with the palette open. The closed sweep alone
-      // never sees the palette's own combobox->listbox reference, because the
-      // dialog is not mounted -- the very shape of the bug this check exists
-      // for would have gone unexamined.
-      await assertNoDanglingControls('at rest')
+          await page.getByRole('button', { name: 'Pro', exact: true }).click()
+          const telemetry = await page.locator('.engine-telemetry-inline').textContent()
+          assert(/SD26/.test(telemetry || ''),
+            `desktop: Pro telemetry omitted selective depth: ${telemetry}`)
+          assert(/Hash 12\.7%/.test(telemetry || ''),
+            `desktop: Pro telemetry omitted hash occupancy: ${telemetry}`)
+          assert(/3 TB hits/.test(telemetry || ''),
+            `desktop: Pro telemetry omitted tablebase hits: ${telemetry}`)
+          await page.getByRole('button', { name: 'Coach', exact: true }).click()
 
-      /**
-       * Contrast at the narrow sizes, which the desktop sweep says nothing
-       * about. Most colour is viewport-independent, but not all of it: the
-       * Settings panel carries copy that exists *only* on a touch pointer --
-       * the two paragraphs explaining that drawing arrows needs a mouse -- and
-       * no sweep had ever measured them. The board has no game here, so this
-       * covers the resting panel and Settings rather than the review.
-       */
-      if (viewport.name !== 'desktop') {
-        await assertContrast(page, `${viewport.name} / dark`, 20)
-        await openSettings(page)
-        await assertContrast(page, `${viewport.name} / dark settings`, 25)
-        await chooseTheme(page, 'Light')
-        await assertContrast(page, `${viewport.name} / light settings`, 25)
-        await closeSettings(page)
-        await assertContrast(page, `${viewport.name} / light`, 20)
-        await openSettings(page)
-        await chooseTheme(page, 'Dark')
-        await closeSettings(page)
-      }
+          // Contrast, on the surfaces a reader actually lands on, in both
+          // themes. A hand pass found six of these in one sitting and every one
+          // was a value correct in one theme or one state and not the other, so
+          // the sweep runs twice and covers a dialog as well as the panels.
+          /**
+           * The surfaces a reader actually lands on. The dialogs are in here
+           * because two of the seven defects this sweep exists for were in them
+           * -- the New Game dialog's selected time control and the PGN dialog's
+           * Lichess link -- and a gate that never opens a dialog would have
+           * found neither.
+           */
+          const openDialog = async (label, panel) => {
+            await page.getByRole('button', { name: label }).first().click()
+            await page.locator(panel).waitFor({ timeout: 5000 })
+          }
+          const closeDialog = async (panel) => {
+            await page.keyboard.press('Escape')
+            await page.locator(panel).waitFor({ state: 'detached', timeout: 5000 })
+          }
+          const sweepSurfaces = async (theme) => {
+            await page.getByRole('button', { name: 'Analyze', exact: true }).first().click()
+            await page.waitForTimeout(300)
+            await assertContrast(page, `${theme} / analyze`)
 
-      // The palette has a button as well as a chord, and the button is the
-      // only route a phone has -- there is no Cmd key on a touch keyboard, so
-      // until it existed every command here was unreachable on mobile. Check
-      // it at each viewport, and check the tap target at the two narrow ones:
-      // the label collapses to an icon there, which is where a control most
-      // easily ends up too small to hit.
-      const paletteButton = page.locator('[data-testid="command-palette-btn"]')
-      assert(await paletteButton.count() === 1,
-        `${viewport.name}: no command palette button`)
-      const paletteButtonBox = await paletteButton.boundingBox()
-      assert(paletteButtonBox && paletteButtonBox.width > 0 && paletteButtonBox.height > 0,
-        `${viewport.name}: the palette button is not visible`)
-      if (viewport.name !== 'desktop') {
-        assert(meetsTouchTarget(paletteButtonBox.width) && meetsTouchTarget(paletteButtonBox.height),
-          `${viewport.name}: the palette button is ${paletteButtonBox.width}x${paletteButtonBox.height}, under the ${TOUCH_TARGET_PX}px touch minimum`)
-      }
-      const paletteKeyshortcuts = await paletteButton.getAttribute('aria-keyshortcuts')
-      assert(paletteKeyshortcuts === 'Meta+K Control+K',
-        `${viewport.name}: the palette button advertises "${paletteKeyshortcuts}" as its shortcut`)
-      await paletteButton.click()
-      assert(await page.locator('[data-command-palette]').count() === 1,
-        `${viewport.name}: the palette button did not open the palette`)
-      await assertNoDanglingControls('palette open')
-      await page.keyboard.press('Escape')
-      await page.locator('[data-command-palette]').waitFor({ state: 'detached', timeout: 5000 })
+            await page.getByRole('button', { name: 'Review', exact: true }).first().click()
+            await page.waitForTimeout(300)
+            await assertContrast(page, `${theme} / review`)
 
-      // The command palette: the one chord this app claims, and the only way
-      // to reach most of these actions from the keyboard.
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
-      const paletteOpen = await page.locator('[data-command-palette]').count()
-      assert(paletteOpen === 1, `${viewport.name}: Ctrl/Cmd+K did not open the command palette`)
+            await openDialog(/start new game/i, '.new-game-dialog')
+            await assertContrast(page, `${theme} / new game`, 15)
+            await closeDialog('.new-game-dialog')
 
-      await page.locator('[data-command-input]').fill('libr')
-      const filtered = await page.locator('[data-command-id]').allTextContents()
-      const filteredIds = await page.locator('[data-command-id]').evaluateAll(rows => rows.map(row => row.dataset.commandId))
-      assert(JSON.stringify(filteredIds) === JSON.stringify(['library', 'save-library']) && filtered.every(label => /Library/.test(label)),
-        `${viewport.name}: typing "libr" returned the wrong actions/order: ${filteredIds.join(', ')} (${filtered.join(', ')})`)
+            // Export, not the Import tab it opens on: the defect that put this
+            // dialog in the sweep was the "Open in Lichess" link, which only
+            // exists on Export. A gate pointed at the wrong tab would have
+            // missed the one thing it was written for.
+            await openDialog(/pgn and fen/i, '.pgn-dialog')
+            await page.locator('.pgn-dialog').getByRole('button', { name: 'Export', exact: true }).click()
+            await page.waitForTimeout(300)
+            await assertContrast(page, `${theme} / pgn export`, 12)
+            await closeDialog('.pgn-dialog')
 
-      // The count is the only feedback a screen-reader user gets when the list
-      // narrows or empties; katrain's palette announces it and these did not.
-      const countText = await page.locator('[data-command-count]').textContent()
-      assert(/^2 commands$/.test((countText ?? '').trim()),
-        `${viewport.name}: the result count read "${countText}" for two matches`)
+            // The empty shelf, which is what this suite's browser has: no rows,
+            // and no search or sort either, since there is nothing to search.
+            // It does not reach the favourite star or the status line, whose
+            // inks only appear once something is saved.
+            await openDialog(/saved games library/i, '.library-dialog')
+            await assertContrast(page, `${theme} / library`, 5)
+            await closeDialog('.library-dialog')
 
-      await page.keyboard.press('Enter')
-      await page.locator('.library-dialog').waitFor({ timeout: 5000 })
-      assert(await page.locator('[data-command-palette]').count() === 0,
-        `${viewport.name}: the palette stayed open after running a command`)
-      await page.keyboard.press('Escape')
-      await page.locator('.library-dialog').waitFor({ state: 'detached', timeout: 5000 })
+            await page.getByRole('button', { name: 'Play', exact: true }).first().click()
+            await page.waitForTimeout(400)
+            await assertContrast(page, `${theme} / play`, 20)
+            await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
+            await page.waitForTimeout(400)
+          }
 
-      /**
-       * And the two bars, whose only other control is a 14px strip with a 3px
-       * pill in it -- no shortcut and no menu item, so a reader who never finds
-       * the strip never learns the bars fold. Checked here rather than trusted
-       * because the value is in the outcome, not the row: collapsing the top bar
-       * is worth 70px of board on a 1440px desktop, which is the width of a
-       * whole rank.
-       *
-       * What is asserted is that the bar gives its space back, which is the
-       * thing that once went wrong here: a transform slid it out of view and
-       * left its full height reserved, so folding it bought a blank band rather
-       * than a bigger board. The board itself is only asserted not to shrink,
-       * because whether it *grows* depends on which axis binds -- 667px to
-       * 737px at 1440x900, where height binds, and 546px unchanged at the
-       * 1280x800 this runs at, where the two panels decide the width.
-       *
-       * On a phone the bars have no handle at all, so the command is disabled
-       * with its reason rather than hidden -- the same courtesy the Pro-only
-       * commands get, and the same thing asserted about them. That the search
-       * still narrows to one row there is part of the assertion: the reason is
-       * matched along with the label, so a reason carrying "top" -- "Desktop
-       * only" did -- pulls the bottom bar's row in beside it.
-       */
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
-      await page.locator('[data-command-input]').fill('top bar')
-      const barRows = await page.locator('[data-command-id]').allTextContents()
-      assert(barRows.length === 1 && /top bar/i.test(barRows[0]),
-        `${viewport.name}: typing "top bar" left ${barRows.length} commands: ${barRows.join(', ')}`)
-      const barRow = page.locator('[data-command-id]').first()
-      const barDisabled = await barRow.getAttribute('aria-disabled')
-      if (viewport.name === 'desktop') {
-        assert(barDisabled !== 'true', 'desktop: the top bar command is disabled where the bar folds')
-        const boardBefore = (await page.locator('.board-surface').boundingBox()).width
-        const barBefore = (await page.locator('.top').boundingBox()).height
-        await page.keyboard.press('Enter')
-        await page.waitForFunction(() => document.querySelector('.top')?.classList.contains('hidden'),
-          null, { timeout: 5000 })
-        const barAfter = (await page.locator('.top').boundingBox()).height
-        assert(barBefore > 20 && barAfter <= 2,
-          `desktop: the folded top bar still reserves ${Math.round(barAfter)}px of the ${Math.round(barBefore)}px it had`)
-        const boardAfter = (await page.locator('.board-surface').boundingBox()).width
-        assert(boardAfter >= boardBefore,
-          `desktop: folding the top bar shrank the board to ${Math.round(boardAfter)}px, from ${Math.round(boardBefore)}px`)
+          await openSettings(page)
+          await assertContrast(page, 'dark / settings', 30)
+          await closeSettings(page)
+          await sweepSurfaces('dark')
 
-        // And back, by the same route: a command that cannot undo itself is a
-        // trap, and the strip that could is invisible once the bar is gone.
-        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
-        await page.locator('[data-command-input]').fill('top bar')
-        const backRows = await page.locator('[data-command-id]').allTextContents()
-        assert(backRows.length === 1 && /expand/i.test(backRows[0]),
-          `desktop: with the bar folded the command reads "${backRows.join(', ')}"`)
-        await page.keyboard.press('Enter')
-        await page.waitForFunction(() => !document.querySelector('.top')?.classList.contains('hidden'),
-          null, { timeout: 5000 })
-      } else {
-        assert(barDisabled === 'true',
-          `${viewport.name}: the top bar command is offered where the bar has no handle`)
-        assert(/wider window/i.test(barRows[0]),
-          `${viewport.name}: the disabled top bar command gives no reason: "${barRows[0]}"`)
+          await openSettings(page)
+          await chooseTheme(page, 'Light')
+          await assertContrast(page, 'light / settings', 30)
+          await closeSettings(page)
+          await sweepSurfaces('light')
+
+          // Back to the theme and tab the rest of the suite expects.
+          await openSettings(page)
+          await chooseTheme(page, 'Dark')
+          await closeSettings(page)
+        }
+
+        // Every aria-controls has to lead somewhere. The one accepted exception
+        // is a collapsed disclosure -- aria-expanded="false" -- whose content is
+        // rendered on demand and legitimately absent until opened. Anything else
+        // pointing at a missing id promises a screen-reader user a destination
+        // that does not exist, which is worse than saying nothing.
+        //
+        // Written after web-katrain shipped exactly that: a tab whose
+        // aria-controls named a panel React had not mounted. Same check now lives
+        // in all three harnesses.
+        const findDanglingControls = () => page.evaluate(() => Array.from(document.querySelectorAll('[aria-controls]'))
+          .filter((el) => el.getAttribute('aria-expanded') !== 'false')
+          .filter((el) => !document.getElementById(el.getAttribute('aria-controls')))
+          .map((el) => `${el.getAttribute('aria-label') || el.tagName}->#${el.getAttribute('aria-controls')}`))
+        const assertNoDanglingControls = async (state) => {
+          const dangling = await findDanglingControls()
+          assert(dangling.length === 0,
+            `${viewport.name} (${state}): aria-controls pointing at nothing: ${dangling.join(', ')}`)
+        }
+        // Checked closed and again with the palette open. The closed sweep alone
+        // never sees the palette's own combobox->listbox reference, because the
+        // dialog is not mounted -- the very shape of the bug this check exists
+        // for would have gone unexamined.
+        await assertNoDanglingControls('at rest')
+
+        /**
+         * Contrast at the narrow sizes, which the desktop sweep says nothing
+         * about. Most colour is viewport-independent, but not all of it: the
+         * Settings panel carries copy that exists *only* on a touch pointer --
+         * the two paragraphs explaining that drawing arrows needs a mouse -- and
+         * no sweep had ever measured them. The board has no game here, so this
+         * covers the resting panel and Settings rather than the review.
+         */
+        if (viewport.name !== 'desktop') {
+          await assertContrast(page, `${viewport.name} / dark`, 20)
+          await openSettings(page)
+          await assertContrast(page, `${viewport.name} / dark settings`, 25)
+          await chooseTheme(page, 'Light')
+          await assertContrast(page, `${viewport.name} / light settings`, 25)
+          await closeSettings(page)
+          await assertContrast(page, `${viewport.name} / light`, 20)
+          await openSettings(page)
+          await chooseTheme(page, 'Dark')
+          await closeSettings(page)
+        }
+
+        // The palette has a button as well as a chord, and the button is the
+        // only route a phone has -- there is no Cmd key on a touch keyboard, so
+        // until it existed every command here was unreachable on mobile. Check
+        // it at each viewport, and check the tap target at the two narrow ones:
+        // the label collapses to an icon there, which is where a control most
+        // easily ends up too small to hit.
+        const paletteButton = page.locator('[data-testid="command-palette-btn"]')
+        assert(await paletteButton.count() === 1,
+          `${viewport.name}: no command palette button`)
+        const paletteButtonBox = await paletteButton.boundingBox()
+        assert(paletteButtonBox && paletteButtonBox.width > 0 && paletteButtonBox.height > 0,
+          `${viewport.name}: the palette button is not visible`)
+        if (viewport.name !== 'desktop') {
+          assert(meetsTouchTarget(paletteButtonBox.width) && meetsTouchTarget(paletteButtonBox.height),
+            `${viewport.name}: the palette button is ${paletteButtonBox.width}x${paletteButtonBox.height}, under the ${TOUCH_TARGET_PX}px touch minimum`)
+        }
+        const paletteKeyshortcuts = await paletteButton.getAttribute('aria-keyshortcuts')
+        assert(paletteKeyshortcuts === 'Meta+K Control+K',
+          `${viewport.name}: the palette button advertises "${paletteKeyshortcuts}" as its shortcut`)
+        await paletteButton.click()
+        assert(await page.locator('[data-command-palette]').count() === 1,
+          `${viewport.name}: the palette button did not open the palette`)
+        await assertNoDanglingControls('palette open')
         await page.keyboard.press('Escape')
         await page.locator('[data-command-palette]').waitFor({ state: 'detached', timeout: 5000 })
+
+        // The command palette: the one chord this app claims, and the only way
+        // to reach most of these actions from the keyboard.
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+        const paletteOpen = await page.locator('[data-command-palette]').count()
+        assert(paletteOpen === 1, `${viewport.name}: Ctrl/Cmd+K did not open the command palette`)
+
+        await page.locator('[data-command-input]').fill('libr')
+        const filtered = await page.locator('[data-command-id]').allTextContents()
+        const filteredIds = await page.locator('[data-command-id]').evaluateAll(rows => rows.map(row => row.dataset.commandId))
+        assert(JSON.stringify(filteredIds) === JSON.stringify(['library', 'save-library']) && filtered.every(label => /Library/.test(label)),
+          `${viewport.name}: typing "libr" returned the wrong actions/order: ${filteredIds.join(', ')} (${filtered.join(', ')})`)
+
+        // The count is the only feedback a screen-reader user gets when the list
+        // narrows or empties; katrain's palette announces it and these did not.
+        const countText = await page.locator('[data-command-count]').textContent()
+        assert(/^2 commands$/.test((countText ?? '').trim()),
+          `${viewport.name}: the result count read "${countText}" for two matches`)
+
+        await page.keyboard.press('Enter')
+        await page.locator('.library-dialog').waitFor({ timeout: 5000 })
+        assert(await page.locator('[data-command-palette]').count() === 0,
+          `${viewport.name}: the palette stayed open after running a command`)
+        await page.keyboard.press('Escape')
+        await page.locator('.library-dialog').waitFor({ state: 'detached', timeout: 5000 })
+
+        /**
+         * And the two bars, whose only other control is a 14px strip with a 3px
+         * pill in it -- no shortcut and no menu item, so a reader who never finds
+         * the strip never learns the bars fold. Checked here rather than trusted
+         * because the value is in the outcome, not the row: collapsing the top bar
+         * is worth 70px of board on a 1440px desktop, which is the width of a
+         * whole rank.
+         *
+         * What is asserted is that the bar gives its space back, which is the
+         * thing that once went wrong here: a transform slid it out of view and
+         * left its full height reserved, so folding it bought a blank band rather
+         * than a bigger board. The board itself is only asserted not to shrink,
+         * because whether it *grows* depends on which axis binds -- 667px to
+         * 737px at 1440x900, where height binds, and 546px unchanged at the
+         * 1280x800 this runs at, where the two panels decide the width.
+         *
+         * On a phone the bars have no handle at all, so the command is disabled
+         * with its reason rather than hidden -- the same courtesy the Pro-only
+         * commands get, and the same thing asserted about them. That the search
+         * still narrows to one row there is part of the assertion: the reason is
+         * matched along with the label, so a reason carrying "top" -- "Desktop
+         * only" did -- pulls the bottom bar's row in beside it.
+         */
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+        await page.locator('[data-command-input]').fill('top bar')
+        const barRows = await page.locator('[data-command-id]').allTextContents()
+        assert(barRows.length === 1 && /top bar/i.test(barRows[0]),
+          `${viewport.name}: typing "top bar" left ${barRows.length} commands: ${barRows.join(', ')}`)
+        const barRow = page.locator('[data-command-id]').first()
+        const barDisabled = await barRow.getAttribute('aria-disabled')
+        if (viewport.name === 'desktop') {
+          assert(barDisabled !== 'true', 'desktop: the top bar command is disabled where the bar folds')
+          const boardBefore = (await page.locator('.board-surface').boundingBox()).width
+          const barBefore = (await page.locator('.top').boundingBox()).height
+          await page.keyboard.press('Enter')
+          await page.waitForFunction(() => document.querySelector('.top')?.classList.contains('hidden'),
+            null, { timeout: 5000 })
+          const barAfter = (await page.locator('.top').boundingBox()).height
+          assert(barBefore > 20 && barAfter <= 2,
+            `desktop: the folded top bar still reserves ${Math.round(barAfter)}px of the ${Math.round(barBefore)}px it had`)
+          const boardAfter = (await page.locator('.board-surface').boundingBox()).width
+          assert(boardAfter >= boardBefore,
+            `desktop: folding the top bar shrank the board to ${Math.round(boardAfter)}px, from ${Math.round(boardBefore)}px`)
+
+          // And back, by the same route: a command that cannot undo itself is a
+          // trap, and the strip that could is invisible once the bar is gone.
+          await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+          await page.locator('[data-command-input]').fill('top bar')
+          const backRows = await page.locator('[data-command-id]').allTextContents()
+          assert(backRows.length === 1 && /expand/i.test(backRows[0]),
+            `desktop: with the bar folded the command reads "${backRows.join(', ')}"`)
+          await page.keyboard.press('Enter')
+          await page.waitForFunction(() => !document.querySelector('.top')?.classList.contains('hidden'),
+            null, { timeout: 5000 })
+        } else {
+          assert(barDisabled === 'true',
+            `${viewport.name}: the top bar command is offered where the bar has no handle`)
+          assert(/wider window/i.test(barRows[0]),
+            `${viewport.name}: the disabled top bar command gives no reason: "${barRows[0]}"`)
+          await page.keyboard.press('Escape')
+          await page.locator('[data-command-palette]').waitFor({ state: 'detached', timeout: 5000 })
+        }
+
+        // Command+F must reach the browser. It used to flip the board and call
+        // preventDefault(), so Find could not be opened on this page at all.
+        const chords = await page.evaluate(() => {
+          const fire = (init) => {
+            const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+            document.body.dispatchEvent(event)
+            return event.defaultPrevented
+          }
+          return {
+            metaF: fire({ key: 'f', metaKey: true }),
+            ctrlF: fire({ key: 'f', ctrlKey: true }),
+            altLeft: fire({ key: 'ArrowLeft', altKey: true }),
+            plainLeft: fire({ key: 'ArrowLeft' }),
+          }
+        })
+        assert(!chords.metaF, `${viewport.name}: Command+F was swallowed by the app`)
+        assert(!chords.ctrlF, `${viewport.name}: Control+F was swallowed by the app`)
+        assert(!chords.altLeft, `${viewport.name}: Alt+Left was swallowed instead of going back`)
+        assert(chords.plainLeft, `${viewport.name}: the plain Left shortcut stopped working`)
+
+        await context.close()
+        console.log(`  ${viewport.name}: boot, engine handshake, layout, control names, ` +
+                    `board ${board.width}x${board.height} OK`)
       }
-
-      // Command+F must reach the browser. It used to flip the board and call
-      // preventDefault(), so Find could not be opened on this page at all.
-      const chords = await page.evaluate(() => {
-        const fire = (init) => {
-          const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
-          document.body.dispatchEvent(event)
-          return event.defaultPrevented
-        }
-        return {
-          metaF: fire({ key: 'f', metaKey: true }),
-          ctrlF: fire({ key: 'f', ctrlKey: true }),
-          altLeft: fire({ key: 'ArrowLeft', altKey: true }),
-          plainLeft: fire({ key: 'ArrowLeft' }),
-        }
-      })
-      assert(!chords.metaF, `${viewport.name}: Command+F was swallowed by the app`)
-      assert(!chords.ctrlF, `${viewport.name}: Control+F was swallowed by the app`)
-      assert(!chords.altLeft, `${viewport.name}: Alt+Left was swallowed instead of going back`)
-      assert(chords.plainLeft, `${viewport.name}: the plain Left shortcut stopped working`)
-
-      await context.close()
-      console.log(`  ${viewport.name}: boot, engine handshake, layout, control names, ` +
-                  `board ${board.width}x${board.height} OK`)
     }
 
-    await checkCommandPaletteKeyboard(browser)
-    await checkCommandCopyFailures(browser)
-    await checkCommandPaletteLayout(browser)
-    await checkPaletteReading(browser)
-    await checkDialogDownloadFailure(browser)
-    await checkSlowDialogDismissal(browser)
-    await checkTypedMoveEntry(browser)
-    await checkBishopRankEntry(browser)
-    await checkBishopEntryGuidance(browser)
-    await checkAutosaveFailure(browser)
-    await checkAnalysisRetryCommand(browser)
-    await checkEngineStartupTimeout(browser)
-    await checkLabSettingsStayInSync(browser)
-    await checkConsoleSearchOwnership(browser)
-    await checkThreatEngineWake(browser)
-    await checkThreatInterruptionRecovery(browser)
-    await checkThreatShortcutDoesNotRestart(browser)
-    await checkEngineRelease(browser)
-    await checkEngineRetry(browser)
-    await checkEngineProfileAutomaticAnalysis(browser)
-    await checkQueuedAnalysisSurvivesFallback(browser)
-    await checkConsoleSearchDeadlines(browser)
-    await checkConsoleTools(browser)
-    await checkConsoleLimitParsing(browser)
-    await checkConsoleWhitespace(browser)
-    await checkPerftStopReleasesWorker(browser)
-    await checkRawSpinOptionValues(browser)
-    await checkEngineOptionEntry(browser)
-    await checkThreadConfigurationOwnership(browser)
-    await checkConsoleDraftOwnership(browser)
-    await checkConsoleHistoryAndErrors(browser)
-    await checkConsoleOutputFollowing(browser)
-    await checkConsoleCopyOwnership(browser)
-    await checkConsoleDownload(browser)
-    await checkConsoleSelectAll(browser)
-    await checkConsoleCopyFeedback(browser)
-    await checkConsoleKeyboardHistory(browser)
-    await checkConsoleClearHistory(browser)
-    await checkNormalizedConsoleHistory(browser)
-    await checkConsoleVisibility(browser)
-    await checkConsoleLayout(browser)
-    await checkSingleThreadReviewPool(browser)
-    await checkCoachUsesPositionScore(browser)
-    await checkBoundedScoreIsIgnored(browser)
-    await checkBookMoveAnalysisActions(browser)
-    await checkCandidateSearchKeepsPositionScore(browser)
-    await checkEvaluationEngineProvenance(browser)
-    await checkPvPreviewAndCommit(browser)
-    await checkReviewActionNames(browser)
-    await checkReviewUsesSelectedEngine(browser, true)
-    await checkSavedReviewSearch(browser)
-    await checkSavedReviews(browser)
-    await checkSavedReviewDeleteFocus(browser)
-    await checkSavedReviewRenaming(browser)
-    await checkReviewBranchNames(browser)
-    await checkReviewNameFocusOwnership(browser)
-    await checkSavedReviewOpenOwnership(browser)
-    await checkSavedReviewStorage(browser)
-    await checkSavedReviewEndings(browser)
-    await checkRepetitionEndings(browser)
-    await checkRepetitionReviewCompatibility(browser)
-    await checkFinishedAutomaticAnalysis(browser)
-    await checkReviewStorageFocus(browser)
-    await checkReviewBackupExport(browser)
-    await checkReviewBackupImport(browser)
-    await checkReviewAtRequestedDepth(browser)
-    await checkPlayedMoveBecomesTheGame(browser)
-    await checkTakebackHandsTheClockBack(browser)
-    await checkTakingBackAMateUnfinishesTheGame(browser)
-    await checkAResultBelongsToItsOwnGame(browser)
-    await checkAModeSwitchDoesNotFreezeTheClock(browser)
-    await checkRecordedClocksMatchTheClock(browser)
-    await checkAReplayedMoveRecordsItsOwnClock(browser)
-    await checkStepModeDoesNotChargeTheHeldEngine(browser)
-    await checkAnEngineIsNotChargedForItsOwnBoot(browser)
-    await checkTheArrowCountSaysWhatItCanDraw(browser)
-    await checkTheOpeningFiltersReachTheRequest(browser)
-    await checkTheAdvancedLimitsReachTheEngine(browser)
-    await checkAPaletteTabCommandGoesThere(browser)
-    await checkAHintDoesNotRebuildTheThreadPool(browser)
-    await checkResettingTheWorkspaceKeepsTheTheme(browser)
-    await checkTurningSoundsOffReleasesTheAudioDevice(browser)
-    await checkASmallDeviceGetsSmallDefaults(browser)
-    await checkADialogKeepsTheKeyboard(browser)
-    await checkTheMarkupSaysWhatItShows(browser)
-    await checkAMoveCanBePlayedFromTheKeyboard(browser)
-    await checkAFinishedGameKeepsItsStoppedClock(browser)
-    await checkPausedClockNavigation(browser)
-    await checkPassAndPlayClockControls(browser)
-    await checkClockTransitionTimesSurviveQueuedWork(browser)
-    await checkRecoveryOwnershipIncludesSessionState(browser)
-    await checkImportValidation(browser)
-    await checkPgnFileReading(browser)
-    await checkPgnImportStatusIsolation(browser)
-    await checkHumanStepClockControls(browser)
-    await checkOpponentRetry(browser)
-    await checkQueuedStepWaitsForReady(browser)
-    await checkNavigationKeepsTheClockHonest(browser)
-    await checkKeepSearchingIsUnbounded(browser)
-    await checkFinishedGameReplay(browser)
-    await checkAutoplayWalksTheLine(browser)
-    await checkReplaySpeedAfterStep(browser)
-    await checkTypedMoveLands(browser)
-    await checkMoveTimesAreGraphed(browser)
-    await checkMoveListPointerActivation(browser)
-    await checkMoveListFitting(browser)
-    await checkConfirmationKeys(browser)
-    await checkResignationEndsTakeback(browser)
-    await checkQuickStartRemembersTheLastGame(browser)
-    await checkAPremoveWaitsForItsTurn(browser)
-    await checkKeyboardPremoves(browser)
-    await checkPremoveSourceVisibility(browser)
-    await checkTheThreatProbeAsksTheOtherSide(browser)
-    await checkBoardSquareSemantics(browser)
-    await checkBoardDragFocus(browser)
-    await checkABlindfoldHidesThePieces(browser)
-    await checkAHintBelongsToItsPosition(browser)
-    await checkHintShortcutDoesNotRepeat(browser)
-    await checkAHintSaysWhereToLookOnlyIfItIsDrawn(browser)
-    await checkAnImportSweepRunsToTheEnd(browser)
-    await checkBlunderIsPointedOut(browser)
-    await checkReviewReportHoldsStill(browser)
-    await checkTheReviewOfferFollowsTheGame(browser)
-    await checkImportAndReviewIsOnePress(browser)
-    await checkPinnedReviewBoardOnPhones(browser)
-    await checkCopyDiagnostics(browser)
-    await checkCoachNotes(browser)
-    await checkLichessLogin(browser)
-    await checkArchiveLinksFillTheImport(browser)
-    await checkLearnerLevelIsWeakerThanBeginner(browser)
-    await checkPracticeOwnsTheBoard(browser)
-    await checkReturnToDrill(browser)
-    await checkDrillHiddenHints(browser)
-    await checkDrillRevealAction(browser)
-    await checkDrillRestartKeepsItsLine(browser)
-    await checkDrillLeavesTheLineAlone(browser)
-    await checkADrillStaysInAnalysis(browser)
-    await checkAChordBelongsToTheBrowser(browser)
-    await checkTheEvaluationBarSurvivesTheWdlSwitch(browser)
-    await checkDrawModeEndsWithItsPurpose(browser)
-    await checkDrawingCancellation(browser)
-    await checkEverySquareAnswersAFinger(browser)
-    await checkATapSurvivesTheFingerThatMakesIt(browser)
-    await checkTheBoardIsNotADeadZone(browser)
-    await checkEveryControlIsFingerSized(browser)
-    await checkTheWinrateCardFollowsTheBoard(browser)
-    await checkGraphCoverage(browser)
-    await checkGraphPositionLabels(browser)
-    await checkObservedLayout(browser)
-    await checkNarrowDesktopLayout(browser)
-    await checkCompactToolbar(browser)
-    await checkShortDesktopWindow(browser)
-    await checkShortMobileWorkspace(browser)
-    await checkShortDesktopDialogs(browser)
-    await checkPortraitDialogReading(browser)
-    await checkCompactFooter(browser)
-    await checkOpeningIntelFocus(browser)
-    await checkReadingSpace(browser)
-    await checkOpeningLayout(browser)
-    await checkOpeningNumbersBelongToTheirPosition(browser)
-    await checkTheTablebaseAnswersForThisPosition(browser)
-    await checkRemoteAnalysisRetry(browser)
-    await checkTablebaseMoveReading(browser)
-    await checkFenCounterMeaning(browser)
-    await checkHeldToggleShortcuts(browser)
-    await checkImportedCounterMeaning(browser)
-    await checkOpeningRequestRetry(browser)
-    await checkPlayTabTitle(browser)
-    await checkWatchTabTitle(browser)
-    await checkPreviewEndingFeedback(browser)
-    await checkPreviewMaterial(browser)
-    await checkCaptureDescriptions(browser)
-    await checkDialogCloseRepeats(browser)
-    await checkDialogFocusHandoff(browser)
-    await checkPaletteDialogReturn(browser)
-    await checkSettingsGearToggle(browser)
-    await checkMoveEntryAvailability(browser)
-    await checkCommandMoveEntry(browser)
-    await checkBoardCanvas(browser)
-    await checkGraphEstimateGuide(browser)
-    await checkTheReviewCardNamesItsSet(browser)
-    await checkAFullLibraryStopsReadingTheFile(browser)
-    await checkABigFileIsDescribedNotShown(browser)
-    await checkADroppedPgnIsTaken(browser)
-    await checkBackClosesTheSheet(browser)
-    await checkThePromotionChooserCanBeHit(browser)
-    await checkPromotionShortcutScope(browser)
-    await checkANoticeIsSeenAndFits(browser)
-    await checkNothingIsDrawnBehindSomethingElse(browser)
-    await checkFocusCanBeSeen(browser)
-    await checkEveryControlAnswersToWhatItSays(browser)
-    await checkLabelsSurviveBigText(browser)
-    await checkADeadFetchButtonSaysWhy(browser)
-    await checkAnArchiveFetchBringsBackTheGames(browser)
-    await checkArchiveKeyboardFetch(browser)
-    await checkArchivePreferences(browser)
-    await checkTheHistoricalLibraryLoadsAGame(browser)
-    await checkAFailedLookupSaysSoPlainly(browser)
-    await checkTheLibrarySurvivesABackup(browser)
-    await checkLibraryBackupLimits(browser)
-    await checkLibraryBackupEnvelope(browser)
-    await checkLibraryBackupReading(browser)
-    await checkPartialLibraryBackup(browser)
-    await checkOneGestureSavesOneGame(browser)
-    await checkLibrarySavedCopyPresence(browser)
-    await checkLibraryEditing(browser)
-    await checkInternationalLibrarySearch(browser)
-    await checkLibraryBrowsing(browser)
-    await checkLibraryRowFocusOwnership(browser)
-    await checkLibraryStarredFilter(browser)
-    await checkLibraryMatchingExport(browser)
-    await checkLibraryKeyboardNavigation(browser)
-    await checkLibraryEmptyFocus(browser)
-    await checkViewportResizePreservesGesture(browser)
-    await checkLibrarySorting(browser)
-    await checkLibraryLockFallback(browser)
-    await checkImportDraftOwnership(browser)
-    await checkPositionSetupEnPassant(browser)
-    await checkPositionSetupKeyboard(browser)
-    await checkPositionSetupOrientation(browser)
-    await checkFenCopyPreservesDraft(browser)
-    await checkManualClipboardFallback(browser)
-    await checkLiveExportCopy(browser)
-    await checkPgnExportPreferences(browser)
-    await checkLiveShareFeedback(browser)
-    await checkTextCompositionKeys(browser)
-    await checkRevealTimersRespectDialogs(browser)
-    await checkRevealRetriesYieldToInteraction(browser)
-    await checkReviewPhaseAccessibility(browser)
-    await checkReviewExportRecovery(browser)
-    await checkReviewListFollowsPosition(browser)
-    await checkReviewFilterScroll(browser)
-    await checkDialogResizeFocus(browser)
-    await checkAutoSaveCursor(browser)
-    await checkPositionStudyNotes(browser)
-    await checkVariationExpansion(browser)
-    await checkDeepVariationNavigation(browser)
-    await checkAutosavePageLifecycle(browser)
-    await checkEmptyTabPreservesRecovery(browser)
-    await checkPostVariationNotes(browser)
-    await checkLibraryPgnEndings(browser)
-    await checkDatabaseGameBoundaries(browser)
-    await checkADatabaseIsAddedOnce(browser)
-    await checkAnExportedGameComesBack(browser)
-    await checkAnInterruptedGameComesBack(browser)
-    await checkFailedRecoveryExport(browser)
-    await checkASavedGameComesBack(browser)
-    await checkASharedLinkCarriesTheGame(browser)
-    await checkSharedLinkRecoveryPriority(browser)
-    await checkEmptyGameShares(browser)
-    await checkIllegalStartingPositions(browser)
-    await checkCastlingRightInputs(browser)
-    await checkUnavailableCastlingRepair(browser)
-    await checkSetupMetadataControls(browser)
-    await checkCounterRawFeedback(browser)
-    await checkRawCastlingControls(browser)
-    await checkRawEnPassantControls(browser)
-    await checkEmptyFenControls(browser)
-    await checkPgnDownloadRecovery(browser)
-    await checkRecoveryDownloadFallback(browser)
-    await checkLibraryDownloadRecovery(browser)
-    await checkEnPassantRightInputs(browser)
-    await checkSettingsSurviveAReload(browser)
-    await checkSettingsSayWhenTheyCannotBeKept(browser)
-    await checkHighContrastKeepsTheBoard(browser)
-    await checkDialogActionsStayOnScreen(browser)
-    await checkHiddenAnalysisPausesAndResumes(browser)
-    await checkAutomaticAnalysisIsReused(browser)
-    await checkOpeningTableStaysOutOfBoot(browser)
-    await checkCrossOriginIsolationIsRestored(browser)
+    // In the order they run. A bare function is named by its own name.
+    const sequence = [
+      checkStartupAtEveryViewport,
+      checkCommandPaletteKeyboard,
+      checkCommandCopyFailures,
+      checkCommandPaletteLayout,
+      checkPaletteReading,
+      checkDialogDownloadFailure,
+      checkSlowDialogDismissal,
+      checkTypedMoveEntry,
+      checkBishopRankEntry,
+      checkBishopEntryGuidance,
+      checkAutosaveFailure,
+      checkAnalysisRetryCommand,
+      checkEngineStartupTimeout,
+      checkLabSettingsStayInSync,
+      checkConsoleSearchOwnership,
+      checkThreatEngineWake,
+      checkThreatInterruptionRecovery,
+      checkThreatShortcutDoesNotRestart,
+      checkEngineRelease,
+      checkEngineRetry,
+      checkEngineProfileAutomaticAnalysis,
+      checkQueuedAnalysisSurvivesFallback,
+      checkConsoleSearchDeadlines,
+      checkConsoleTools,
+      checkConsoleLimitParsing,
+      checkConsoleWhitespace,
+      checkPerftStopReleasesWorker,
+      checkRawSpinOptionValues,
+      checkEngineOptionEntry,
+      checkThreadConfigurationOwnership,
+      checkConsoleDraftOwnership,
+      checkConsoleHistoryAndErrors,
+      checkConsoleOutputFollowing,
+      checkConsoleCopyOwnership,
+      checkConsoleDownload,
+      checkConsoleSelectAll,
+      checkConsoleCopyFeedback,
+      checkConsoleKeyboardHistory,
+      checkConsoleClearHistory,
+      checkNormalizedConsoleHistory,
+      checkConsoleVisibility,
+      checkConsoleLayout,
+      checkSingleThreadReviewPool,
+      checkCoachUsesPositionScore,
+      checkBoundedScoreIsIgnored,
+      checkBookMoveAnalysisActions,
+      checkCandidateSearchKeepsPositionScore,
+      checkEvaluationEngineProvenance,
+      checkPvPreviewAndCommit,
+      checkReviewActionNames,
+      ['checkReviewUsesSelectedEngineControls', browser => checkReviewUsesSelectedEngine(browser, true)],
+      checkSavedReviewSearch,
+      checkSavedReviews,
+      checkSavedReviewDeleteFocus,
+      checkSavedReviewRenaming,
+      checkReviewBranchNames,
+      checkReviewNameFocusOwnership,
+      checkSavedReviewOpenOwnership,
+      checkSavedReviewStorage,
+      checkSavedReviewEndings,
+      checkRepetitionEndings,
+      checkRepetitionReviewCompatibility,
+      checkFinishedAutomaticAnalysis,
+      checkReviewStorageFocus,
+      checkReviewBackupExport,
+      checkReviewBackupImport,
+      checkReviewAtRequestedDepth,
+      checkPlayedMoveBecomesTheGame,
+      checkTakebackHandsTheClockBack,
+      checkTakingBackAMateUnfinishesTheGame,
+      checkAResultBelongsToItsOwnGame,
+      checkAModeSwitchDoesNotFreezeTheClock,
+      checkRecordedClocksMatchTheClock,
+      checkAReplayedMoveRecordsItsOwnClock,
+      checkStepModeDoesNotChargeTheHeldEngine,
+      checkAnEngineIsNotChargedForItsOwnBoot,
+      checkTheArrowCountSaysWhatItCanDraw,
+      checkTheOpeningFiltersReachTheRequest,
+      checkTheAdvancedLimitsReachTheEngine,
+      checkAPaletteTabCommandGoesThere,
+      checkAHintDoesNotRebuildTheThreadPool,
+      checkResettingTheWorkspaceKeepsTheTheme,
+      checkTurningSoundsOffReleasesTheAudioDevice,
+      checkASmallDeviceGetsSmallDefaults,
+      checkADialogKeepsTheKeyboard,
+      checkTheMarkupSaysWhatItShows,
+      checkAMoveCanBePlayedFromTheKeyboard,
+      checkAFinishedGameKeepsItsStoppedClock,
+      checkPausedClockNavigation,
+      checkPassAndPlayClockControls,
+      checkClockTransitionTimesSurviveQueuedWork,
+      checkRecoveryOwnershipIncludesSessionState,
+      checkImportValidation,
+      checkPgnFileReading,
+      checkPgnImportStatusIsolation,
+      checkHumanStepClockControls,
+      checkOpponentRetry,
+      checkQueuedStepWaitsForReady,
+      checkNavigationKeepsTheClockHonest,
+      checkKeepSearchingIsUnbounded,
+      checkFinishedGameReplay,
+      checkAutoplayWalksTheLine,
+      checkReplaySpeedAfterStep,
+      checkTypedMoveLands,
+      checkMoveTimesAreGraphed,
+      checkMoveListPointerActivation,
+      checkMoveListFitting,
+      checkConfirmationKeys,
+      checkResignationEndsTakeback,
+      checkQuickStartRemembersTheLastGame,
+      checkAPremoveWaitsForItsTurn,
+      checkKeyboardPremoves,
+      checkPremoveSourceVisibility,
+      checkTheThreatProbeAsksTheOtherSide,
+      checkBoardSquareSemantics,
+      checkBoardDragFocus,
+      checkABlindfoldHidesThePieces,
+      checkAHintBelongsToItsPosition,
+      checkHintShortcutDoesNotRepeat,
+      checkAHintSaysWhereToLookOnlyIfItIsDrawn,
+      checkAnImportSweepRunsToTheEnd,
+      checkBlunderIsPointedOut,
+      checkGiftHandedBackIsPointedOut,
+      checkReviewReportHoldsStill,
+      checkTheReviewOfferFollowsTheGame,
+      checkImportAndReviewIsOnePress,
+      checkPinnedReviewBoardOnPhones,
+      checkCopyDiagnostics,
+      checkCoachNotes,
+      checkAFinishedReviewLeadsWithItsKeyMoments,
+      checkAMistakeSaysWhy,
+      checkLichessLogin,
+      checkArchiveLinksFillTheImport,
+      checkLearnerLevelIsWeakerThanBeginner,
+      checkPracticeOwnsTheBoard,
+      checkPracticeJudgesAnotherMove,
+      checkBoardDragsLeaveNoListeners,
+      checkEngineCrashMidReviewRecovers,
+      checkReturnToDrill,
+      checkDrillHiddenHints,
+      checkDrillRevealAction,
+      checkDrillRestartKeepsItsLine,
+      checkDrillLeavesTheLineAlone,
+      checkADrillStaysInAnalysis,
+      checkAChordBelongsToTheBrowser,
+      checkTheEvaluationBarSurvivesTheWdlSwitch,
+      checkDrawModeEndsWithItsPurpose,
+      checkDrawingCancellation,
+      checkEverySquareAnswersAFinger,
+      checkATapSurvivesTheFingerThatMakesIt,
+      checkTheBoardIsNotADeadZone,
+      checkEveryControlIsFingerSized,
+      checkTheWinrateCardFollowsTheBoard,
+      checkGraphCoverage,
+      checkGraphPositionLabels,
+      checkObservedLayout,
+      checkNarrowDesktopLayout,
+      checkCompactToolbar,
+      checkShortDesktopWindow,
+      checkShortMobileWorkspace,
+      checkShortDesktopDialogs,
+      checkPortraitDialogReading,
+      checkCompactFooter,
+      checkOpeningIntelFocus,
+      checkReadingSpace,
+      checkOpeningLayout,
+      checkOpeningNumbersBelongToTheirPosition,
+      checkTheTablebaseAnswersForThisPosition,
+      checkRemoteAnalysisRetry,
+      checkTablebaseMoveReading,
+      checkFenCounterMeaning,
+      checkHeldToggleShortcuts,
+      checkImportedCounterMeaning,
+      checkOpeningRequestRetry,
+      checkPlayTabTitle,
+      checkWatchTabTitle,
+      checkPreviewEndingFeedback,
+      checkPreviewMaterial,
+      checkCaptureDescriptions,
+      checkDialogCloseRepeats,
+      checkDialogFocusHandoff,
+      checkPaletteDialogReturn,
+      checkSettingsGearToggle,
+      checkMoveEntryAvailability,
+      checkCommandMoveEntry,
+      checkBoardCanvas,
+      checkGraphEstimateGuide,
+      checkTheReviewCardNamesItsSet,
+      checkAFullLibraryStopsReadingTheFile,
+      checkABigFileIsDescribedNotShown,
+      checkADroppedPgnIsTaken,
+      checkBackClosesTheSheet,
+      checkThePromotionChooserCanBeHit,
+      checkPromotionShortcutScope,
+      checkANoticeIsSeenAndFits,
+      checkNothingIsDrawnBehindSomethingElse,
+      checkFocusCanBeSeen,
+      checkEveryControlAnswersToWhatItSays,
+      checkLabelsSurviveBigText,
+      checkADeadFetchButtonSaysWhy,
+      checkAnArchiveFetchBringsBackTheGames,
+      checkArchiveKeyboardFetch,
+      checkArchivePreferences,
+      checkTheHistoricalLibraryLoadsAGame,
+      checkTheFirstScreenShowsOnlyWhatApplies,
+      checkTheEngineDownloadsBeforeItIsAskedFor,
+      checkTheAppOpensWhatIsSharedWithIt,
+      checkPieceSetsAndCapturedPieces,
+      checkTheMistakeDeck,
+      checkBackgroundReview,
+      checkInsights,
+      checkAccessibilityAudit,
+      checkAFailedLookupSaysSoPlainly,
+      checkTheLibrarySurvivesABackup,
+      checkLibraryBackupLimits,
+      checkLibraryBackupEnvelope,
+      checkLibraryBackupReading,
+      checkPartialLibraryBackup,
+      checkOneGestureSavesOneGame,
+      checkLibrarySavedCopyPresence,
+      checkLibraryEditing,
+      checkInternationalLibrarySearch,
+      checkLibraryBrowsing,
+      checkLibraryRowFocusOwnership,
+      checkLibraryStarredFilter,
+      checkLibraryMatchingExport,
+      checkLibraryKeyboardNavigation,
+      checkLibraryEmptyFocus,
+      checkViewportResizePreservesGesture,
+      checkLibrarySorting,
+      checkLibraryLockFallback,
+      checkImportDraftOwnership,
+      checkPositionSetupEnPassant,
+      checkPositionSetupKeyboard,
+      checkPositionSetupOrientation,
+      checkFenCopyPreservesDraft,
+      checkManualClipboardFallback,
+      checkLiveExportCopy,
+      checkPgnExportPreferences,
+      checkLiveShareFeedback,
+      checkTextCompositionKeys,
+      checkRevealTimersRespectDialogs,
+      checkRevealRetriesYieldToInteraction,
+      checkReviewPhaseAccessibility,
+      checkReviewExportRecovery,
+      checkReviewListFollowsPosition,
+      checkReviewFilterScroll,
+      checkDialogResizeFocus,
+      checkAutoSaveCursor,
+      checkPositionStudyNotes,
+      checkVariationExpansion,
+      checkDeepVariationNavigation,
+      checkAutosavePageLifecycle,
+      checkEmptyTabPreservesRecovery,
+      checkPostVariationNotes,
+      checkLibraryPgnEndings,
+      checkDatabaseGameBoundaries,
+      checkADatabaseIsAddedOnce,
+      checkAnExportedGameComesBack,
+      checkAnInterruptedGameComesBack,
+      checkFailedRecoveryExport,
+      checkASavedGameComesBack,
+      checkASharedLinkCarriesTheGame,
+      checkSharedLinkRecoveryPriority,
+      checkEmptyGameShares,
+      checkIllegalStartingPositions,
+      checkCastlingRightInputs,
+      checkUnavailableCastlingRepair,
+      checkSetupMetadataControls,
+      checkCounterRawFeedback,
+      checkRawCastlingControls,
+      checkRawEnPassantControls,
+      checkEmptyFenControls,
+      checkPgnDownloadRecovery,
+      checkRecoveryDownloadFallback,
+      checkLibraryDownloadRecovery,
+      checkEnPassantRightInputs,
+      checkSettingsSurviveAReload,
+      checkSettingsSayWhenTheyCannotBeKept,
+      checkHighContrastKeepsTheBoard,
+      checkDialogActionsStayOnScreen,
+      checkHiddenAnalysisPausesAndResumes,
+      checkAutomaticAnalysisIsReused,
+      checkOpeningTableStaysOutOfBoot,
+      checkCrossOriginIsolationIsRestored,
+      checkOfflineAfterOneVisitWithServerHeaders,
+      checkSafariStaysSingleThreaded,
+    ].map(entry => (Array.isArray(entry) ? entry : [entry.name, entry]))
 
-    console.log('Browser UI checks passed.')
+    const only = process.env.UI_TEST_ONLY
+    const selected = only ? selectChecks(only, focusedChecks, sequence) : shardOf(sequence, shard)
+    const failures = await runChecks(selected, session, { failFast: process.env.UI_TEST_FAIL_FAST === '1' })
+    reportChecks(selected, failures, only ? null : shard)
+    if (failures.length) {
+      const error = new Error(`${failures.length} of ${selected.length} browser checks failed`)
+      error.stack = error.message
+      throw error
+    }
+    console.log(only ? 'Focused browser UI checks passed.' : `Browser UI checks passed${shardLabel(shard)}.`)
   } finally {
-    if (browser) await browser.close().catch(() => {})
+    if (session) await session.browser.close().catch(() => {})
     // Signal the group, not just npm, so vite goes too.
     try {
       process.kill(-preview.pid, 'SIGTERM')

@@ -34,7 +34,7 @@ const GRADES: Term[] = [
 ]
 
 const NOTES: Term[] = [
-  ['Brilliant', `The engine’s own move, offering at least ${BRILLIANT_MIN_OFFER} points of material (pawn 1, knight and bishop 3, rook 5, queen 9), counted one capture deep, with the mover still at ${BRILLIANT_MIN_WIN_PERCENT_AFTER}% winning chances or better.`],
+  ['Brilliant', `The engine’s own move, newly offering at least ${BRILLIANT_MIN_OFFER} points of material (pawn 1, knight and bishop 3, rook 5, queen 9), counted one capture deep, with the mover still at ${BRILLIANT_MIN_WIN_PERCENT_AFTER}% winning chances or better after it. A piece already hanging is not offered, and a pawn that has just promoted counts as a pawn.`],
   ['Great', 'The engine’s own move straight after the opponent’s mistake or blunder.'],
   ['Miss', 'An inaccuracy or worse straight after the opponent’s mistake or blunder.'],
 ]

@@ -107,7 +107,7 @@ export async function readLichessJson(response: Response, what: string): Promise
     return await response.json()
   } catch (error) {
     if (isLichessAbortError(error)) throw error
-    throw new Error(`${what} sent something that is not a reply (HTTP ${response.status}).`)
+    throw new Error(`${what} sent something that is not a reply (HTTP ${response.status}).`, { cause: error })
   }
 }
 
@@ -199,9 +199,9 @@ export function fetchLichessResource(
       // Before the abort passthrough, and it has to be: the timeout cancels the
       // request, so what comes back is an abort. The other way round, every
       // timeout would read as the caller changing its mind.
-      if (timedOut) throw new Error(lichessTimedOutMessage(label))
+      if (timedOut) throw new Error(lichessTimedOutMessage(label), { cause: error })
       if (signal?.aborted || isLichessAbortError(error)) throw error
-      throw new Error(lichessUnreachableMessage(label))
+      throw new Error(lichessUnreachableMessage(label), { cause: error })
     } finally {
       if (timer !== undefined) clearTimeout(timer)
       signal?.removeEventListener('abort', abortFromCaller)

@@ -29,6 +29,7 @@ export type LibraryWriteResult =
 export const LIBRARY_FULL_ERROR = `The library holds ${MAX_LIBRARY_GAMES} games. Delete one before saving another.`
 export const LIBRARY_EMPTY_PGN_ERROR = 'There is nothing to save yet — play or import a game first.'
 export const LIBRARY_PGN_TOO_LONG_ERROR = 'That game is too long to save.'
+export const DECK_RESTORED_NOTE = 'The mistake deck in it was merged into yours.'
 
 /**
  * Owns the saved-games list. Deliberately thin: every decision it makes lives
@@ -118,7 +119,8 @@ export function useGameLibrary() {
 
   const clearLibrary = useCallback(() => { commit([]) }, [commit])
 
-  const exportBackup = useCallback(() => createLibraryBackupParts(gamesRef.current), [])
+  /** The library's backup files, carrying the mistake deck when one is given. */
+  const exportBackup = useCallback((deck?: unknown) => createLibraryBackupParts(gamesRef.current, deck), [])
 
   /** The same games as a PGN database, which every other chess program reads. */
   const exportPgn = useCallback(() => createLibraryPgn(gamesRef.current), [])
@@ -182,11 +184,19 @@ export function useGameLibrary() {
     return { ok: true, note: libraryImportNote({ added: additions.length, unreadable, omitted, variants }) ?? undefined }
   }, [commit])
 
-  const importBackup = useCallback((json: string): LibraryWriteResult => {
+  /**
+   * Restore a backup file. A mistake deck in it goes to `restoreDeck`, which
+   * merges it in the background; the result says it was handed over, so a
+   * file whose games are all here already still counts as restoring something.
+   */
+  const importBackup = useCallback((json: string, restoreDeck?: (deck: unknown) => void): LibraryWriteResult => {
     const backup = readLibraryBackup(json, Date.now())
     if (!backup.ok) return backup
     const restored = backup.games
+    const deckRestored = backup.deck !== undefined && restoreDeck !== undefined
+    if (deckRestored) restoreDeck(backup.deck)
     if (!restored.length) {
+      if (deckRestored) return { ok: true, note: DECK_RESTORED_NOTE }
       return {
         ok: false,
         error: 'This library backup contains no saved games.',
@@ -198,16 +208,15 @@ export function useGameLibrary() {
     const merge = mergeLibraryBackup(gamesRef.current, restored)
     const note = backupMergeNote(merge, backup.skippedEntries)
     if (!merge.added) {
-      if (backup.skippedEntries > 0 && note) return { ok: false, error: note }
-      return {
-        ok: false,
-        error: merge.omitted > 0
+      const error = backup.skippedEntries > 0 && note ? note
+        : merge.omitted > 0
           ? `The library is full at ${MAX_LIBRARY_GAMES} games, so none of that backup could be added.`
-          : 'Every game in that backup is already in the library.',
-      }
+          : 'Every game in that backup is already in the library.'
+      return deckRestored ? { ok: true, note: `${error} ${DECK_RESTORED_NOTE}` } : { ok: false, error }
     }
 
     commit(merge.games)
+    if (deckRestored) return { ok: true, note: note ? `${note} ${DECK_RESTORED_NOTE}` : `Backup imported. ${DECK_RESTORED_NOTE}` }
     return note ? { ok: true, note } : { ok: true }
   }, [commit])
 

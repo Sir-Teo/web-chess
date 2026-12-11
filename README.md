@@ -13,6 +13,8 @@ Live at <https://teozeng.dev/web-chess/>.
   either colour, with clocks, premoves, hints and take-backs.
 - Pass-and-play and engine-vs-engine modes.
 - A Coach warns after a blunder while it can still be taken back.
+- The material count beside the board, with the captures that have not
+  been traded back drawn as pieces.
 
 **Analyze**
 - Cloud evaluation first, then the local engine: MultiPV lines, WDL, threats,
@@ -28,20 +30,36 @@ Live at <https://teozeng.dev/web-chess/>.
   Coach view adds Brilliant, Great and Miss; Pro view shows the depths, nodes
   and network each review reached.
 - Saved reviews you can reopen, compare and export.
+- Your recent games, reviewed in the background: give a Lichess or Chess.com
+  username (or paste a PGN database) and up to 50 games are reviewed one
+  after another while you play, saved as reviews, with your costly moves
+  added to the mistake deck. The list carries on after the tab is closed and
+  opened again, and only one tab works on it at a time.
+- Insights from your games: across your saved reviews, which phase costs
+  you most, how each opening goes for you, the positions you have gone wrong
+  in more than once (pictured), and whether running short of time is behind
+  your costly moves. Every line opens that game at that position.
 
 **Practice**
-- Drill a line from memory, and replay your own critical moments.
+- Drill a line from memory, and replay your own critical moments. Any move
+  the review would grade Excellent counts, not only the engine's.
+- A mistake deck: every review adds your own mistakes, blunders and missed
+  chances, and asks them again on a spaced-repetition schedule (FSRS), a few
+  new ones a day. The Start card says when some are due.
 
 **Library and sharing**
 - Import PGN or FEN, a whole database, or recent games by Lichess or
   Chess.com username (`#lichess=NAME`, `#chesscom=NAME`).
-- A saved-game library in IndexedDB with backup and PGN export.
+- A saved-game library in IndexedDB with backup and PGN export; the backup
+  carries the mistake deck too.
 - Share links for a position or a whole game.
+- Installed, it opens Lichess game links, PGN and FEN shared from other
+  apps, and `.pgn` files, and shares a review or a picture of the position.
 
 **Everywhere**
 - Keyboard play and navigation, a command palette, light and dark themes,
-  board themes, blindfold mode, and layouts tested from 320 px phones to
-  desktops at 200% text.
+  board themes, three piece sets, blindfold mode, and layouts tested from
+  320 px phones to desktops at 200% text.
 - Installable, and offline once loaded.
 
 ## Develop
@@ -58,9 +76,14 @@ npm run dev
 | `npm run test:ui:browser` | Build, serve and drive Chromium through every workflow, with a simulated engine |
 | `npm run sync:stockfish` | Copy the installed `stockfish` package's lite builds into `public/engine` |
 
-Run part of the browser suite with `UI_TEST_ONLY=name,name`; the names are the
-keys of `focusedChecks` in `scripts/test-ui-browser.cjs`. Install its browser
-once with `npm run test:ui:install`.
+The browser suite runs every check and lists the failures together at the end.
+`UI_TEST_ONLY=name,name` runs named checks: a key of `focusedChecks` in
+`scripts/test-ui-browser.cjs`, or a check's function name.
+`UI_TEST_ONLY=accessibility` runs axe (WCAG 2.2 A and AA) on the main screens
+and dialogs, at a desktop and a phone size.
+`UI_TEST_SHARD=2/4` runs a quarter of them, as CI does, and
+`UI_TEST_FAIL_FAST=1` stops at the first failure. Install its browser once with
+`npm run test:ui:install`.
 
 With a dev server on port 4324 (`npm run dev -- --host 127.0.0.1 --port 4324`):
 
@@ -82,9 +105,12 @@ token lives in memory for the session. A personal token also works.
 
 ## Deploy
 
-Every push to `main` builds and deploys to GitHub Pages. CI runs `verify` and
-the browser suite on pull requests and on `main`; it reports but does not
-block deploys.
+Every push to `main` runs `npm run verify` and deploys the build that passed
+to GitHub Pages; a failing `verify` deploys nothing. After the deploy, and once
+a day, `scripts/check-live-site.ts` checks that the live site serves that
+commit's build whole: the page, every file it lists, the engine and the
+service worker. Pull requests run `verify` and the dependency audit, and the
+browser suite in four shards plus the real engine in Chromium and WebKit.
 
 ## Docs
 

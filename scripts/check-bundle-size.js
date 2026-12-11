@@ -12,11 +12,22 @@ import { gzipSync } from 'node:zlib'
 
 const KB = 1024
 const BUDGETS = {
-  // The app's own entry chunk, gzip.
-  entryJsGzip: 150 * KB,
+  // The app's own startup chunk, gzip: every app module the entry imports
+  // statically, which vite.config.ts gathers into one chunk (`app`) so that
+  // code shared with lazy chunks is not scattered over small files. The
+  // entry itself is only the modulepreload polyfill and an import of it.
+  // Nearly all of the next figure now, so it shares that budget.
+  entryJsGzip: 130 * KB,
+  // The app's own JavaScript that loads before React mounts: the entry and
+  // every chunk it preloads, less the library chunks (react, chess) and
+  // Rolldown's runtime. Chunking cannot flatter this one. 126.4 KB once the
+  // Analyze tab and the Settings controls load on demand as well as the
+  // Review and Engine Lab tabs and the graphs; the milestone target is 120 KB,
+  // so this budget sits closer than 10% above, to keep what was won.
+  appStartupJsGzip: 130 * KB,
   // Everything index.html makes the browser fetch before React can mount:
-  // entry, modulepreloads and stylesheet, gzip.
-  criticalPathGzip: 290 * KB,
+  // entry, modulepreloads and stylesheet, gzip (243.5 KB).
+  criticalPathGzip: 268 * KB,
   // Any single self-hosted engine binary, raw. The Stockfish 19 lite builds
   // are 1.7-1.8 MB (18's were 7.1-7.3 MB); the full builds (~100 MB) load from
   // a CDN and must never be copied into public/.
@@ -45,7 +56,12 @@ const check = (name, actual, budget) => {
   rows.push({ name, actual, budget, ok: actual <= budget })
 }
 
-check(`entry ${entry.split('/').pop()} (gzip)`, gzip(entry), BUDGETS.entryJsGzip)
+// The app chunk where vite.config.ts makes one; the entry itself otherwise.
+const appChunk = critical.find(url => /\/assets\/app-[\w-]+\.js$/.test(url)) ?? entry
+check(`app chunk ${appChunk.split('/').pop()} (gzip)`, gzip(appChunk), BUDGETS.entryJsGzip)
+const libraryChunk = url => /\/assets\/(?:react|chess|rolldown-runtime)-[\w-]+\.js$/.test(url)
+const appStartup = critical.filter(url => url.endsWith('.js') && !libraryChunk(url))
+check(`app JS at startup, ${appStartup.length} files (gzip)`, appStartup.reduce((sum, url) => sum + gzip(url), 0), BUDGETS.appStartupJsGzip)
 check(`critical path, ${critical.length} files (gzip)`, critical.reduce((sum, url) => sum + gzip(url), 0), BUDGETS.criticalPathGzip)
 
 const engineDir = join(dist, 'engine')

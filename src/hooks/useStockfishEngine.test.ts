@@ -249,6 +249,14 @@ describe('Engine profile message', () => {
     })).toContain('needs cross-origin isolation')
   })
 
+  // Isolated or not, Safari is refused the threaded build, and "needs
+  // cross-origin isolation" would send its reader looking for a fix that
+  // does not exist.
+  it('says why Safari runs single-threaded instead of blaming isolation', () => {
+    const message = profileRuntimeMessage('lite-multi-local', profileById('lite-single-local'), { ...capable, appleWebKit: true })
+    expect(message).toBe('Multi-threaded engines are off in Safari and on iPhone and iPad, where they crash. Running Lite Single (Local) instead.')
+  })
+
   /**
    * A boot failure is the only thing that knows why the engine was replaced,
    * and the replacement's own boot writes this message. Without the reason

@@ -36,7 +36,7 @@ describe('complete review backups', () => {
   })
 
   it('bounds a whole archive and checks the export timestamp', () => {
-    expect(() => createReviewBackup(Array.from({ length: MAX_SAVED_REVIEWS + 1 }, () => fixture()))).toThrow('up to 50')
+    expect(() => createReviewBackup(Array.from({ length: MAX_SAVED_REVIEWS + 1 }, () => fixture()))).toThrow(`up to ${MAX_SAVED_REVIEWS}`)
     expect(() => createReviewBackup([], NaN)).toThrow('date')
     expect(JSON.parse(createReviewBackup([], 0).text).reviews).toEqual([])
   })
@@ -51,7 +51,7 @@ describe('complete review backups', () => {
     for (const text of ['{', 'null', '[]', '1. e4 *', JSON.stringify({ ...envelope, format: 'game-library' }),
       JSON.stringify({ ...envelope, version: 2 }), JSON.stringify({ ...envelope, exportedAt: null }),
       JSON.stringify({ ...envelope, reviews: {} }), JSON.stringify({ ...envelope, reviews: [fixture(), { ...fixture('second'), pgn: '1. Qz9 *' }] }),
-      JSON.stringify({ ...envelope, reviews: Array.from({ length: 51 }, () => fixture()) })]) {
+      JSON.stringify({ ...envelope, reviews: Array.from({ length: MAX_SAVED_REVIEWS + 1 }, () => fixture()) })]) {
       expect(() => parseReviewBackup(text)).toThrow()
     }
   })
@@ -102,11 +102,11 @@ describe('adding review backups without overwriting saved work', () => {
     const plan = planReviewImport([damaged], [saved], () => 'recovered')
     expect(plan.added[0].id).toBe('recovered')
     expect(plan.skipped).toBe(0)
-    expect(() => planReviewImport(Array.from({ length: 50 }, () => damaged), [saved])).toThrow('only 0 remain')
+    expect(() => planReviewImport(Array.from({ length: MAX_SAVED_REVIEWS }, () => damaged), [saved])).toThrow('only 0 remain')
   })
 
   it('refuses the entire addition when only some new runs fit, while permitting duplicates at capacity', () => {
-    const existing = Array.from({ length: 49 }, (_, i) => fixture('old-' + i))
+    const existing = Array.from({ length: MAX_SAVED_REVIEWS - 1 }, (_, i) => fixture('old-' + i))
     const one = { ...fixture('one'), title: 'One' }
     const two = { ...fixture('two'), title: 'Two' }
     const before = JSON.stringify(existing)

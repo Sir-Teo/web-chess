@@ -739,7 +739,7 @@ function reorderPgnMovetextAnnotations(pgnText: string): string {
         let nagGap = ' '
         let commentOpen = open
         let commentClose = close
-        let runEnd = close + 1
+        let runEnd: number
         for (;;) {
             comments.push(pgnText.slice(commentOpen + 1, commentClose))
             runEnd = commentClose + 1

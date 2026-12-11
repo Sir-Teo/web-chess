@@ -4,6 +4,8 @@ import type { GameNode } from '../hooks/useGameTree'
 import { createReviewSession, recordReviewResult, snapshotReviewSession } from './reviewSession'
 import { createSavedReview, filterSavedReviewSummaries, readSavedReview, restoreSavedReview, reviewLineKey, savedReviewSummary } from './savedReviews'
 import { createReviewBackup, parseReviewBackup, planReviewImport } from './reviewBackup'
+import { REVIEW_REGIME } from './reviewPool'
+import { SNAPSHOT_LINE_PLIES } from './analysis'
 
 function fixture(moves = ['Nf3', 'Nf6', 'g3'], rootFen?: string, depth = 16) {
   const game = new Chess(rootFen)
@@ -15,7 +17,11 @@ function fixture(moves = ['Nf3', 'Nf6', 'g3'], rootFen?: string, depth = 16) {
   }
   const settings = { engine: { profile: 'lite-single-local', name: 'Stockfish 18 Lite', version: '18.0.7' }, depth, hashMb: 64, showWdl: true }
   const session = createReviewSession(line, line[0].fen, settings, new Map(), null, 10)
-  for (const node of line) recordReviewResult(session, node.fen, { cp: -15, depth, engine: settings.engine, wdl: { w: 100, d: 850, l: 50 }, nodes: 1000 })
+  for (const node of line) {
+    recordReviewResult(session, node.fen, {
+      cp: -15, depth, engine: settings.engine, wdl: { w: 100, d: 850, l: 50 }, nodes: 1000, reviewRegime: REVIEW_REGIME,
+    })
+  }
   const report = snapshotReviewSession(session, 20)
   const saved = createSavedReview(line, report, { White: 'A', Black: 'B' }, [], 'saved-one')
   return { line, report, saved }
@@ -61,6 +67,24 @@ describe('portable, isolated saved reviews', () => {
     restored.evaluations.delete(line[0].fen)
     expect(reopened.evaluations).toHaveLength(4)
     expect(report.evaluations.size).toBe(4)
+  })
+
+  it('keeps the line a why-line cites, and refuses one this app could not have written', () => {
+    const { saved } = fixture()
+    const withLine = (line: unknown) => ({
+      ...saved,
+      evaluations: saved.evaluations.map(([fen, reading], index) => [fen, index === 0
+        ? { ...reading, bestMove: 'g1f3', line }
+        : reading]),
+    })
+    const kept = readSavedReview(JSON.parse(JSON.stringify(withLine(['g1f3', 'g8f6', 'g2g3']))))
+    expect(kept?.evaluations[0]?.[1]).toMatchObject({ bestMove: 'g1f3', line: ['g1f3', 'g8f6', 'g2g3'] })
+    // Not starting with the best move, not UCI, empty, or longer than a reading keeps.
+    for (const line of [['e2e4', 'e7e5'], ['g1f3', 'Nf6'], [], Array(SNAPSHOT_LINE_PLIES + 1).fill('g1f3'), 'g1f3']) {
+      expect(readSavedReview(JSON.parse(JSON.stringify(withLine(line))))).toBeNull()
+    }
+    // A reading saved before lines were kept still opens, citing less.
+    expect(readSavedReview(JSON.parse(JSON.stringify(saved)))?.evaluations[0]?.[1].line).toBeUndefined()
   })
 
   it('round-trips a completed depth-6 report without discarding its readings', () => {
@@ -124,6 +148,16 @@ describe('portable, isolated saved reviews', () => {
     const resumed = createReviewSession(line, line[0].fen, saved.settings, new Map(), restoreSavedReview(partial, line), 40)
     expect(resumed).toMatchObject({ total: 8, reused: 8, queue: [] })
     expect(snapshotReviewSession(resumed, 50).complete).toBe(true)
+    // A review saved before reviews were reproducible still opens, with its
+    // grades, but a new pass searches its positions again rather than mixing
+    // readings made two ways.
+    const unmarked = { ...saved, id: 'before-r1', evaluations: saved.evaluations.map(([fen, reading]) => [fen, { ...reading, reviewRegime: undefined }] as typeof saved.evaluations[number]) }
+    const reopenedUnmarked = readSavedReview(JSON.parse(JSON.stringify(unmarked)))!
+    expect(reopenedUnmarked).toEqual(unmarked)
+    expect(restoreSavedReview(reopenedUnmarked, line)).toMatchObject({ complete: true })
+    expect(createReviewSession(line, line[0].fen, saved.settings, new Map(), restoreSavedReview(reopenedUnmarked, line), 60))
+      .toMatchObject({ total: 8, reused: 0 })
+    expect(readSavedReview({ ...saved, evaluations: [[saved.evaluations[0][0], { ...saved.evaluations[0][1], reviewRegime: 0 }], ...saved.evaluations.slice(1)] })).toBeNull()
     expect(readSavedReview({ ...legacy, evaluations: [...saved.evaluations, [finalFen, { ...legacy.evaluations.at(-1)![1], depth: 1 }]] })).toBeNull()
     expect(readSavedReview({ ...saved, total: 9, complete: false })).not.toBeNull()
     expect(readSavedReview({ ...saved, total: 7 })).toBeNull()
