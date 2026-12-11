@@ -136,6 +136,11 @@ const TOUCH_TARGET_SLACK_PX = 0.25
 const meetsTouchTarget = value => value >= TOUCH_TARGET_PX - TOUCH_TARGET_SLACK_PX
 
 const BROWSER_NAME = process.env.UI_TEST_BROWSER || 'chromium'
+/**
+ * A browser binary to drive instead of the one `playwright install` fetched,
+ * for a machine that already has a matching build. Unset: Playwright's own.
+ */
+const EXECUTABLE_PATH = process.env.UI_TEST_EXECUTABLE_PATH || undefined
 
 /**
  * Raw touch input is a Chromium-only capability here.
@@ -16133,7 +16138,7 @@ async function checkNativeBrowserZoom() {
   let context
   try {
     context = await chromium.launchPersistentContext(path.join(temporary, 'profile'), {
-      channel: 'chromium', headless: true, viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce',
+      channel: EXECUTABLE_PATH ? undefined : 'chromium', executablePath: EXECUTABLE_PATH, headless: true, viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce',
       args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
     })
     const worker = context.serviceWorkers().find(item => item.url().startsWith('chrome-extension://'))
@@ -23449,6 +23454,19 @@ async function checkCrossOriginIsolationIsRestored(browser) {
     // doing, and the half that is easy to get wrong: a response served from
     // the cache has to carry the isolation headers too, or the first offline
     // load quietly drops to one engine thread.
+    //
+    // First, a Lichess login's callback page, a navigation in the worker's
+    // scope. It used to be cached under the app shell's key, so the next
+    // offline launch showed "Login cancelled. You can close this window."
+    const callback = await context.newPage()
+    await callback.goto(`${bare}lichess-callback.html?error=access_denied&state=suite`, { waitUntil: 'load' })
+    await callback.close()
+    await waitForAsyncCondition(page, async () => {
+      const list = await (await fetch('build-files.json', { cache: 'no-store' })).json()
+      const cache = await caches.open('web-chess-v1:runtime')
+      for (const file of list.files) if (!(await cache.match(new URL(file, location.href).href, { ignoreVary: true }))) return false
+      return true
+    }, null, { timeout: 15000, message: 'the worker did not store every file of the deployed build' })
     await context.setOffline(true)
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
@@ -23457,20 +23475,78 @@ async function checkCrossOriginIsolationIsRestored(browser) {
         isolated: self.crossOriginIsolated === true,
         sharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined',
         title: document.title,
+        callbackShown: /You can close this window/.test(document.body.innerText),
       }))
 
+      assert(!offline.callbackShown, 'the offline app shell was replaced by the Lichess callback page')
       assert(offline.rendered, 'the app did not render from the cache with the network down')
       assert(offline.title.length > 0, 'the offline document has no title, so the shell is not the app')
       assert(offline.isolated,
         'the offline page is not cross-origin isolated: a cached response lost the headers')
       assert(offline.sharedArrayBuffer, 'SharedArrayBuffer is missing on the offline load')
-      console.log('  offline: app rendered from cache, still isolated')
+      await expectLazyDialogsOffline(page)
+      console.log('  offline: app rendered from cache, still isolated; dialogs never opened online still open')
     } finally {
       await context.setOffline(false)
     }
   } finally {
     await context.close()
     await new Promise(resolve => server.close(resolve))
+  }
+}
+
+/**
+ * Opens each lazily loaded dialog in turn and closes it again. Offline, these
+ * load only if the service worker stored the whole build: before it did, a
+ * dialog the reader had not opened online answered "That dialog could not be
+ * loaded" with no way back short of going online.
+ */
+async function expectLazyDialogsOffline(page) {
+  for (const [button, label] of [
+    [/^Analyze a game$/, 'PGN import'],
+    [/^Open saved games library$/, 'Library'],
+    [/^Choose settings$/, 'New game settings'],
+  ]) {
+    await page.getByRole('button', { name: button }).first().click()
+    const dialog = page.locator('[role=dialog]').first()
+    await dialog.waitFor({ state: 'visible', timeout: 10000 }).catch(() => fail(`offline, the ${label} dialog did not open`))
+    assert(!(await page.getByText('That dialog could not be loaded').count()), `offline, the ${label} dialog failed to load`)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden', timeout: 5000 })
+  }
+}
+
+/**
+ * A host that sends COOP/COEP itself (here `vite preview`) never reloads the
+ * page into the worker, so nothing the first visit loads passes through it.
+ * The worker has to store the build on its own, or offline mode only begins on
+ * the second visit.
+ */
+async function checkOfflineAfterOneVisitWithServerHeaders(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const page = await context.newPage()
+  try {
+    let loads = 0
+    page.on('load', () => { loads += 1 })
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => self.crossOriginIsolated === true && navigator.serviceWorker.controller !== null, null, { timeout: 30000 })
+    assert(loads === 1, `a host that sends the headers reloaded the page ${loads - 1} time(s)`)
+    await waitForAsyncCondition(page, async () => {
+      const list = await (await fetch('build-files.json', { cache: 'no-store' })).json()
+      const cache = await caches.open('web-chess-v1:runtime')
+      if (!(await cache.match(new URL('index.html', location.href).href, { ignoreVary: true }))) return false
+      for (const file of list.files) if (!(await cache.match(new URL(file, location.href).href, { ignoreVary: true }))) return false
+      return true
+    }, null, { timeout: 20000, message: 'after one visit the worker had not stored the build' })
+    await context.setOffline(true)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('.board-area', { timeout: 10000 }).catch(() => fail('offline after one visit, the app did not render'))
+    assert(await page.evaluate(() => self.crossOriginIsolated === true), 'offline after one visit, the app lost isolation')
+    await expectLazyDialogsOffline(page)
+    console.log('  offline after one visit to a host with headers: app, isolation and every dialog')
+  } finally {
+    await context.setOffline(false).catch(() => {})
+    await context.close()
   }
 }
 
@@ -24326,7 +24402,7 @@ async function main() {
   let browser
   try {
     await waitForHttp(BASE, 30000)
-    browser = await browserType.launch()
+    browser = await browserType.launch({ executablePath: EXECUTABLE_PATH })
     /*
      * Give the other engines longer than Playwright's 30s default.
      *
@@ -24391,6 +24467,7 @@ async function main() {
       'big-text': checkLabelsSurviveBigText,
       targets: checkEveryControlIsFingerSized,
       offline: checkCrossOriginIsolationIsRestored,
+      'offline-first-visit': checkOfflineAfterOneVisitWithServerHeaders,
       'dialog-download': checkDialogDownloadFailure,
       'slow-dialog': checkSlowDialogDismissal,
       'candidate-score': checkCandidateSearchKeepsPositionScore,
@@ -25517,6 +25594,7 @@ async function main() {
     await checkAutomaticAnalysisIsReused(browser)
     await checkOpeningTableStaysOutOfBoot(browser)
     await checkCrossOriginIsolationIsRestored(browser)
+    await checkOfflineAfterOneVisitWithServerHeaders(browser)
 
     console.log('Browser UI checks passed.')
   } finally {

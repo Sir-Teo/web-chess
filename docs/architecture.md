@@ -66,10 +66,18 @@ shared backoff after a 429. Tokens are kept for the session only.
 
 GitHub Pages cannot send COOP/COEP, so `public/sw.js` adds them to every
 response it serves, and `index.html` reloads once, when the worker takes
-control, to become isolated. The worker also caches what it serves for offline
-use. The build writes `build-files.json`; on each navigation the worker keeps
-the current and previous builds' chunks and deletes the rest. Engine files are
-named by Stockfish major version, and storing one version evicts the others.
+control, to become isolated. The headers are applied as a response leaves the
+worker, including one served from the cache.
+
+For offline use the build writes `build-files.json`. After activating, and on
+each navigation to the app, the worker stores whichever of those files it lacks
+(so a dialog never opened online still opens offline, and a host that sends the
+headers itself, where the page never reloads, still gets a cache), keeps the
+current and previous builds' chunks and deletes the rest. Only the app's own
+document (the scope root or `index.html`) is stored as the shell; other pages in
+scope, such as `lichess-callback.html`, go to the network. Lookups ignore
+`Vary`. Engine files are named by Stockfish major version, and storing one
+version evicts the others.
 
 ## Invariants
 

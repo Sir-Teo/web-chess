@@ -7,8 +7,11 @@
  * worker at this scope would replace this one and drop isolation. Cached
  * responses must carry the headers too, so the augmented response is cached.
  *
- * Content-hashed scripts and styles come from cache when present. Documents
- * and engine files go to the network first and fall back to the cache. The
+ * Every file of the deployed build is cached as soon as the worker learns of
+ * it, at install and after each deploy, so a dialog never opened online still
+ * opens offline. Content-hashed scripts and styles come from cache when
+ * present. The app's document and engine files go to the network first and
+ * fall back to the cache. The
  * fallback also fires on a timeout, because a hanging network never rejects:
  * a cached request races the network against {@link NETWORK_TIMEOUT_MS}, and
  * the fetch keeps running to refresh the cache for next time.
@@ -44,7 +47,11 @@ function currentTimeoutMs() {
 const TIMED_OUT = Symbol('timed out');
 const NETWORK_FAILED = Symbol('network failed');
 
-/** The document to fall back to when a navigation cannot reach the network. */
+/**
+ * The document to fall back to when a navigation to the app cannot reach the
+ * network. Only the app's own document is stored under it: see
+ * {@link isAppNavigation}.
+ */
 const APP_SHELL_URL = './index.html';
 /**
  * Every file under assets/ in the deployed build, written by vite.config.ts.
@@ -52,6 +59,15 @@ const APP_SHELL_URL = './index.html';
  * before a deploy can still load its lazy dialogs, and drops older ones.
  */
 const BUILD_FILES_URL = './build-files.json';
+/**
+ * Every lookup ignores `Vary`. This worker caches only same-origin files whose
+ * content does not depend on request headers, and a host may still send
+ * `Vary: Origin` (as `vite preview` does): the page asks for module scripts in
+ * CORS mode, with an `Origin` header the worker's own fetches lack, so an
+ * entry stored by one would never match a request from the other and an
+ * offline load would find nothing.
+ */
+const MATCH_OPTIONS = { ignoreVary: true };
 /** A cache entry, not a real file: the chunk lists of the last two builds seen. */
 const BUILDS_RECORD_URL = './__web-chess-sw-builds.json';
 
@@ -59,15 +75,21 @@ let coepCredentialless = false;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.add(APP_SHELL_URL))
+    cacheAppShell()
       // A first install with no network must not fail the whole worker; the
       // shell is filled in by the first successful navigation instead.
       .catch(() => undefined)
       .then(() => self.skipWaiting())
   );
 });
+
+/** The app's document, stored with the isolation headers like everything else. */
+async function cacheAppShell() {
+  const response = await fetch(scopeUrl(APP_SHELL_URL), { cache: 'no-cache' });
+  if (!isStorableResponse(response)) return;
+  const cache = await caches.open(CACHE_NAME);
+  await cache.put(scopeUrl(APP_SHELL_URL), withIsolationHeaders(response));
+}
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -80,6 +102,13 @@ self.addEventListener('activate', (event) => {
           .map((key) => caches.delete(key))
       ))
       .then(() => self.clients.claim())
+      // After claiming, not before: the page takes control (and, without
+      // server headers, reloads to become isolated) at once, while the rest of
+      // the build downloads behind it. On a host that sends COOP/COEP itself
+      // the page never reloads, so nothing it loaded passed through this
+      // worker; without this the first visit would leave nothing to work
+      // offline with.
+      .then(() => syncBuildAssets())
   );
 });
 
@@ -141,10 +170,19 @@ function buildFileUrls(list) {
 }
 
 /**
- * Drop cached chunks that belong to neither the deployed build nor the one
+ * Bring the cache in line with the deployed build: store whichever of its
+ * files are missing, and drop chunks that belong to neither it nor the build
  * before it. Any failure leaves the cache as it was.
  */
-async function pruneOldBuildAssets() {
+let syncInFlight = null;
+
+function syncBuildAssets() {
+  // Activation and the first navigation both ask; one pass serves both.
+  if (!syncInFlight) syncInFlight = syncBuildAssetsOnce().finally(() => { syncInFlight = null; });
+  return syncInFlight;
+}
+
+async function syncBuildAssetsOnce() {
   try {
     // Revalidated rather than taken from the HTTP cache: a list older than
     // the document just stored would name the previous build as current and
@@ -168,6 +206,8 @@ async function pruneOldBuildAssets() {
     }
     // previous is null until a deploy has been seen: the first record cannot
     // tell the chunks an open tab still needs from dead ones, so eviction waits.
+    await fillMissing(cache, current);
+
     const previous = sameBuild ? known.previous : known && known.current;
     if (!Array.isArray(previous)) return;
 
@@ -180,6 +220,36 @@ async function pruneOldBuildAssets() {
   } catch {
     // Pruning is housekeeping; it must never break a page load.
   }
+}
+
+/**
+ * Fetch and store every listed file the cache does not hold yet. A file the
+ * server no longer has, or a dropped connection, is skipped: the page caches
+ * what it loads on its own as well.
+ */
+async function fillMissing(cache, urls) {
+  for (const url of urls) {
+    try {
+      if (await cache.match(url, MATCH_OPTIONS)) continue;
+      const response = await fetch(url);
+      if (isStorableResponse(response)) await cache.put(url, withIsolationHeaders(response));
+    } catch {
+      // Offline or gone; runtime caching fills it in later.
+    }
+  }
+}
+
+/**
+ * Whether a navigation is to the app itself: the scope root or index.html,
+ * whatever its query or hash (a FEN or a shared game rides in those). Other
+ * pages in scope, such as the Lichess login callback, go to the network and
+ * are never cached: storing one under the shell key replaced the offline app
+ * with "Login cancelled. You can close this window."
+ */
+function isAppNavigation(request, url) {
+  if (request.mode !== 'navigate') return false;
+  const scope = new URL(self.registration.scope).pathname;
+  return url.pathname === scope || url.pathname === new URL(APP_SHELL_URL, self.registration.scope).pathname;
 }
 
 /**
@@ -212,13 +282,14 @@ async function respond(event) {
     ? new Request(request, { credentials: 'omit' })
     : request;
 
-  const cacheable = isCacheable(request, url);
-  // Every navigation shares one cache entry: the URL carries a FEN or a game in
-  // its hash and query, and caching each of those separately would fill the
-  // cache with copies of one document.
-  const cacheKey = request.mode === 'navigate' ? APP_SHELL_URL : request;
+  const appNavigation = isAppNavigation(request, url);
+  const cacheable = isCacheable(request, url) && (request.mode !== 'navigate' || appNavigation);
+  // Every navigation to the app shares one cache entry: the URL carries a FEN
+  // or a game in its hash and query, and caching each of those separately
+  // would fill the cache with copies of one document.
+  const cacheKey = appNavigation ? APP_SHELL_URL : request;
   const cachedResponse = cacheable
-    ? caches.open(CACHE_NAME).then((cache) => cache.match(cacheKey)).catch(() => undefined)
+    ? caches.open(CACHE_NAME).then((cache) => cache.match(cacheKey, MATCH_OPTIONS)).catch(() => undefined)
     : Promise.resolve(undefined);
 
   // Only these filenames encode their content. A cached chunk stays available
@@ -240,7 +311,7 @@ async function respond(event) {
           .open(CACHE_NAME)
           .then((cache) => cache.put(cacheKey, copy))
           .then(() => {
-            if (request.mode === 'navigate') return pruneOldBuildAssets();
+            if (appNavigation) return syncBuildAssets();
             return pruneOtherEngineVersions(request.url);
           })
           // Quota is the realistic failure here, and a cache miss later is a
@@ -271,11 +342,14 @@ async function respond(event) {
   const winner = await Promise.race([fromNetwork.catch(() => NETWORK_FAILED), deadline]);
   clearTimeout(timer);
 
+  // The headers are applied as the response leaves, not trusted from storage:
+  // an entry stored before this worker learned the page's COEP mode, or by an
+  // older version of it, must not take isolation away from an offline load.
   if (winner === TIMED_OUT) {
     lastNetworkTimeoutAt = Date.now();
-    return cached;
+    return withIsolationHeaders(cached);
   }
-  if (winner === NETWORK_FAILED) return cached;
+  if (winner === NETWORK_FAILED) return withIsolationHeaders(cached);
 
   // fetch resolves normally for a 5xx response. A temporary host failure must
   // not replace a working cached app with its error page. Cache misses still
