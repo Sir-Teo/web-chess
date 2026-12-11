@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  canRunThreads,
   detectEngineCapabilities,
   profileById,
   recommendedThreadCount,
@@ -246,7 +247,10 @@ export function profileRuntimeMessage(
   const requested = profileById(selectedProfile)
   if (requested.id === activeProfile.id) return activeProfile.description
 
-  if (requested.requiresIsolation && !(capabilities.sharedArrayBuffer && capabilities.crossOriginIsolated)) {
+  if (requested.requiresIsolation && capabilities.appleWebKit) {
+    return `Multi-threaded engines are off in Safari and on iPhone and iPad, where they crash. Running ${activeProfile.name} instead.`
+  }
+  if (requested.requiresIsolation && !canRunThreads(capabilities)) {
     return `${requested.name} needs cross-origin isolation and SharedArrayBuffer. Running ${activeProfile.name} instead.`
   }
 

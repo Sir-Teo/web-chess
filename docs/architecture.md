@@ -30,7 +30,10 @@ flowchart LR
 - Builds are declared in `engine/profiles.ts`, versioned from
   `engine/localStockfishBuild.json`. A cross-origin-isolated desktop gets the
   multi-threaded lite build, sized by `recommendedThreadCount` and
-  `recommendedHashMb`; everything else gets the single-threaded build. Both
+  `recommendedHashMb`; everything else gets the single-threaded build. Safari
+  and every browser on iPhone and iPad (`engine/appleWebKit.ts`) never run a
+  threaded build, even when a host isolates them, because it crashes there;
+  an iPad says it is a Mac, so this goes by the browser engine. Both
   the analysis engine and the opponent fall back to single-threaded, and say
   so, if the threaded build cannot start.
 - A review of 12 or more positions boots a pool (`engine/reviewPool.ts`): one
@@ -67,7 +70,11 @@ shared backoff after a 429. Tokens are kept for the session only.
 GitHub Pages cannot send COOP/COEP, so `public/sw.js` adds them to every
 response it serves, and `index.html` reloads once, when the worker takes
 control, to become isolated. The headers are applied as a response leaves the
-worker, including one served from the cache.
+worker, including one served from the cache. Safari's engine is left out of
+both, on purpose: it would not run the threaded build isolation is for, so it
+loads once and stays unisolated. The page and the worker each test the user
+agent with the expression in `engine/appleWebKit.ts`, and a test keeps the
+three copies equal.
 
 For offline use the build writes `build-files.json`. After activating, and on
 each navigation to the app, the worker stores whichever of those files it lacks

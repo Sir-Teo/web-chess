@@ -137,6 +137,12 @@ const meetsTouchTarget = value => value >= TOUCH_TARGET_PX - TOUCH_TARGET_SLACK_
 
 const BROWSER_NAME = process.env.UI_TEST_BROWSER || 'chromium'
 /**
+ * Whether the service worker makes a header-less host isolated in this
+ * browser. Not in Safari's engine, on purpose: the threaded engine isolation
+ * exists for crashes there (APPLE_WEBKIT_USER_AGENT in engine/appleWebKit.ts).
+ */
+const WORKER_ISOLATES = BROWSER_NAME !== 'webkit'
+/**
  * A browser binary to drive instead of the one `playwright install` fetched,
  * for a machine that already has a matching build. Unset: Playwright's own.
  */
@@ -23282,6 +23288,11 @@ async function checkCrossOriginIsolationIsRestored(browser) {
   const requestsByPath = new Map()
   let removedAsset = null
   let serverFailureStatus = 0
+  // A network that drops every connection. Stands in for setOffline in
+  // WebKit, where Playwright's offline switch fails every navigation with
+  // "WebKit encountered an internal error" before the service worker can
+  // answer it, with or without this app.
+  let networkDown = false
   // Stands in for a later deploy's build-files.json, which is what sw.js
   // reads to decide which cached chunks are still wanted.
   let buildFilesOverride = null
@@ -23293,6 +23304,10 @@ async function checkCrossOriginIsolationIsRestored(browser) {
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, `http://127.0.0.1:${BARE_PORT}`)
     requestsByPath.set(url.pathname, (requestsByPath.get(url.pathname) || 0) + 1)
+    if (networkDown) {
+      request.socket.destroy()
+      return
+    }
     if (serverFailureStatus) {
       response.writeHead(serverFailureStatus, { 'Cache-Control': 'no-store' }).end('server unavailable')
       return
@@ -23357,11 +23372,20 @@ async function checkCrossOriginIsolationIsRestored(browser) {
         await cache.put('/sentinel', new Response('keep me'))
       }
     })
+    let loads = 0
+    const countLoad = () => { loads += 1 }
+    page.on('load', countLoad)
     await page.goto(bare, { waitUntil: 'domcontentloaded' })
 
     // The worker registers and reloads the page once; give it that round trip.
-    await page.waitForFunction(() => self.crossOriginIsolated === true, null, { timeout: 30000 })
+    // Safari's engine is not isolated and must not reload: it only waits for
+    // the worker, which serves it offline all the same.
+    await page.waitForFunction(isolates => isolates
+      ? self.crossOriginIsolated === true
+      : Boolean(navigator.serviceWorker && navigator.serviceWorker.controller), WORKER_ISOLATES, { timeout: 30000 })
       .catch(() => {})
+    if (!WORKER_ISOLATES) await page.waitForTimeout(1500)
+    page.off('load', countLoad)
 
     const state = await page.evaluate(() => ({
       isolated: self.crossOriginIsolated === true,
@@ -23370,16 +23394,23 @@ async function checkCrossOriginIsolationIsRestored(browser) {
     }))
 
     assert(state.controlled, 'the COI service worker never took control on a host without the headers')
-    assert(state.isolated,
-      'the page is not cross-origin isolated: multi-threaded Stockfish is unreachable on GitHub Pages')
-    assert(state.sharedArrayBuffer, 'SharedArrayBuffer is missing even though the page reports isolation')
+    if (WORKER_ISOLATES) {
+      assert(state.isolated,
+        'the page is not cross-origin isolated: multi-threaded Stockfish is unreachable on GitHub Pages')
+      assert(state.sharedArrayBuffer, 'SharedArrayBuffer is missing even though the page reports isolation')
+    } else {
+      assert(!state.isolated, `${BROWSER_NAME} was made cross-origin isolated, which puts it in reach of the threaded engine that crashes there`)
+      assert(loads === 1, `${BROWSER_NAME} reloaded ${loads - 1} time(s) for an isolation it is not given`)
+    }
     const cacheNames = await page.evaluate(() => caches.keys())
     assert(cacheNames.includes('web-katrain-v1:runtime') && cacheNames.includes('unrelated-app'),
       'activating Web Chess deleted another app’s offline cache')
     assert(!cacheNames.includes('web-chess-v0:runtime') && !cacheNames.includes('web-chess-v10:runtime'),
       'obsolete Web Chess caches survived activation')
     console.log('  cache ownership: sibling apps preserved; obsolete chess caches removed')
-    console.log('  headerless host: service worker restored cross-origin isolation')
+    console.log(WORKER_ISOLATES
+      ? '  headerless host: service worker restored cross-origin isolation'
+      : `  headerless host: ${BROWSER_NAME} stays single-threaded on purpose, one load, no isolation, worker in control`)
 
     await page.locator('#chessboard-square-e2').waitFor()
     const assetPaths = await page.evaluate(() =>
@@ -23499,13 +23530,13 @@ async function checkCrossOriginIsolationIsRestored(browser) {
       const recovered = await page.reload({ waitUntil: 'domcontentloaded' })
       assert(recovered.status() === 200, `a server outage replaced the cached app with HTTP ${recovered.status()}`)
       await page.locator('#chessboard-square-e2').waitFor()
-      assert(await page.evaluate(() => self.crossOriginIsolated), 'server-error fallback lost isolation')
+      assert(await page.evaluate(() => self.crossOriginIsolated) === WORKER_ISOLATES, 'server-error fallback changed isolation')
       const uncached = await page.evaluate(async () => (await fetch('never-cached.txt')).status)
       assert(uncached === 503, 'an uncached resource had its server failure hidden')
       serverFailureStatus = 403
       const forbidden = await page.evaluate(async () => (await fetch('index.html')).status)
       assert(forbidden === 403, 'a permission error was hidden by the cached document')
-      console.log('  server outage: cached app stays playable and isolated; cache misses and permission errors stay visible')
+      console.log(`  server outage: cached app stays playable${WORKER_ISOLATES ? ' and isolated' : ''}; cache misses and permission errors stay visible`)
     } finally { serverFailureStatus = 0 }
 
     // Offline, on the same worker. This is the half that made the merge worth
@@ -23525,7 +23556,12 @@ async function checkCrossOriginIsolationIsRestored(browser) {
       for (const file of list.files) if (!(await cache.match(new URL(file, location.href).href, { ignoreVary: true }))) return false
       return true
     }, null, { timeout: 15000, message: 'the worker did not store every file of the deployed build' })
-    await context.setOffline(true)
+    const goOffline = async offline => {
+      if (BROWSER_NAME !== 'webkit') return context.setOffline(offline)
+      networkDown = offline
+      if (offline) server.closeAllConnections()
+    }
+    await goOffline(true)
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
       const offline = await page.evaluate(() => ({
@@ -23539,13 +23575,14 @@ async function checkCrossOriginIsolationIsRestored(browser) {
       assert(!offline.callbackShown, 'the offline app shell was replaced by the Lichess callback page')
       assert(offline.rendered, 'the app did not render from the cache with the network down')
       assert(offline.title.length > 0, 'the offline document has no title, so the shell is not the app')
-      assert(offline.isolated,
-        'the offline page is not cross-origin isolated: a cached response lost the headers')
-      assert(offline.sharedArrayBuffer, 'SharedArrayBuffer is missing on the offline load')
+      assert(offline.isolated === WORKER_ISOLATES, WORKER_ISOLATES
+        ? 'the offline page is not cross-origin isolated: a cached response lost the headers'
+        : `the offline page was made isolated in ${BROWSER_NAME}`)
+      assert(offline.sharedArrayBuffer === WORKER_ISOLATES, 'SharedArrayBuffer does not match the isolation on the offline load')
       await expectLazyDialogsOffline(page)
-      console.log('  offline: app rendered from cache, still isolated; dialogs never opened online still open')
+      console.log(`  offline: app rendered from cache, ${WORKER_ISOLATES ? 'still isolated' : 'unisolated as online'}; dialogs never opened online still open`)
     } finally {
-      await context.setOffline(false)
+      await goOffline(false)
     }
   } finally {
     await context.close()
@@ -23575,6 +23612,82 @@ async function expectLazyDialogsOffline(page) {
 }
 
 /**
+ * Safari, and every browser on iPhone and iPad, runs the single-threaded
+ * engine on purpose: the threaded build crashes there. On a host without the
+ * headers the worker must not isolate it, so it loads once instead of
+ * reloading for an isolation it will not use; on a host that isolates it
+ * anyway, the engine must still be the single-threaded one.
+ *
+ * Before, Safari's first visit reloaded, came back isolated and booted the
+ * threaded engine, and every later visit came back unisolated. Elsewhere it
+ * runs a browser of its own that says it is Safari, which the page and the
+ * worker both go by, so the policy is checked wherever the suite runs; in
+ * WebKit it checks the real thing. Browser-wide rather than a context's
+ * `userAgent`, which Chromium's service workers never see.
+ */
+async function checkSafariStaysSingleThreaded(browser) {
+  const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15'
+  const ownBrowser = BROWSER_NAME === 'webkit' ? null : await browser.browserType().launch(BROWSER_NAME === 'firefox'
+    ? { firefoxUserPrefs: { 'general.useragent.override': SAFARI } }
+    : { executablePath: EXECUTABLE_PATH, args: [`--user-agent=${SAFARI}`] })
+  const safari = ownBrowser || browser
+  const port = BARE_PORT + 1
+  const dist = path.join(ROOT, 'dist')
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' }
+  // Like GitHub Pages: no COOP or COEP.
+  const server = http.createServer((request, response) => {
+    let filePath = decodeURIComponent(new URL(request.url, 'http://localhost').pathname).replace(/^\/web-chess\/?/, '') || 'index.html'
+    if (filePath.endsWith('/')) filePath += 'index.html'
+    fs.readFile(path.join(dist, filePath), (error, body) => {
+      if (error) return response.writeHead(404).end('not found')
+      response.writeHead(200, { 'Content-Type': types[path.extname(filePath)] || 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body)
+    })
+  })
+  await new Promise(resolve => server.listen(port, '127.0.0.1', resolve))
+  try {
+    for (const [host, url, hostIsolates] of [['a host without the headers', `http://127.0.0.1:${port}/web-chess/`, false], ['a host that sends them', BASE, true]]) {
+      const context = await safari.newContext({ viewport: { width: 1280, height: 800 } })
+      const page = await context.newPage()
+      try {
+        await page.addInitScript(() => localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', autoAnalyze: true })))
+        const engineFiles = new Set()
+        context.on('request', request => {
+          const file = /\/engine\/(stockfish-[^/?]+\.(?:js|wasm))/.exec(request.url())
+          if (file) engineFiles.add(file[1])
+        })
+        let loads = 0
+        page.on('load', () => { loads += 1 })
+        await page.goto(url, { waitUntil: 'domcontentloaded' })
+        if (ownBrowser) assert(await page.evaluate(() => navigator.userAgent) === SAFARI, 'the stand-in browser does not say it is Safari')
+        await page.waitForFunction(() => Boolean(navigator.serviceWorker && navigator.serviceWorker.controller), null, { timeout: 30000 })
+        await page.locator('.analysis-context-row', { hasText: /ready/ }).waitFor({ timeout: 60000 })
+        // Long enough for an isolation reload, had one been coming.
+        await page.waitForTimeout(1500)
+        const isolated = await page.evaluate(() => self.crossOriginIsolated === true)
+        const files = [...engineFiles]
+        assert(loads === 1, `Safari on ${host} loaded ${loads} times: it reloaded for isolation`)
+        assert(isolated === hostIsolates, `Safari on ${host} was ${isolated ? '' : 'not '}cross-origin isolated`)
+        assert(files.length > 0 && files.every(file => /-single\.(?:js|wasm)$/.test(file)),
+          `Safari on ${host} loaded a threaded engine: ${JSON.stringify(files)}`)
+        // The next load comes through the worker, which must not isolate it either.
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await page.locator('.analysis-context-row', { hasText: /ready/ }).waitFor({ timeout: 60000 })
+        assert(await page.evaluate(() => self.crossOriginIsolated === true) === hostIsolates,
+          `Safari on ${host} changed isolation on its second load, through the worker`)
+        assert([...engineFiles].every(file => /-single\.(?:js|wasm)$/.test(file)),
+          `Safari on ${host} loaded a threaded engine on its second load: ${JSON.stringify([...engineFiles])}`)
+        console.log(`  safari (${BROWSER_NAME === 'webkit' ? 'WebKit' : 'its user agent in Chromium'}) on ${host}: no isolation reload, ${isolated ? 'isolated by the host' : 'not isolated'} on both loads, single-threaded engine`)
+      } finally {
+        await context.close()
+      }
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+    if (ownBrowser) await ownBrowser.close()
+  }
+}
+
+/**
  * A host that sends COOP/COEP itself (here `vite preview`) never reloads the
  * page into the worker, so nothing the first visit loads passes through it.
  * The worker has to store the build on its own, or offline mode only begins on
@@ -23596,6 +23709,14 @@ async function checkOfflineAfterOneVisitWithServerHeaders(browser) {
       for (const file of list.files) if (!(await cache.match(new URL(file, location.href).href, { ignoreVary: true }))) return false
       return true
     }, null, { timeout: 20000, message: 'after one visit the worker had not stored the build' })
+    if (BROWSER_NAME === 'webkit') {
+      // Playwright's offline switch fails every WebKit navigation, and this
+      // host is the suite's own server, which cannot be dropped like the one
+      // in checkCrossOriginIsolationIsRestored. That check loads WebKit
+      // offline; this one has shown the first visit stored everything.
+      console.log('  offline after one visit to a host with headers: build stored; the offline load is checked on the header-less host in webkit')
+      return
+    }
     await context.setOffline(true)
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.waitForSelector('.board-area', { timeout: 10000 }).catch(() => fail('offline after one visit, the app did not render'))
@@ -24526,6 +24647,7 @@ async function main() {
       targets: checkEveryControlIsFingerSized,
       offline: checkCrossOriginIsolationIsRestored,
       'offline-first-visit': checkOfflineAfterOneVisitWithServerHeaders,
+      'safari-single-thread': checkSafariStaysSingleThreaded,
       'dialog-download': checkDialogDownloadFailure,
       'slow-dialog': checkSlowDialogDismissal,
       'candidate-score': checkCandidateSearchKeepsPositionScore,
@@ -25653,6 +25775,7 @@ async function main() {
     await checkOpeningTableStaysOutOfBoot(browser)
     await checkCrossOriginIsolationIsRestored(browser)
     await checkOfflineAfterOneVisitWithServerHeaders(browser)
+    await checkSafariStaysSingleThreaded(browser)
 
     console.log('Browser UI checks passed.')
   } finally {

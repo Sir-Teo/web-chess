@@ -71,7 +71,14 @@ const MATCH_OPTIONS = { ignoreVary: true };
 /** A cache entry, not a real file: the chunk lists of the last two builds seen. */
 const BUILDS_RECORD_URL = './__web-chess-sw-builds.json';
 
-let coepCredentialless = false;
+/**
+ * Safari, and every browser on iPhone and iPad, is not made isolated: the
+ * multi-threaded engine that isolation exists for crashes there, so the app
+ * keeps them single-threaded on purpose. This is APPLE_WEBKIT_USER_AGENT in
+ * src/engine/appleWebKit.ts, which says why; a test keeps the copies the same.
+ * Headers a host sends itself pass through untouched either way.
+ */
+const ISOLATE = !/^(?!.*Chrom(?:e|ium)\/).*AppleWebKit\//.test(self.navigator.userAgent);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -115,9 +122,6 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('message', (event) => {
   const data = event.data;
   if (!data) return;
-  if (data.type === 'coepCredentialless') {
-    coepCredentialless = Boolean(data.value);
-  }
   if (data.type === 'deregister') {
     self.registration.unregister().then(() => self.clients.matchAll()).then((clients) => {
       clients.forEach((client) => client.navigate(client.url));
@@ -130,14 +134,20 @@ self.addEventListener('message', (event) => {
 
 /**
  * The headers that make the page cross-origin isolated, copied onto a response.
- * An opaque response (status 0) has no readable headers and is passed through.
+ * An opaque response (status 0) has no readable headers and is passed through,
+ * and so is every response in a browser this worker does not isolate.
+ *
+ * Always `require-corp`. Pages used to ask for `credentialless` by a browser
+ * test copied from coi-serviceworker that had it backwards: it asked only in
+ * Safari, the one browser without `credentialless`, which left Safari
+ * isolated or not depending on whether this worker had been restarted.
  */
 function withIsolationHeaders(response) {
-  if (response.status === 0) return response;
+  if (!ISOLATE || response.status === 0) return response;
 
   const headers = new Headers(response.headers);
-  headers.set('Cross-Origin-Embedder-Policy', coepCredentialless ? 'credentialless' : 'require-corp');
-  if (!coepCredentialless) headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+  headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+  headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
   headers.set('Cross-Origin-Opener-Policy', 'same-origin');
 
   return new Response(response.body, {
@@ -278,10 +288,6 @@ async function respond(event) {
   const request = event.request;
   const url = new URL(request.url);
 
-  const networkRequest = coepCredentialless && request.mode === 'no-cors'
-    ? new Request(request, { credentials: 'omit' })
-    : request;
-
   const appNavigation = isAppNavigation(request, url);
   const cacheable = isCacheable(request, url) && (request.mode !== 'navigate' || appNavigation);
   // Every navigation to the app shares one cache entry: the URL carries a FEN
@@ -299,7 +305,7 @@ async function respond(event) {
     if (cached) return withIsolationHeaders(cached);
   }
 
-  const fromNetwork = fetch(networkRequest).then((response) => {
+  const fromNetwork = fetch(request).then((response) => {
     const isolated = withIsolationHeaders(response);
 
     if (cacheable && isStorableResponse(response)) {
@@ -343,8 +349,8 @@ async function respond(event) {
   clearTimeout(timer);
 
   // The headers are applied as the response leaves, not trusted from storage:
-  // an entry stored before this worker learned the page's COEP mode, or by an
-  // older version of it, must not take isolation away from an offline load.
+  // an entry stored by an older version of this worker must not take
+  // isolation away from an offline load.
   if (winner === TIMED_OUT) {
     lastNetworkTimeoutAt = Date.now();
     return withIsolationHeaders(cached);

@@ -110,12 +110,17 @@
     // COOP/COEP, and offline support. Both live in public/sw.js, because a
     // second worker at this scope would replace the first and take isolation
     // away with no error anywhere.
+    //
+    // Safari, and every browser on iPhone and iPad, stays single-threaded on
+    // purpose: the threaded engine crashes there. The worker does not isolate
+    // them, so they must not reload to become isolated either. This is
+    // APPLE_WEBKIT_USER_AGENT in src/engine/appleWebKit.ts, which says why; a
+    // test keeps the three copies the same.
+    const appleWebKit = /^(?!.*Chrom(?:e|ium)\/).*AppleWebKit\//.test(navigator.userAgent)
     const coiServiceWorker = {
       url: new URL('%BASE_URL%sw.js', window.location.origin).toString(),
       scope: '%BASE_URL%',
-      coepCredentialless: () => !(window.chrome || window.netscape),
-      shouldRegister: () => window.isSecureContext && window.crossOriginIsolated === false,
-      shouldDeregister: () => false,
+      needsIsolation: () => window.isSecureContext && window.crossOriginIsolated === false && !appleWebKit,
       doReload: () => window.location.reload(),
     }
     let coiReloadPending = false
@@ -124,17 +129,6 @@
       if (coiReloadPending) return
       coiReloadPending = true
       coiServiceWorker.doReload()
-    }
-
-    if (navigator.serviceWorker?.controller) {
-      navigator.serviceWorker.controller.postMessage({
-        type: 'coepCredentialless',
-        value: coiServiceWorker.coepCredentialless(),
-      })
-
-      if (coiServiceWorker.shouldDeregister()) {
-        navigator.serviceWorker.controller.postMessage({ type: 'deregister' })
-      }
     }
 
     // Never in dev. Vite extracts this inline module into the bundle, so
@@ -150,7 +144,7 @@
       // the offline cache still wants filling. Only the reload-to-become-
       // isolated dance is conditional, because a page that is already isolated
       // must not reload itself in a loop.
-      const needsIsolation = coiServiceWorker.shouldRegister()
+      const needsIsolation = coiServiceWorker.needsIsolation()
       if (needsIsolation) {
         navigator.serviceWorker.addEventListener('controllerchange', reloadForCrossOriginIsolation)
       }
