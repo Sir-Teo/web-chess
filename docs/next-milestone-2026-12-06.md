@@ -185,8 +185,16 @@ DejaVu, as on many Linux desktops, at 200% text on a phone:
 All four now wrap or fit. The other three failures were races in the
 checks: each waited a fixed number of frames, or 400 ms, for a resize or a
 search that can take longer on a busy runner. They now wait for the resize
-or the search itself. The fix is on the branch, and every check passes here with fontconfig
-set to reject Inter, which gives CI's DejaVu Sans.
+or the search itself. Every check passes here under both fonts: fontconfig
+set to reject Inter gives CI's DejaVu Sans.
+
+On the second CI run on `main` (`65ddc35`) all six checks passed. Two
+others timed out once, in code this fix did not touch; neither fails here,
+even with every core busy. The WebKit smoke failed again, and its new
+measurements showed the board still at its 1x size: its wait had returned on
+a board that had not yet started to resize. It now waits for the board to
+fit, up to 15 seconds, and records the page's rendering state if it does
+not.
 
 **Part 1, bugs and operations.** B1–B14 are fixed, each with a test. O3
 (deploys gated on `npm run verify`) and O4 (a live-site check after each
@@ -235,7 +243,7 @@ Against the milestone's own checklist:
 
 | Done when | Now |
 |---|---|
-| Live over HTTPS; deploys gated; `main` green for two weeks | Live and gated. HTTPS is not enforced yet (O2). `main` is not green yet: the browser suite failed on the first run, and the fix is on the branch. |
+| Live over HTTPS; deploys gated; `main` green for two weeks | Live and gated. HTTPS is not enforced yet (O2). `main` is not green yet: see the CI runs at the top of this section. |
 | Identical grades with any worker count and either build, in CI | Yes, in `npm test` |
 | Every screen and dialog works offline after one visit, in CI | Yes, for every part that loads on demand. The worker stores every file of the build after one visit. The offline checks then open each such dialog, the Settings controls and the three Analysis tabs offline, on a host with the isolation headers and on one without. |
 | A username import reaches a populated "Due today" queue with no account | Yes: the background-review check imports by username with the archive mocked, and the reader's costly moves reach the deck |
