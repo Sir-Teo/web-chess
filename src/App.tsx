@@ -1618,6 +1618,7 @@ function App() {
     loadEngine,
     retryEngine,
     retryCount: engineRetryCount,
+    engineRestarts,
     analyze,
     sendCommand,
     newGame,
@@ -1787,6 +1788,29 @@ function App() {
     if (hadBatchReview) clearBatchReview()
     if (hadImportSweep || hadBatchReview) stop()
   }, [clearBatchReview, clearImportSweep, importSweepProgress.total, isBatchReviewing, stop])
+
+  /**
+   * The engine crashed mid-search and restarted itself. The position a review
+   * or an import sweep was searching is asked again, first, rather than
+   * counted as done with whatever the dead search had said; the restart keeps
+   * every reading already taken.
+   */
+  const engineRestartsSeenRef = useRef(engineRestarts)
+  useEffect(() => {
+    if (engineRestarts === engineRestartsSeenRef.current) return
+    engineRestartsSeenRef.current = engineRestarts
+    const review = activeBatchReviewRef.current
+    if (review) {
+      activeBatchReviewRef.current = null
+      batchReviewQueueRef.current.unshift(review)
+    }
+    const sweep = activeImportSweepRef.current
+    if (sweep) {
+      activeImportSweepRef.current = null
+      importSweepQueueRef.current.unshift(sweep)
+    }
+    announce(review ? `${profileMessage} The review carries on.` : profileMessage, NOTICE_EXPLAIN_MS)
+  }, [announce, engineRestarts, profileMessage])
 
   const handleRetryEngine = useCallback(() => {
     if (!retryEngine()) return

@@ -36,6 +36,12 @@ flowchart LR
   an iPad says it is a Mac, so this goes by the browser engine. Both
   the analysis engine and the opponent fall back to single-threaded, and say
   so, if the threaded build cannot start.
+- A worker that dies after `readyok` crashed while running; one that dies
+  before it failed to start (`engine/engineCrash.ts`). A crash is restarted
+  once, keeping the readings: the reader's own analysis is asked again by the
+  hook, and a review or an import sweep asks its lost position again when
+  `engineRestarts` moves. A second crash before the restarted engine has
+  finished a search is reported as a failure, with Retry.
 - A review of 12 or more positions boots a pool (`engine/reviewPool.ts`): one
   engine per usable thread, up to 4, each given a contiguous block of the game
   so its hash stays warm, with the reader's Hash divided between them. The

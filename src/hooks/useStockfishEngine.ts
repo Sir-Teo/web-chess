@@ -12,7 +12,7 @@ import {
 import { createStockfishWorker } from '../engine/stockfishWorker'
 import { engineStartupTimeoutMs } from '../engine/engineStartup'
 import { buildAnalyzeCommand, buildNewGameCommands, changedSetOptions, engineOptionValueToString, normalizeUciMoves, optionKey, parseBestMoveLine, parseSetOptionCommand, type AnalyzeMode, type AnalyzePurpose, type AnalyzeRequest, type UciGoLimits } from '../engine/uci'
-import { engineBootFailureMessage } from '../engine/engineBootError'
+import { engineFailureDecision } from '../engine/engineCrash'
 import { ENGINE_CONSOLE_LINE_LIMIT, isEngineLabPerftDiagnostic, isUnboundedEngineLabSearch } from '../engine/labCommands'
 import { withBoundedMapEntry } from './cacheLimit'
 import { evaluationEngine, type EvaluationEngine } from '../engine/evaluationSource'
@@ -397,6 +397,16 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
   const workerRef = useRef<Worker | null>(null)
   const [released, setReleased] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
+  /**
+   * Automatic restarts after a crash mid-search. A caller that owns a search
+   * the engine was running when it died (a review, an import sweep) watches
+   * this to ask it again; the reader's own analysis is resumed here.
+   */
+  const [engineRestarts, setEngineRestarts] = useState(0)
+  /** Restarts since the engine last finished a search; see `engineFailureDecision`. */
+  const crashRestartsRef = useRef(0)
+  /** What the last crash said, kept through the restart's boot, which resets the message. */
+  const crashNoticeRef = useRef<string | null>(null)
   const releasedRef = useRef(false)
   const wakeAnalyzeRef = useRef<AnalyzeRequest | null>(null)
   const preserveReadingsOnBootRef = useRef(false)
@@ -473,6 +483,7 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
     wakeAnalyzeRef.current = null
     visibilityResumeRequestRef.current = null
     preserveReadingsOnBootRef.current = true
+    crashRestartsRef.current = 0
     setStatus('loading')
     setRetryCount(value => value + 1)
     return true
@@ -1136,6 +1147,58 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
       applyFallback(reason, pendingRequest)
     }
 
+    // Whether this worker answered `readyok`. A failure after that is a crash
+    // while running, not a failure to start.
+    let booted = false
+
+    /**
+     * The worker died. Before `readyok` that is a failure to start, handled as
+     * it always was. After it, the engine is restarted once, keeping its
+     * readings, and the reader's own analysis is asked again; a review or an
+     * import sweep asks its own position again when `engineRestarts` moves.
+     */
+    const crashWorker = (raw: string, failure: () => void) => {
+      const decision = engineFailureDecision({
+        profileName: profile.name,
+        raw,
+        booted,
+        restartsUsed: crashRestartsRef.current,
+      })
+      if (!decision.restart) {
+        failure()
+        return
+      }
+      // Only a search that was running, or waiting its turn, is asked again:
+      // not one that had finished, and not the console's own work.
+      const interrupted = pendingAnalyzeRef.current
+        ?? (isSearchingRef.current && !rawWorkRef.current ? currentAnalysisRequestRef.current : null)
+      crashRestartsRef.current += 1
+      clearTimeout(startupTimer)
+      isReadyRef.current = false
+      isSearchingRef.current = false
+      stopRequestedRef.current = false
+      pendingAnalyzeRef.current = null
+      newGamePendingRef.current = false
+      rejectQueuedCommands(decision.message)
+      if (workerRef.current === worker) workerRef.current = null
+      try {
+        worker?.terminate()
+      } catch {
+        // Ignore shutdown errors from workers that are already gone.
+      }
+      wakeAnalyzeRef.current = interrupted?.purpose === 'manual' || interrupted?.purpose === 'auto'
+        ? interrupted
+        : null
+      visibilityResumeRequestRef.current = null
+      preserveReadingsOnBootRef.current = true
+      setActiveGoCommand('')
+      crashNoticeRef.current = decision.message
+      setProfileMessage(decision.message)
+      setStatus('loading')
+      setEngineRestarts(value => value + 1)
+      setRetryCount(value => value + 1)
+    }
+
     try {
       const created = createStockfishWorker(profile)
       worker = created.worker
@@ -1188,7 +1251,10 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
       setActiveGoCommand('')
       setQueueLength(0)
       setActiveProfile(profile)
-      setProfileMessage(profileRuntimeMessage(selectedProfile, profile, capabilities, activeFallbackReason))
+      const runtimeMessage = profileRuntimeMessage(selectedProfile, profile, capabilities, activeFallbackReason)
+      const crashNotice = crashNoticeRef.current
+      crashNoticeRef.current = null
+      setProfileMessage(crashNotice ? [crashNotice, runtimeMessage].filter(Boolean).join(' ') : runtimeMessage)
     })
 
     let source = evaluationEngine(profile, 'Stockfish')
@@ -1202,10 +1268,10 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
 
         if (line.startsWith('__BOOT_ERROR__:')) {
           const message = line.replace('__BOOT_ERROR__:', '').trim()
-          failWorker(
-            engineBootFailureMessage(profile.name, message),
-            `Engine bootstrap failed for ${profile.name}.`,
-          )
+          crashWorker(message, () => failWorker(
+            engineFailureDecision({ profileName: profile.name, raw: message, booted, restartsUsed: crashRestartsRef.current }).message,
+            booted ? `${profile.name} stopped while searching.` : `Engine bootstrap failed for ${profile.name}.`,
+          ))
           return
         }
 
@@ -1267,6 +1333,7 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
 
         if (line === 'readyok') {
           clearTimeout(startupTimer)
+          booted = true
           isReadyRef.current = true
           // A failed preferred boot can create a fallback worker. Retain the
           // old readings through that replacement until startup succeeds.
@@ -1318,6 +1385,8 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
             )
           }
           currentAnalysisCacheKeyRef.current = null
+          // A search finished: whatever crashed before, this engine works.
+          crashRestartsRef.current = 0
           setLastBestMove(parsed?.bestMove ?? null)
           setLastBestMoveFen(parsed?.bestMove ? currentAnalysisFenRef.current : null)
           setLastPonderMove(parsed?.ponderMove ?? null)
@@ -1354,10 +1423,12 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
       // The browser's messages usually end in a full stop of their own, and
       // two of them read as a typo.
       const punctuated = /[.!?]$/.test(message) ? message : `${message}.`
-      failWorker(
-        `Engine worker error while running ${profile.name}: ${punctuated}`,
+      crashWorker(message, () => failWorker(
+        booted
+          ? engineFailureDecision({ profileName: profile.name, raw: message, booted, restartsUsed: crashRestartsRef.current }).message
+          : `Engine worker error while running ${profile.name}: ${punctuated}`,
         `Engine worker error while running ${profile.name}: ${message}`,
-      )
+      ))
     }
 
     const startupTimer = setTimeout(() => {
@@ -1440,6 +1511,7 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
     loadEngine,
     retryEngine,
     retryCount,
+    engineRestarts,
     analyze,
     sendRaw,
     sendCommand,

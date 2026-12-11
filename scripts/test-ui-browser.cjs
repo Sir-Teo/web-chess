@@ -386,6 +386,7 @@ const SCENARIO = ${JSON.stringify(scenario)};
     postMessage(command) {
       const text = String(command);
       window.__uciCommands.push(text);
+      if (this.dead) return;
       if (window.__holdThreadConfiguration && text.startsWith('setoption name Threads value ')) {
         this.waitingForThreadSetup = true;
         return;
@@ -449,6 +450,20 @@ const SCENARIO = ${JSON.stringify(scenario)};
         if (SCENARIO === 'slow-boot' && window.__holdStepBootReply) window.__stepBootReplyEngine = this;
         if (window.__holdJudgeSearch && text.includes('searchmoves')) window.__judgeEngine = this;
         this.searches += 1;
+        // A review search (capped at 10 s) that dies the way a WebAssembly trap
+        // ends one: the bootstrap's error listener reports it, and the worker
+        // says nothing more. \`__crashReviewSearches\` lists which ones, counted
+        // across every engine the page makes.
+        if (window.__crashReviewSearches && /\\bmovetime 10000\\b/.test(text)) {
+          window.__reviewSearches = (window.__reviewSearches || []).concat(this.fen);
+          if (window.__crashReviewSearches.includes(window.__reviewSearches.length)) {
+            window.__crashedPositions = (window.__crashedPositions || []).concat(this.fen);
+            this.dead = true;
+            this.searching = false;
+            this.send('__BOOT_ERROR__:RuntimeError: memory access out of bounds');
+            return;
+          }
+        }
         if (window.__withholdEngineInfo) return;
         if (SCENARIO === 'review-source' && this.ordinal === window.__failReviewWorker && this.searches === 2) {
           window.__failedCompletedFen = this.lastCompletedFen;
@@ -1258,8 +1273,21 @@ async function checkEngineRetry(browser, { viaCommand = false, layouts = [[1280,
             await waitStatus('analyzing')
             await command.fill('position startpos')
           }
+          // One crash after the engine was up restarts it by itself. A second,
+          // before the restarted engine has finished a search, is the failure
+          // Retry is for -- so the search Auto starts after the restart is
+          // held open; finishing it would prove the engine works.
+          const crashed = await page.evaluate(() => {
+            window.__withholdEngineInfo = true
+            window.__consoleEngine.onerror({ message: 'QA engine retry runtime failure' })
+            return window.__engineCount
+          })
+          await page.waitForFunction(made => window.__engineCount === made + 1, crashed)
+          await page.locator('.app-notice').filter({ hasText: 'stopped while searching and was restarted' }).waitFor()
+          await page.waitForFunction(() => ['ready', 'analyzing'].includes(document.querySelector('.bottom .status')?.textContent))
           await page.evaluate(() => window.__consoleEngine.onerror({ message: 'QA engine retry runtime failure' }))
           await waitStatus('error')
+          assert(/stopped again while searching/.test(await page.locator('.engine-error-copy').first().innerText()), 'a repeated crash was not reported as one')
         }
         const board = () => page.locator('[id^="chessboard-square-"]').evaluateAll(els => els.map(el => ({
           square: el.id, piece: el.querySelector('[data-piece]')?.getAttribute('data-piece') ?? null,
@@ -14516,6 +14544,69 @@ async function checkGiftHandedBackIsPointedOut(browser) {
 }
 
 /**
+ * An engine that crashes mid-search used to be reported as one that had
+ * failed to start -- "ran out of memory while starting", twenty positions into
+ * a review -- and the review was put away with what it had. A crash after the
+ * engine was up now restarts it once, and the review asks the position it
+ * lost again and finishes. A second crash before the restarted engine has
+ * finished a search is reported as a failure, saying what might help, and the
+ * review stops rather than waiting on an engine that is gone.
+ */
+async function checkEngineCrashMidReviewRecovers(browser) {
+  for (const crashes of [[3], [3, 4]]) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const page = await context.newPage()
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.addInitScript(() => localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({
+        workspaceMode: 'analysis', analysisExperience: 'pro', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1,
+      })))
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const startFresh = page.getByRole('button', { name: /start fresh/i })
+      if (await startFresh.count()) await startFresh.first().click()
+      await page.waitForFunction(() => window.__engineCount >= 1, null, { timeout: 20000 })
+      for (const [from, to] of [['a2', 'a3'], ['h7', 'h6'], ['a3', 'a4'], ['h6', 'h5'], ['a1', 'a3'], ['h8', 'h6']]) {
+        await page.click('#chessboard-square-' + from)
+        await page.click('#chessboard-square-' + to)
+        await page.waitForTimeout(150)
+      }
+      const enginesBefore = await page.evaluate(crashes => { window.__crashReviewSearches = crashes; return window.__engineCount }, crashes)
+      await page.getByRole('button', { name: 'Review', exact: true }).first().click()
+      await page.getByRole('button', { name: /review game/i }).first().click()
+      const notice = page.locator('.app-notice')
+
+      if (crashes.length === 1) {
+        await notice.filter({ hasText: 'stopped while searching and was restarted' }).waitFor({ timeout: 10000 })
+        const said = await notice.innerText()
+        assert(said.includes('The review carries on.') && !/while starting/.test(said), `a crash mid-review read "${said}"`)
+        await page.waitForFunction(
+          () => /Pending 0/.test(document.querySelector('.review-chips')?.textContent || ''),
+          null, { timeout: 30000 })
+        const searched = await page.evaluate(() => ({ crashed: window.__crashedPositions, searches: window.__reviewSearches, engines: window.__engineCount }))
+        const lost = searched.crashed[0]
+        assert(searched.searches.slice(3).includes(lost),
+          `the position the crash lost was not searched again: ${JSON.stringify(searched.searches)}`)
+        assert(searched.engines === enginesBefore + 1, `a crash restarted ${searched.engines - enginesBefore} engines, not one`)
+        assert(await page.getByRole('button', { name: 'Retry engine', exact: true }).count() === 0, 'a recovered crash left the engine in error')
+        console.log('  engine crash mid-review: restarted once, said so without calling it a startup failure, asked the lost position again and finished the review')
+      } else {
+        const error = page.getByText(/stopped again while searching/).first()
+        await error.waitFor({ timeout: 10000 })
+        const said = await error.innerText()
+        assert(/smaller hash size or a Lite profile/.test(said) && !/while starting/.test(said), `a second crash read "${said}"`)
+        await page.getByRole('button', { name: 'Retry engine', exact: true }).first().waitFor()
+        await page.waitForTimeout(500)
+        assert(await page.evaluate(() => window.__engineCount) === enginesBefore + 1, 'a second crash was restarted as well')
+        assert(await page.getByRole('button', { name: /stop review/i }).count() === 0, 'the review kept waiting on an engine that was gone')
+        console.log('  engine crash mid-review, twice: reported as a failure with what might help, and the review stopped')
+      }
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
  * A finished review is a report, and a report does not move while you read it.
  *
  * It did. Stepping back through one real game's faults turned nought blunders
@@ -25095,6 +25186,7 @@ async function main() {
       'practice-ownership': checkPracticeOwnsTheBoard,
       'practice-judge': checkPracticeJudgesAnotherMove,
       'board-drag-listeners': checkBoardDragsLeaveNoListeners,
+      'engine-crash': checkEngineCrashMidReviewRecovers,
       'viewport-gesture': checkViewportResizePreservesGesture,
       'library-sorting': checkLibrarySorting,
       'library-lock-fallback': checkLibraryLockFallback,
@@ -25946,6 +26038,7 @@ async function main() {
     await checkPracticeOwnsTheBoard(browser)
     await checkPracticeJudgesAnotherMove(browser)
     await checkBoardDragsLeaveNoListeners(browser)
+    await checkEngineCrashMidReviewRecovers(browser)
     await checkReturnToDrill(browser)
     await checkDrillHiddenHints(browser)
     await checkDrillRevealAction(browser)
