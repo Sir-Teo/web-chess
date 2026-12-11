@@ -38,6 +38,31 @@ async function waitForBoardToSettle(page, { minMs = 400, timeoutMs = 10000 } = {
   }
 }
 
+/**
+ * Whether this page still runs its rendering callbacks: how long an animation
+ * frame and a new ResizeObserver's first report take, or null after 1.5s.
+ * The app learns of a text-size change through both.
+ */
+function renderingCallbacks(page) {
+  return page.evaluate(() => {
+    const timed = start => new Promise(resolve => {
+      const begun = performance.now()
+      const timer = setTimeout(() => resolve(null), 1500)
+      start(() => { clearTimeout(timer); resolve(Math.round(performance.now() - begun)) })
+    })
+    const probe = document.createElement('span')
+    Object.assign(probe.style, { position: 'absolute', width: '1rem', height: '1rem', visibility: 'hidden' })
+    document.body.append(probe)
+    return Promise.all([
+      timed(done => requestAnimationFrame(done)),
+      timed(done => new ResizeObserver((_, observer) => { observer.disconnect(); done() }).observe(probe)),
+    ]).then(([frame, resize]) => {
+      probe.remove()
+      return { frame, resize, visibility: document.visibilityState, focused: document.hasFocus() }
+    })
+  })
+}
+
 async function checkNativeConsoleLimits(page) {
   const command = page.getByRole('textbox', { name: 'UCI command', exact: true })
   const submit = async text => { await command.fill(text); await command.press('Enter') }
@@ -293,6 +318,7 @@ async function main() {
             }
           })
           await page.goto(base, { waitUntil: 'domcontentloaded' })
+          const renderingAtBoot = await renderingCallbacks(page)
           await page.getByRole('button', { name: 'Analyze position', exact: true }).click()
           await page.waitForFunction(() => window.__smokeBestmoves >= 1)
           // The Worker event precedes React's committed position snapshot.
@@ -443,6 +469,20 @@ async function main() {
             return { fits, board: round(board), main: round(main), stage: round(stageRect), stageScrolls,
               pageWidth: document.documentElement.scrollWidth, compactChrome: document.querySelector('.app-shell')?.dataset.compactChrome ?? null }
           })
+          if (!boardFit.fits) {
+            // CI's WebKit kept the 1x layout under 2x text for the whole wait,
+            // which no local run reproduces. Record why: whether the page runs
+            // rendering callbacks at all, and whether a window blur -- which
+            // clears the app's record of held pointers -- lets it catch up.
+            boardFit.renderingAtBoot = renderingAtBoot
+            boardFit.renderingNow = await renderingCallbacks(page)
+            await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+            await waitForBoardToSettle(page)
+            boardFit.boardAfterBlur = await page.evaluate(() => {
+              const board = document.querySelector('.board-surface').getBoundingClientRect()
+              return [board.left, board.top, board.right, board.bottom].map(Math.round)
+            })
+          }
           assert.equal(boardFit.fits, true, `text-only enlargement clips the board without a way to reach it: ${JSON.stringify(boardFit)}`)
           // Opening labels can make the minimum-size board taller than its
           // stage even with compact toolbars. Keyboard focus must reveal both
