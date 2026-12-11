@@ -1223,6 +1223,12 @@ async function checkEngineProfileAutomaticAnalysis(browser) {
             assert(await page.evaluate(count => !window.__uciCommands.slice(count).some(line => /^go\s/.test(line)), before.commands), 'profile analysis ran before startup readiness')
             await page.evaluate(() => window.__releaseConsoleReady())
             await waitStatus('ready')
+            // The automatic search follows readiness by the engine's option
+            // handshake, a few tasks later. On CI that once outlasted the two
+            // frames below, so wait for it where one is due.
+            if (autoAnalyze && mode === 'finite') {
+              await page.waitForFunction(count => window.__uciCommands.slice(count).some(line => /^go\s/.test(line)), before.commands)
+            }
             await settle()
             if (mode === 'hidden') {
               assert(await page.evaluate(count => !window.__uciCommands.slice(count).some(line => /^go\s/.test(line)), before.commands), 'changing a profile ran infinite analysis while hidden')
@@ -15855,6 +15861,10 @@ async function checkFinishedGameReplay(browser) {
         document.documentElement.style.fontSize = `${scale * 100}%`
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))
       }, scale)
+      // The board resizes a few frames after the text does. Focusing before
+      // it has can leave the button where it was, then push it under the
+      // bottom bar when the board grows (seen with DejaVu Sans on CI).
+      await waitForBoardToSettle(page)
       const replay = page.getByRole('button', { name: 'Replay game', exact: true })
       await replay.focus()
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))

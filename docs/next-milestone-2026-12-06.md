@@ -166,20 +166,35 @@ with no account and nothing leaving the device except the game download.
 
 ## Status on 2026-12-11
 
-All of this is on the branch `claude/brave-sagan-30jb5c`. None of it is on
-`main` or live yet. Figures were measured on a 4-vCPU container unless
-marked otherwise.
+All of this was merged to `main` as `e16e7a2` and deployed on 2026-12-11.
+The live site serves that build, and its engine files, `build-files.json`
+and the Lichess callback answer 200. Figures were measured on a 4-vCPU
+container unless marked otherwise.
+
+**The first CI run on `main` failed.** It found six browser checks and the
+WebKit engine smoke failing, none of which failed here. The cause was the
+font: this container has Inter, and CI's Ubuntu runners have DejaVu Sans,
+which is wider. Four were real layout bugs for anyone whose sans-serif is
+DejaVu, as on many Linux desktops, at 200% text on a phone:
+
+- the Pause and Resume clock button ran past both edges at 320 px;
+- the library's sort control was 3 px too narrow for "Longest first";
+- "Chess.com" ran past the PGN dialog;
+- a fetch error quoting a long username ran past the dialog.
+
+All four now wrap or fit. The other three failures were races in the
+checks: each waited a fixed number of frames, or 400 ms, for a resize or a
+search that can take longer on a busy runner. They now wait for the resize
+or the search itself. The fix is on the branch, and every check passes here with fontconfig
+set to reject Inter, which gives CI's DejaVu Sans.
 
 **Part 1, bugs and operations.** B1–B14 are fixed, each with a test. O3
 (deploys gated on `npm run verify`) and O4 (a live-site check after each
-deploy and daily) are done. Two items need the owner:
+deploy and daily) are done. O1 (merge and deploy) is done. One item needs
+the owner:
 
-- **O1:** merge and deploy.
-- **O2:** turn on Enforce HTTPS.
-
-Until then the live site is still the October build. On 2026-12-11 its
-engine files, `build-files.json` and the Lichess callback still answered
-404, which is what the live-site check reports.
+- **O2:** turn on Enforce HTTPS. On 2026-12-11, `http://teozeng.dev/web-chess/`
+  still answered 200 rather than redirecting.
 
 **Part 2, a review you can trust.** R1–R5 are done. R1 is not quite what
 was planned:
@@ -213,14 +228,14 @@ and throttling only emulates a slow device; it is not a real phone.
 | # | State |
 |---|---|
 | A1 | Three steps: the Review tab, Engine Lab and the graphs load on demand; then the startup code goes into one chunk; then the Analyze tab and the Settings controls load on demand. From before A1 to now, with F1–F5 added in between: app JS at startup 141.6 → **126.4 KB** gzip; critical path 259.7 → 243.5 KB; `App.tsx` 10,685 → **9,922** lines. **Not met:** the 120 KB and 8,000-line targets. What remains in `App.tsx` is mostly logic, not markup, so the next step is the review store rather than more lazy components. |
-| A2 | Done: every check runs and every failure is reported; CI runs 4 shards; the real-engine smoke runs in Chromium and WebKit. Regression tests cover B1, B2, B3 and B6. axe runs on the main screens and dialogs at desktop and phone sizes, and finds nothing. **Not done:** Playwright Test, a fixed font in CI, and the 10-minute target. Here, the 287 checks in two shards take 22–27 minutes per shard on a shared 4-vCPU container. The four CI shards have not run on this branch yet, since that needs a pull request or a dispatch. |
+| A2 | Done: every check runs and every failure is reported; CI runs 4 shards; the real-engine smoke runs in Chromium and WebKit. Regression tests cover B1, B2, B3 and B6. axe runs on the main screens and dialogs at desktop and phone sizes, and finds nothing. **Not done:** Playwright Test, a fixed font in CI, and the 10-minute target. On CI the four shards took 9–12 minutes each on the first run on `main`; here, two shards take 22–27 minutes each. CI's font is DejaVu Sans rather than a pinned one, and the suite now passes under it as well as under Inter. |
 | A3 | Done: Vite 8, Vitest 5, ESLint 10, React 19.2.9, react-chessboard 5.12.4. **Waiting:** TypeScript 7, since typescript-eslint 8.75 accepts TypeScript below 6.1 only; React 19.3, which adds 8.7 KB gzip to the critical path for features the app does not use. **Not done:** Playwright 1.66, which needs its own browser build. |
 
 Against the milestone's own checklist:
 
 | Done when | Now |
 |---|---|
-| Live over HTTPS; deploys gated; `main` green for two weeks | Deploys are gated. The rest waits on O1 and O2; the two weeks start then. |
+| Live over HTTPS; deploys gated; `main` green for two weeks | Live and gated. HTTPS is not enforced yet (O2). `main` is not green yet: the browser suite failed on the first run, and the fix is on the branch. |
 | Identical grades with any worker count and either build, in CI | Yes, in `npm test` |
 | Every screen and dialog works offline after one visit, in CI | Yes, for every part that loads on demand. The worker stores every file of the build after one visit. The offline checks then open each such dialog, the Settings controls and the three Analysis tabs offline, on a host with the isolation headers and on one without. |
 | A username import reaches a populated "Due today" queue with no account | Yes: the background-review check imports by username with the archive mocked, and the reader's costly moves reach the deck |

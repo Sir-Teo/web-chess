@@ -5233,9 +5233,20 @@ button.pv-move:focus-visible {
   }
 
   /* Keep full clock labels beside navigation when space permits.
-     Its decorative icon can yield room without shrinking the touch target. */
+     Its decorative icon can yield room without shrinking the touch target.
+     Where even its own row is too narrow the label wraps rather than hanging
+     past both edges: at 200% text on a 320px phone, "Pause clock" in DejaVu
+     Sans (the default sans on many Linux desktops) is 284px against 272. */
+  .watch-controls .wc-play {
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .watch-controls button.wc-btn-clock {
     font-size: 1rem;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
   }
 
   .wc-btn-clock svg,

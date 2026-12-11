@@ -12,6 +12,32 @@ const browsers = { chromium, firefox, webkit }
 const REVIEW_GAME = /^(Review Game|Re-run review)$/
 const widths = (process.env.SMOKE_WIDTHS || '1280,375').split(',').map(Number)
 
+/**
+ * Waits until the board has stopped resizing after a text-size change.
+ *
+ * The app re-reads the text size from a ResizeObserver, re-renders on the
+ * next frame, and the board then measures its new space: several frames, each
+ * as slow as the machine. A fixed 400ms was enough here and not on CI's
+ * WebKit, whose screenshot still showed the 1x layout under 2x text. Waits at
+ * least that long, then until three readings 100ms apart agree.
+ */
+async function waitForBoardToSettle(page, { minMs = 400, timeoutMs = 10000 } = {}) {
+  const read = () => page.evaluate(() => {
+    const board = document.querySelector('.board-surface')?.getBoundingClientRect()
+    const main = document.querySelector('.main-container')?.getBoundingClientRect()
+    return board && main ? [board.width, board.height, board.bottom - main.bottom].map(Math.round).join(',') : 'missing'
+  })
+  const started = Date.now()
+  let previous = await read(), stable = 0
+  while (Date.now() - started < timeoutMs) {
+    await page.waitForTimeout(100)
+    const now = await read()
+    stable = now === previous ? stable + 1 : 0
+    previous = now
+    if (stable >= 2 && Date.now() - started >= minMs) return
+  }
+}
+
 async function checkNativeConsoleLimits(page) {
   const command = page.getByRole('textbox', { name: 'UCI command', exact: true })
   const submit = async text => { await command.fill(text); await command.press('Enter') }
@@ -396,22 +422,28 @@ async function main() {
           await page.keyboard.press('Enter')
           assert.equal(await guide.getAttribute('open'), null)
           stage = 'enlarged text and reading space'
-          await page.evaluate(() => {
-            document.documentElement.style.fontSize = '32px'
+          const toTop = () => page.evaluate(() => {
             document.querySelector('.main-container').scrollTop = 0
             document.querySelector('.right .panel-inner').scrollTop = 0
           })
-          await page.waitForTimeout(400)
-          const boardFits = await page.evaluate(() => {
+          await page.evaluate(() => { document.documentElement.style.fontSize = '32px' })
+          await toTop()
+          await waitForBoardToSettle(page)
+          await toTop()
+          const boardFit = await page.evaluate(() => {
             const board = document.querySelector('.board-surface').getBoundingClientRect()
             const main = document.querySelector('.main-container').getBoundingClientRect()
             const stage = document.querySelector('.board-stage')
             const stageRect = stage.getBoundingClientRect()
-            return (board.bottom <= main.bottom + 1 || (getComputedStyle(stage).overflowY === 'auto' && stage.scrollHeight > stage.clientHeight))
+            const stageScrolls = getComputedStyle(stage).overflowY === 'auto' && stage.scrollHeight > stage.clientHeight
+            const fits = (board.bottom <= main.bottom + 1 || stageScrolls)
               && board.left >= stageRect.left && board.right <= stageRect.right + 1
               && document.documentElement.scrollWidth <= innerWidth
+            const round = rect => [rect.left, rect.top, rect.right, rect.bottom].map(Math.round)
+            return { fits, board: round(board), main: round(main), stage: round(stageRect), stageScrolls,
+              pageWidth: document.documentElement.scrollWidth, compactChrome: document.querySelector('.app-shell')?.dataset.compactChrome ?? null }
           })
-          assert.equal(boardFits, true, 'text-only enlargement clips the board without a way to reach it')
+          assert.equal(boardFit.fits, true, `text-only enlargement clips the board without a way to reach it: ${JSON.stringify(boardFit)}`)
           // Opening labels can make the minimum-size board taller than its
           // stage even with compact toolbars. Keyboard focus must reveal both
           // ends completely, including a piece that was already partly visible.
