@@ -8,18 +8,30 @@
 }
 
 .command-palette .dialog-header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    /* A row that wraps, so the title keeps its words whole. When "Commands"
+       and Close cannot share a line (a narrow phone at 200% text, or a wider
+       fallback font such as DejaVu Sans), Close moves under the title instead
+       of the title breaking as "Command|s". A two-column grid with
+       `overflow-wrap: anywhere` broke the word, because `anywhere` lets the
+       title shrink below its longest word. */
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
     gap: 0.5rem;
     padding: 0.75rem 1rem 0;
 }
 
 .command-palette .dialog-header h2 {
-    min-width: 0;
-    overflow-wrap: anywhere;
+    flex: 1 1 auto;
+    max-width: 100%;
+    /* Breaks only a word longer than the whole dialog; unlike `anywhere`, it
+       leaves the title's minimum width at its longest word. */
+    overflow-wrap: break-word;
 }
 
 .command-palette-close {
+    flex: none;
+    margin-inline-start: auto;
     display: grid;
     place-items: center;
     min-width: 44px;
@@ -47,14 +59,6 @@
 @container (max-width: 10rem) {
     .command-palette :is(.dialog-header, .dialog-body) {
         padding-inline: 0.75rem;
-    }
-
-    .command-palette .dialog-header h2 {
-        grid-column: 1 / -1;
-    }
-
-    .command-palette-close {
-        grid-column: 2;
     }
 }
 

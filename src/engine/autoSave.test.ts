@@ -357,10 +357,18 @@ describe('the game that was being played', () => {
     expect(normalizeAutoSavedPlay(null)).toBeUndefined()
   })
 
+  /** Learner is level 0; a game against it must come back as Learner, not Beginner. */
+  it('keeps a Learner game at Learner', () => {
+    expect(normalizeAutoSavedPlay({ ...play, difficulty: 0 })?.difficulty).toBe(0)
+    const { storage } = stubStorage()
+    writeAutoSavedGame('1. e4 *', 1, storage, 5, undefined, { ...play, difficulty: 0 })
+    expect(readAutoSavedGame(storage)?.play?.difficulty).toBe(0)
+  })
+
   /** A stale difficulty should still load a game, not discard it. */
   it('clamps the difficulty instead of rejecting the session', () => {
     expect(normalizeAutoSavedPlay({ ...play, difficulty: 99 })?.difficulty).toBe(8)
-    expect(normalizeAutoSavedPlay({ ...play, difficulty: 0 })?.difficulty).toBe(1)
+    expect(normalizeAutoSavedPlay({ ...play, difficulty: -3 })?.difficulty).toBe(0)
     expect(normalizeAutoSavedPlay({ ...play, difficulty: 'hard' })?.difficulty).toBe(4)
   })
 
