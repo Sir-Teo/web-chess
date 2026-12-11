@@ -49,6 +49,8 @@ not scattered over small files that load at startup anyway:
   (`engine/bulkReviewBrowser.ts`) is fetched in idle time and carries on;
   otherwise nothing loads until the dialog (`components/BulkReviewDialog.tsx`)
   opens.
+- Insights (`components/InsightsDialog.tsx` with `engine/insightsBrowser.ts`),
+  read only when the dialog opens.
 - The piece sets other than the board's own (`assets/pieces/<set>/`), one
   chunk each, through `components/pieceArt.tsx`. A reader who chose one gets
   it before the first render (`main.tsx` waits up to 1.5 s for it), so the
@@ -134,6 +136,22 @@ pauses on its own after two games in a row fail or when saved reviews are
 full. One tab at a time works on it, through a Web Lock
 (`web-chess-bulk-review`); another tab shows its progress and takes over if
 that tab closes.
+
+Insights (`engine/insights.ts`) reads every saved review again with the
+Review tab's own rows (`buildReviewRows` over the saved readings), for the
+side that is one of the reader's names; a review where neither or both
+players are is counted and left out. It sums accuracy and costly moves by
+phase, results and accuracy by opening family (the ECO name before its
+colon), mistakes and blunders made from the same position in two or more
+games (`positionKey`, as the deck uses), and costly moves played short of
+time, from `[%clk]`: under 15% of the starting clock, between 10 and 30
+seconds. A sentence that claims a pattern needs enough moves behind it
+(`components/insightsText.ts`); otherwise only the numbers are shown. The
+reviews are read in one transaction, then the games a few at a time with the
+page given a turn every 12 ms or so. Replaying a game is nearly all the cost
+(about 15 ms for a 60-move game on a laptop), so each reading is kept for the
+visit (`engine/insightsBrowser.ts`): reopening Insights, or adding a name,
+reads only what it has not read before.
 
 ## Storage and services
 

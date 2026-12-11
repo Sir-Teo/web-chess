@@ -14661,6 +14661,208 @@ async function checkBackgroundReview(browser) {
 }
 
 /**
+ * Insights from your games (F3).
+ *
+ * Desktop: four games are reviewed in the background (the Opera game twice,
+ * as two games, a quick win, and a game between two strangers), and the
+ * finished list hands over to Insights for the reader's name: the record,
+ * the openings by name, the position gone wrong in twice with a picture of
+ * it, and the review left out. A repeated mistake opens its game on the
+ * board at the position before it, with focus on the analysis status.
+ * Adding a name counts that player's game too.
+ *
+ * Phone: with no reviews, Insights says where they come from and hands over
+ * to the background review; with reviews and no name, it asks which player
+ * is the reader; it fits the screen.
+ */
+async function checkInsights(browser) {
+  const readings = operaGameReadings()
+  const me = 'DukeKarl'
+  const tagged = (white, black, site, date, result, moves) =>
+    `[Event "Rated blitz game"]\n[Site "https://lichess.org/${site}"]\n[Date "${date}"]\n[White "${white}"]\n[Black "${black}"]\n[Result "${result}"]\n\n${moves}`
+  const quick = '1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0'
+  const operaTwice = [
+    tagged('Morphy', me, 'opera0a1', '2026.12.04', '1-0', OPERA_GAME),
+    tagged('Morphy', me, 'opera0b2', '2026.12.03', '1-0', OPERA_GAME),
+  ]
+  const archiveOf = games => games.join('\n\n')
+  const settings = extra => ({ workspaceMode: 'analysis', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, ...extra })
+  const standIn = async (page, archive, extra) => {
+    await page.addInitScript(fakeEngineScript('practice-ownership'))
+    await page.addInitScript(({ readings, settings, archive }) => {
+      window.__practiceReadings = readings
+      const prior = window.fetch
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href)
+        if (url.hostname === 'lichess.org' && url.pathname.startsWith('/api/games/user/')) {
+          return Promise.resolve(new Response(archive, { headers: { 'Content-Type': 'application/x-chess-pgn' } }))
+        }
+        return prior(input, init)
+      }
+      if (sessionStorage.getItem('insights-seeded')) return
+      sessionStorage.setItem('insights-seeded', '1')
+      localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify(settings))
+    }, { readings, settings: settings(extra), archive })
+  }
+  const fromPalette = async (page, query, id) => {
+    await page.getByTestId('command-palette-btn').click()
+    await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill(query)
+    await page.locator(`[data-command-id="${id}"] button`).click()
+  }
+  /** Fetch the stood-in archive for the reader and wait for the list to finish. */
+  const reviewArchive = async (page, games) => {
+    await fromPalette(page, 'Review your recent games', 'review-my-games')
+    const bulk = page.getByRole('dialog', { name: 'Review your games' })
+    await bulk.getByRole('button', { name: 'Lichess', exact: true }).click()
+    await bulk.getByLabel('Your Lichess username').fill(me)
+    await bulk.getByLabel('Games', { exact: true }).fill(String(games))
+    await bulk.getByRole('button', { name: 'Fetch and review', exact: true }).click()
+    await bulk.locator('.bulk-state').filter({ hasText: `Reviewed ${games} games.` }).waitFor({ timeout: 150000 })
+    return bulk
+  }
+  const insightsDialog = page => page.getByRole('dialog', { name: 'Insights from your games' })
+  const heading = async dialog => (await dialog.locator('.bulk-count').innerText()).replace(/\s+/g, ' ').trim()
+
+  // ── Desktop: the finished list hands over, a repeated mistake opens its game, a name is added ──
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await standIn(page, archiveOf([...operaTwice, tagged(me, 'Rival', 'quick0c3', '2026.12.02', '1-0', quick), tagged('Ann', 'Bob', 'other0d4', '2026.12.01', '1-0', quick)]), {})
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const bulk = await reviewArchive(page, 4)
+      await bulk.getByRole('button', { name: 'See what your games say', exact: true }).click()
+      await bulk.waitFor({ state: 'detached' })
+      const dialog = insightsDialog(page)
+      await dialog.locator('.bulk-count').waitFor({ timeout: 20000 })
+      const counted = await heading(dialog)
+      assert(counted.startsWith('3 games · 1 win, 0 draws, 2 losses · accuracy '), `Insights counted "${counted}"`)
+      await dialog.getByText('A first look, from 3 games. Patterns firm up over twenty games or so.').waitFor()
+      assert(await dialog.getByRole('heading', { name: 'Where your games go wrong' }).count() === 1, 'there is no phase section')
+      assert(await dialog.locator('.insights-phases > li').count() >= 1, 'the phase section is empty')
+
+      // Openings by name, most played first, each opening onto its games.
+      const openings = await dialog.locator('.insights-opening').evaluateAll(buttons => buttons.map(button => button.innerText.replace(/\s+/g, ' ').trim()))
+      assert(openings.length === 2 && openings[0].startsWith('Philidor Defense C41 2 games · 0 wins, 0 draws, 2 losses')
+        && openings[1].startsWith("Bishop's Opening C23 1 game · 1 win, 0 draws, 0 losses"), `the openings read ${JSON.stringify(openings)}`)
+      const philidor = dialog.locator('.insights-opening').first()
+      await philidor.click()
+      assert(await philidor.getAttribute('aria-expanded') === 'true', 'the opening did not open')
+      const listed = await dialog.locator('.insights-opening-games > li > span').evaluateAll(items => items.map(item => item.textContent))
+      assert(JSON.stringify(listed) === JSON.stringify([`Morphy vs ${me} · 2026.12.04 · loss`, `Morphy vs ${me} · 2026.12.03 · loss`]), `Philidor lists ${JSON.stringify(listed)}`)
+
+      // The position gone wrong in twice: a picture from Black's side, and each time to open.
+      const repeat = dialog.locator('.insights-repeat').first()
+      assert((await repeat.locator('.insights-repeat-text > p').innerText()) === 'You went wrong here in 2 games.', 'the first repeat is not the twice-made blunder')
+      const picture = await repeat.locator('.insights-thumb').evaluate(board => ({
+        squares: board.children.length,
+        pieces: board.querySelectorAll('img, svg').length,
+        square: Math.abs(board.getBoundingClientRect().width - board.getBoundingClientRect().height) < 1.5,
+        hidden: board.getAttribute('aria-hidden'),
+      }))
+      // Before 10... cxb5, after five captures: 14 white pieces and 13 black.
+      assert(picture.squares === 64 && picture.pieces === 27 && picture.square && picture.hidden === 'true', `the picture is ${JSON.stringify(picture)}`)
+      const times = await repeat.locator('.insights-move').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')))
+      assert(JSON.stringify(times) === JSON.stringify([
+        `Open 10... cxb5, a blunder, in Morphy vs ${me} · 2026.12.04`,
+        `Open 10... cxb5, a blunder, in Morphy vs ${me} · 2026.12.03`,
+      ]), `the repeat opens ${JSON.stringify(times)}`)
+      await dialog.getByText('None of these games recorded the clock.').waitFor()
+      await dialog.getByText('1 saved review is not counted: neither player is one of your names.').waitFor()
+
+      // The older time opens on the board, at the position before the blunder.
+      await repeat.getByRole('button', { name: `Open 10... cxb5, a blunder, in Morphy vs ${me} · 2026.12.03`, exact: true }).click()
+      await dialog.waitFor({ state: 'detached' })
+      await page.getByTestId('key-moments').filter({ hasText: 'cxb5' }).waitFor({ timeout: 15000 })
+      await page.waitForFunction(() => document.querySelector('#chessboard-square-b5 [data-piece]')?.getAttribute('data-piece') === 'wN'
+        && document.querySelector('#chessboard-square-c6 [data-piece]')?.getAttribute('data-piece') === 'bP', null, { timeout: 5000 })
+        .catch(() => assert(false, 'the game did not open at the position before 10... cxb5'))
+      await page.waitForFunction(() => document.activeElement?.classList.contains('analysis-context-row'), null, { timeout: 3000 })
+        .catch(async () => assert(false, `focus went to ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`))
+      const opened = await page.evaluate(() => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}'))
+      assert(opened.workspaceMode === 'analysis', 'the review did not open in Analysis')
+
+      // Another name of yours counts that player's games too.
+      await fromPalette(page, 'Insights', 'insights')
+      await dialog.locator('.bulk-count').waitFor({ timeout: 20000 })
+      await dialog.getByRole('button', { name: 'Add a name', exact: true }).click()
+      await dialog.getByRole('group', { name: 'Which player is you?' }).waitFor()
+      const choices = await dialog.locator('.bulk-player').evaluateAll(labels => labels.map(label => label.textContent.replace(/\s+/g, ' ').trim()))
+      assert(JSON.stringify(choices) === JSON.stringify(['Morphy2 games', 'Ann1 game', 'Bob1 game', 'Rival1 game']), `the other players are ${JSON.stringify(choices)}`)
+      assert(await dialog.getByRole('button', { name: 'Show my insights', exact: true }).isDisabled(), 'a name could be added without choosing one')
+      await dialog.getByRole('radio', { name: /^Ann/ }).check()
+      await dialog.getByRole('button', { name: 'Show my insights', exact: true }).click()
+      await dialog.locator('.bulk-count').filter({ hasText: /^4 games · 2 wins, 0 draws, 2 losses/ }).waitFor({ timeout: 20000 })
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}').playerNames?.includes('Ann'))
+      assert(await dialog.getByRole('button', { name: 'Add a name', exact: true }).count() === 0, 'every review counts, yet a name is still asked for')
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'command-palette-btn', null, { timeout: 3000 })
+        .catch(async () => assert(false, `closing Insights left focus on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`))
+      assert(errors.length === 0, `insights (desktop) errors: ${errors.join('; ')}`)
+      console.log('  insights (1280px): the finished list handed over; 3 of 4 reviews counted with their record, openings by name and the blunder made twice, pictured; it opened at the position before; a second name counted the fourth')
+    } finally {
+      await context.close()
+    }
+  }
+
+  // ── Phone: nothing yet, then a question, then a page that fits ──
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', hasTouch: true, isMobile: true })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await standIn(page, archiveOf(operaTwice), { playerNames: [] })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await fromPalette(page, 'Insights', 'insights')
+      const dialog = insightsDialog(page)
+      await dialog.getByText(/^Insights come from games you have reviewed\./).waitFor({ timeout: 20000 })
+      await dialog.getByRole('button', { name: 'Review your recent games', exact: true }).click()
+      const bulk = page.getByRole('dialog', { name: 'Review your games' })
+      await bulk.waitFor()
+      assert(await dialog.count() === 0, 'Insights stayed open under the background review')
+      await page.keyboard.press('Escape')
+      await bulk.waitFor({ state: 'detached' })
+
+      // Reviewed, then the name forgotten: Insights asks whose games these are.
+      await reviewArchive(page, 2)
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => {
+        const stored = JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}')
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ ...stored, playerNames: [] }))
+      })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await fromPalette(page, 'Insights', 'insights')
+      await dialog.getByRole('group', { name: 'Which player is you?' }).waitFor({ timeout: 20000 })
+      const choices = await dialog.locator('.bulk-player').evaluateAll(labels => labels.map(label => label.textContent.replace(/\s+/g, ' ').trim()))
+      assert(JSON.stringify(choices) === JSON.stringify([`${me}2 games`, 'Morphy2 games']), `the players are ${JSON.stringify(choices)}`)
+      assert(await dialog.getByRole('radio', { name: new RegExp(`^${me}`) }).isChecked(), 'the player in the most games was not offered first')
+      await dialog.getByRole('button', { name: 'Show my insights', exact: true }).click()
+      await dialog.locator('.bulk-count').filter({ hasText: /^2 games · 0 wins, 0 draws, 2 losses/ }).waitFor({ timeout: 20000 })
+      const fit = await page.evaluate(() => {
+        const panel = document.querySelector('.insights-dialog').getBoundingClientRect()
+        const buttons = [...document.querySelectorAll('.insights-dialog button')].filter(button => button.getClientRects().length)
+          .map(button => button.getBoundingClientRect())
+        const thumb = document.querySelector('.insights-thumb').getBoundingClientRect()
+        return {
+          overflow: document.documentElement.scrollWidth > innerWidth,
+          panelInside: panel.left >= 0 && panel.right <= innerWidth + 0.5,
+          buttonsTall: buttons.every(box => box.height >= 40),
+          buttonsInside: buttons.every(box => box.left >= 0 && box.right <= innerWidth + 0.5),
+          thumb: Math.round(thumb.width),
+        }
+      })
+      assert(!fit.overflow && fit.panelInside && fit.buttonsTall && fit.buttonsInside && fit.thumb >= 80, `Insights does not fit a phone: ${JSON.stringify(fit)}`)
+      assert(errors.length === 0, `insights (phone) errors: ${errors.join('; ')}`)
+      console.log('  insights (390px): with no reviews it handed over to the background review; with no name it asked whose games these are; the page fit')
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
  * The installed app opens what is shared with it (F4).
  *
  * A share from another app arrives as `?share_text=` and friends (the
@@ -26649,6 +26851,7 @@ async function main() {
       'piece-sets': checkPieceSetsAndCapturedPieces,
       'mistake-deck': checkTheMistakeDeck,
       'background-review': checkBackgroundReview,
+      'insights': checkInsights,
       'lookup-failures': checkAFailedLookupSaysSoPlainly,
       'graph-guide': checkGraphEstimateGuide,
       'board-canvas': checkBoardCanvas,
@@ -27662,6 +27865,7 @@ async function main() {
       checkPieceSetsAndCapturedPieces,
       checkTheMistakeDeck,
       checkBackgroundReview,
+      checkInsights,
       checkAFailedLookupSaysSoPlainly,
       checkTheLibrarySurvivesABackup,
       checkLibraryBackupLimits,

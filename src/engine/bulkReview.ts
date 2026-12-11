@@ -102,9 +102,9 @@ export function bulkGameTitle(headers: Readonly<Record<string, string>>, index: 
  * The players in a set of pasted games, most games first, for "Which one is
  * you?". Read from the tags alone, so a long paste is not parsed twice.
  */
-export function playersByGames(pgns: readonly string[]): Array<{ name: string; games: number }> {
+export function playersByGames(pgns: readonly string[], limit = MAX_BULK_GAMES): Array<{ name: string; games: number }> {
   const counts = new Map<string, { name: string; games: number }>()
-  for (const pgn of pgns.slice(0, MAX_BULK_GAMES)) {
+  for (const pgn of pgns.slice(0, limit)) {
     const { headers } = readPgnHeaderSection(pgn)
     const seen = new Set<string>()
     for (const field of ['White', 'Black'] as const) {

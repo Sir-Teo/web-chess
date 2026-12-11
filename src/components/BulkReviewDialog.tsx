@@ -33,6 +33,8 @@ type Props = {
   /** Open a finished game's saved review on the board. */
   onOpenReview: (id: string) => Promise<void>
   onPractise: () => void
+  /** What the reviewed games say together. */
+  onInsights?: () => void
 }
 
 function itemText(item: BulkItem, current: { id: string; done: number; total: number } | null): string {
@@ -53,7 +55,7 @@ function itemText(item: BulkItem, current: { id: string; done: number; total: nu
  * with the dialog closed, and after the tab is closed and opened again.
  */
 export function BulkReviewDialog({
-  open, onClose, bulk, depth, playerNames, handover, onHandoverTaken, onRememberName, onOpenReview, onPractise,
+  open, onClose, bulk, depth, playerNames, handover, onHandoverTaken, onRememberName, onOpenReview, onPractise, onInsights,
 }: Props) {
   const panelRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
@@ -298,6 +300,11 @@ export function BulkReviewDialog({
           {queue && !showForm && !asking && (
             <>
               <p id={statusId} className="bulk-state" role="status">{state}</p>
+              {!hasWork && progress.done > 0 && onInsights && (
+                <p className="bulk-next">
+                  <button type="button" className="btn-cancel" onClick={onInsights}>See what your games say</button>
+                </p>
+              )}
               <div className="bulk-bar" aria-hidden="true">
                 <span style={{ width: `${progress.total ? ((progress.total - progress.waiting) / progress.total) * 100 : 0}%` }} />
               </div>

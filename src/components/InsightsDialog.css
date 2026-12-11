@@ -1,0 +1,275 @@
+/* ── Insights ─────────────────────────────────────────
+   What the saved reviews say, taken together: four short sections, each
+   line opening the game it is about. Shares the background-review dialog's
+   type scale and question styles. */
+.insights-dialog {
+    max-width: 560px;
+}
+
+.insights-dialog .dialog-body {
+    padding: 0.9rem 1.4rem 0.4rem;
+}
+
+.insights-section {
+    margin-bottom: 1.1rem;
+}
+
+.insights-section h3 {
+    margin: 0 0 0.45rem;
+    font-size: 0.9rem;
+    font-weight: 650;
+    color: var(--text-primary);
+}
+
+.insights-lead {
+    margin: 0 0 0.6rem;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--text-primary);
+}
+
+.insights-phases,
+.insights-openings,
+.insights-repeats,
+.insights-moves,
+.insights-opening-games {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.insights-phases > li {
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    margin-bottom: 0.35rem;
+}
+
+.insights-phases > li.insights-weakest {
+    border-color: color-mix(in srgb, var(--danger) 55%, var(--border-subtle));
+}
+
+.insights-phase-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.75rem;
+    row-gap: 0.1rem;
+    font-size: 0.82rem;
+    color: var(--text-primary);
+}
+
+.insights-phase-name {
+    font-weight: 600;
+    min-width: 6.5rem;
+}
+
+.insights-phase-accuracy,
+.insights-phase-costly {
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.insights-phase-costly {
+    margin-left: auto;
+}
+
+.insights-moves {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin-top: 0.4rem;
+}
+
+/* A whole row is the button: the move, what it was, and the game. */
+.insights-move {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    align-items: baseline;
+    column-gap: 0.5rem;
+    width: 100%;
+    min-height: 40px;
+    padding: 0.35rem 0.55rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.8rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.insights-move:hover {
+    border-color: var(--accent);
+}
+
+.insights-move-san {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.insights-move-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
+.insights-blunder {
+    color: var(--danger);
+}
+
+.insights-mistake {
+    color: var(--warning);
+}
+
+.insights-inaccuracy {
+    color: var(--text-secondary);
+}
+
+.insights-move-game {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    font-size: 0.74rem;
+}
+
+.insights-openings > li {
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.insights-openings > li:last-child {
+    border-bottom: 0;
+}
+
+.insights-opening {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1rem;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.4rem 0.2rem;
+    background: transparent;
+    border: 0;
+    color: var(--text-primary);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.insights-opening-name {
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+.insights-opening-name::before {
+    content: '▸ ';
+    color: var(--text-secondary);
+}
+
+.insights-opening[aria-expanded="true"] .insights-opening-name::before {
+    content: '▾ ';
+}
+
+.insights-eco,
+.insights-opening-numbers,
+.insights-result {
+    font-size: 0.74rem;
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+
+.insights-opening-games {
+    padding: 0 0 0.5rem 1rem;
+}
+
+.insights-opening-games > li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.2rem 0;
+    font-size: 0.8rem;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+.insights-repeat {
+    display: grid;
+    grid-template-columns: 7.5rem 1fr;
+    gap: 0.75rem;
+    align-items: start;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.insights-repeat:last-child {
+    border-bottom: 0;
+}
+
+.insights-repeat-text {
+    min-width: 0;
+}
+
+.insights-repeat-text > p {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--text-primary);
+}
+
+.insights-thumb {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    aspect-ratio: 1;
+    width: 100%;
+    border-radius: 3px;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px var(--border-subtle);
+}
+
+.insights-thumb > span {
+    display: block;
+    aspect-ratio: 1;
+}
+
+.insights-clock {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.2rem 0.9rem;
+    margin: 0 0 0.4rem;
+    font-size: 0.82rem;
+}
+
+.insights-clock dt {
+    color: var(--text-secondary);
+}
+
+.insights-clock dd {
+    margin: 0;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 420px) {
+    .insights-dialog .dialog-body {
+        padding-inline: 1rem;
+    }
+
+    .insights-repeat {
+        grid-template-columns: 5.5rem 1fr;
+    }
+
+    .insights-phase-costly {
+        margin-left: 0;
+    }
+
+    .insights-move {
+        grid-template-columns: auto 1fr;
+    }
+
+    .insights-move-game {
+        grid-column: 1 / -1;
+    }
+}

@@ -35,6 +35,10 @@ Live at <https://teozeng.dev/web-chess/>.
   after another while you play, saved as reviews, with your costly moves
   added to the mistake deck. The list carries on after the tab is closed and
   opened again, and only one tab works on it at a time.
+- Insights from your games: across your saved reviews, which phase costs
+  you most, how each opening goes for you, the positions you have gone wrong
+  in more than once (pictured), and whether running short of time is behind
+  your costly moves. Every line opens that game at that position.
 
 **Practice**
 - Drill a line from memory, and replay your own critical moments. Any move

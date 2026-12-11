@@ -55,6 +55,30 @@ export async function listSavedReviews(): Promise<SavedReviewSummary[]> {
   })
 }
 
+/**
+ * Every saved review in full, newest first, in one readonly transaction:
+ * what Insights reads. A record that no longer reads as a review is counted,
+ * not thrown, so one damaged run does not hide the rest.
+ */
+export async function loadEverySavedReview(): Promise<{ reviews: SavedReview[]; unreadable: number }> {
+  return transaction('readonly', (store, setResult) => {
+    const reviews: SavedReview[] = []
+    let unreadable = 0
+    const request = store.openCursor()
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (!cursor) {
+        setResult({ reviews: reviews.sort((a, b) => b.finishedAt - a.finishedAt || a.id.localeCompare(b.id)), unreadable })
+        return
+      }
+      const saved = readSavedReview(cursor.value)
+      if (saved) reviews.push(saved)
+      else unreadable += 1
+      cursor.continue()
+    }
+  })
+}
+
 /** One readonly transaction takes a consistent snapshot for a portable backup. */
 export async function snapshotSavedReviews(): Promise<unknown[]> {
   return transaction('readonly', (store, setResult) => {

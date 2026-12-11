@@ -193,3 +193,11 @@
         text-align: left;
     }
 }
+
+.bulk-next {
+    margin: -0.3rem 0 0.8rem;
+}
+
+.bulk-next .btn-cancel {
+    min-height: 40px;
+}
