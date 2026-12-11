@@ -332,35 +332,6 @@ export function PgnDialog({ open, initialTab = 'import', initialArchive = null, 
      * work starts, rather than seconds of frozen screen with a button that
      * looks unpressed.
      */
-    const handleImportDatabase = async () => {
-        /*
-         * The guard is a ref because `databaseBusy` is state, and state is not
-         * readable in the tick it is set; without it, each extra click in that
-         * tick imports the whole file again.
-         *
-         * The two frames below widen that window: the button cannot disable
-         * until React renders the label they wait for, and a reader presses
-         * again *because* the screen has not moved yet.
-         */
-        if (!databaseGames || !onImportManyToLibrary || databaseBusyRef.current) return
-        databaseBusyRef.current = true
-        setDatabaseBusy(true)
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-        try {
-            const result = onImportManyToLibrary(databaseGames)
-            if (!result.ok) {
-                setError(result.error ?? 'Those games could not be added.')
-                return
-            }
-            setError(null)
-            setStatus(result.note ?? `Added ${databaseGames.length} games to the library.`)
-            setImportText('')
-            setImportFileName(null)
-        } finally {
-            databaseBusyRef.current = false
-            setDatabaseBusy(false)
-        }
-    }
 
     const handlePickImportFile = () => {
         cancelPendingImport()
@@ -586,6 +557,36 @@ export function PgnDialog({ open, initialTab = 'import', initialArchive = null, 
     const databaseImportHint = databaseGames && databaseGames.length > 1 ? PGN_MULTIPLE_GAMES_ERROR : null
     const importTextError = (error === databaseImportHint ? null : error)
         ?? (databaseImportHint ? null : importContentError)
+
+    const handleImportDatabase = async () => {
+        /*
+         * The guard is a ref because `databaseBusy` is state, and state is not
+         * readable in the tick it is set; without it, each extra click in that
+         * tick imports the whole file again.
+         *
+         * The two frames below widen that window: the button cannot disable
+         * until React renders the label they wait for, and a reader presses
+         * again *because* the screen has not moved yet.
+         */
+        if (!databaseGames || !onImportManyToLibrary || databaseBusyRef.current) return
+        databaseBusyRef.current = true
+        setDatabaseBusy(true)
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        try {
+            const result = onImportManyToLibrary(databaseGames)
+            if (!result.ok) {
+                setError(result.error ?? 'Those games could not be added.')
+                return
+            }
+            setError(null)
+            setStatus(result.note ?? `Added ${databaseGames.length} games to the library.`)
+            setImportText('')
+            setImportFileName(null)
+        } finally {
+            databaseBusyRef.current = false
+            setDatabaseBusy(false)
+        }
+    }
 
     const handleLoadFen = () => {
         if (fenValidationError) {

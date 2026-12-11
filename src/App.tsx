@@ -4528,7 +4528,7 @@ function App() {
     const root = currentLineNodes[0]
     if (!root) return null
     const moves = currentLineNodes.slice(1).map(node => node.uci).filter((uci): uci is string => Boolean(uci))
-    let rootTurn: 'w' | 'b' = 'w'
+    let rootTurn: 'w' | 'b'
     try {
       rootTurn = new Chess(root.fen).turn()
     } catch {

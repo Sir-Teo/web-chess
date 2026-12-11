@@ -115,12 +115,12 @@ async function request(
     // the request in flight, so the rejection that comes back is an abort. Read
     // the other way round, every timeout would surface as "the reader changed
     // their mind" and the panel would say nothing at all.
-    if (timedOut) throw new Error(archiveTimedOutMessage(source))
+    if (timedOut) throw new Error(archiveTimedOutMessage(source), { cause: error })
     if (options.signal?.aborted || isLichessAbortError(error)) throw error
     // `fetchLichessResource` has already turned a dropped connection into a
     // sentence; anything raw from `fetch` still reads "Failed to fetch".
     if (error instanceof Error && error.message.includes('could not be reached')) throw error
-    throw new Error(archiveUnreachableMessage(source))
+    throw new Error(archiveUnreachableMessage(source), { cause: error })
   } finally {
     if (timer !== undefined) clearTimeout(timer)
     options.signal?.removeEventListener('abort', abortFromCaller)

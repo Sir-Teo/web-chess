@@ -110,7 +110,7 @@ export async function exchangeLichessCode(
   } catch {
     throw new LichessLoginError('Could not reach Lichess to finish logging in. Check the connection and try again.')
   }
-  let payload: unknown = null
+  let payload: unknown
   try {
     payload = await response.json()
   } catch {
