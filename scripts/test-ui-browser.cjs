@@ -925,7 +925,7 @@ async function checkCommandMoveEntry(browser) {
       await toggle.click()
       const paletteInput = page.getByRole('combobox', { name: 'Search commands', exact: true })
       const entry = page.locator('.move-entry input')
-      const command = page.locator('[data-command-id="enter-move"] button')
+      const command = page.locator('[data-command-id="enter-move"]')
       const query = async (chord = false) => {
         if (chord) await page.keyboard.press('Control+k')
         else await page.getByTestId('command-palette-btn').click()
@@ -1328,7 +1328,7 @@ async function checkEngineRetry(browser, { viaCommand = false, layouts = [[1280,
           await paletteOpener.click()
           const input = page.getByRole('combobox', { name: 'Search commands', exact: true })
           await input.fill('Retry analysis engine')
-          const command = page.locator('[data-command-id="retry-analysis-engine"] button')
+          const command = page.locator('[data-command-id="retry-analysis-engine"]')
           assert(await command.isEnabled(), 'failed analysis engine cannot be retried from Commands')
           if (kind === 'runtime') await command.click()
           else await input.press('Enter')
@@ -1338,7 +1338,7 @@ async function checkEngineRetry(browser, { viaCommand = false, layouts = [[1280,
           await paletteOpener.click()
           const input = page.getByRole('combobox', { name: 'Search commands', exact: true })
           await input.fill('Retry analysis engine')
-          const command = page.locator('[data-command-id="retry-analysis-engine"] button')
+          const command = page.locator('[data-command-id="retry-analysis-engine"]')
           assert(await command.isDisabled() && (await command.innerText()).includes(reason), `analysis retry lacks unavailable reason: ${reason}`)
           await input.press('Enter')
           assert(await input.count() === 1, 'unavailable analysis retry closed Commands')
@@ -1433,7 +1433,7 @@ async function checkAnalysisRetryCommand(browser) {
         await page.getByTestId('command-palette-btn').click()
         const input = page.getByRole('combobox', { name: 'Search commands', exact: true })
         await input.fill('Retry analysis engine')
-        const command = page.locator('[data-command-id="retry-analysis-engine"] button')
+        const command = page.locator('[data-command-id="retry-analysis-engine"]')
         assert(await command.isDisabled() && (await command.innerText()).includes(reason), `analysis retry lacks ${reason}`)
         await input.press('Enter')
         assert(await input.count() === 1 && await page.evaluate(before => window.__engineCount === before && !window.__uciCommands.some(command => command.startsWith('go ')), before), 'unavailable retry woke an engine or closed Commands')
@@ -5677,8 +5677,9 @@ async function checkCoachNotes(browser) {
         assert(JSON.stringify(noted) === JSON.stringify(['Bxb5+ Great', 'Rxd7 Miss', 'Qb8+ Brilliant']),
           `the coach notes are not on the scripted moves: ${JSON.stringify(noted)}`)
         assert(/brilliant 1/i.test(summary) && /great 1/i.test(summary) && /miss 1/i.test(summary), `the coach notes summary is wrong: ${summary}`)
-        const label = await page.locator('.review-move-row', { hasText: 'Qb8+' }).getAttribute('aria-label')
-        assert(/Brilliant/.test(label), `the Brilliant note is not in the row's name: ${label}`)
+        // The row is named by its content: the move, then its grade and note.
+        const named = await page.getByRole('button', { name: /^Go to 16\. Qb8\+\W+Best\W+Brilliant\b/ }).count()
+        assert(named === 1, `the Brilliant note is not in the row's name (${named} rows named so)`)
         // Black played none of them: the counts follow the side filter.
         await page.locator('.review-filter-row').getByRole('button', { name: 'Black', exact: true }).click()
         assert(await page.getByTestId('review-coach-notes').count() === 0, 'Black-only counts still show White\'s notes')
@@ -5782,9 +5783,9 @@ async function checkAFinishedReviewLeadsWithItsKeyMoments(browser) {
           .map(move => move.textContent.replace(/\s+/g, ' ').trim())])))
       const coach = view === 'beginner'
       const expected = {
-        costly: ['10... cxb5Blunder', '12... Rd8Mistake'],
-        missed: [`13. Rxd7Inaccuracy${coach ? ' · Miss' : ''}`],
-        good: [`11. Bxb5+Best${coach ? ' · Great' : ''}`, `16. Qb8+Best${coach ? ' · Brilliant' : ''}`],
+        costly: ['10... cxb5 Blunder', '12... Rd8 Mistake'],
+        missed: [`13. Rxd7 Inaccuracy${coach ? ' · Miss' : ''}`],
+        good: [`11. Bxb5+ Best${coach ? ' · Great' : ''}`, `16. Qb8+ Best${coach ? ' · Brilliant' : ''}`],
       }
       assert(JSON.stringify(groups) === JSON.stringify(expected),
         `(${label}) the moments are not grouped as scripted: ${JSON.stringify(groups)}`)
@@ -5798,7 +5799,8 @@ async function checkAFinishedReviewLeadsWithItsKeyMoments(browser) {
       await count.filter({ hasText: 'Key moment 2 of 5' }).waitFor()
       await card.getByRole('button', { name: 'Previous key moment, 10... cxb5', exact: true }).click()
       await count.filter({ hasText: 'Key moment 1 of 5' }).waitFor()
-      await card.getByRole('button', { name: 'Review position before 13. Rxd7', exact: true }).click()
+      // A row is named by what it shows, the grade included, not the move alone.
+      await card.getByRole('button', { name: /^Review position before 13\. Rxd7 Inaccuracy\b/ }).click()
       await count.filter({ hasText: 'Key moment 4 of 5' }).waitFor()
       await waitForBoardPiece(page, 'd7', 'Black knight')
 
@@ -6771,7 +6773,7 @@ async function checkOpponentRetry(browser, scenarios = ['step', 'chosen-focus', 
           && Math.abs(document.querySelector('.main-container').getBoundingClientRect().height - innerHeight) < 1)
         const viaCommand = scenario.startsWith('command')
         const paletteInput = page.getByRole('combobox', { name: 'Search commands', exact: true })
-        const retryCommand = page.locator('[data-command-id="retry-opponent"] button')
+        const retryCommand = page.locator('[data-command-id="retry-opponent"]')
         const queryRetry = async () => {
           if (scenario === 'command') await page.keyboard.press('Control+k')
           else await page.getByTestId('command-palette-btn').click()
@@ -6821,7 +6823,7 @@ async function checkOpponentRetry(browser, scenarios = ['step', 'chosen-focus', 
           if (scenario === 'position-root') await page.getByRole('button', { name: 'Go to first position', exact: true }).click()
           await page.getByTestId('command-palette-btn').click()
           await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Play from this position')
-          await page.locator('[data-command-id="play-from-here"] button').click()
+          await page.locator('[data-command-id="play-from-here"]').click()
           assert(await page.locator('.mtree-chip').count() === 0, 'Play from here kept the old moves instead of the selected root')
           assert(await page.locator('#chessboard-square-e4 [data-piece="wP"]').count() === (scenario === 'position-game' ? 1 : 0), 'Play from here changed its selected position')
           await page.evaluate(scenario => { window.__previewEndingPv = scenario === 'position-game' ? 'g1f3' : 'e7e5' }, scenario)
@@ -7433,7 +7435,7 @@ async function checkAPaletteTabCommandGoesThere(browser) {
     const choose = async id => {
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
       await page.locator('.command-palette').waitFor()
-      await page.locator(`[data-command-id="${id}"] button`).click()
+      await page.locator(`[data-command-id="${id}"]`).click()
       await page.locator('.command-palette').waitFor({ state: 'detached' })
     }
     const preference = () => page.evaluate(() => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1')).rightPanelWidth)
@@ -8061,7 +8063,7 @@ async function checkPositionSetupKeyboard(browser) {
       await page.locator('#chessboard-square-e4 [data-piece="wP"]').waitFor()
       await page.getByTestId('command-palette-btn').click()
       await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('set up position')
-      const command = page.locator('[data-command-id="setup-position"] button')
+      const command = page.locator('[data-command-id="setup-position"]')
       assert(await command.isEnabled(), 'Commands cannot open the position editor from the starting board')
       await command.focus()
       await page.keyboard.press('Enter')
@@ -10414,7 +10416,7 @@ async function checkInternationalLibrarySearch(browser) {
       await page.getByTestId('command-palette-btn').click()
       const commands = page.getByRole('combobox', { name: 'Search commands', exact: true })
       await commands.fill('re\u0301view')
-      await page.locator('[data-command-id="tab-review"] button').waitFor()
+      await page.locator('[data-command-id="tab-review"]').waitFor()
       await commands.press('Enter')
       await page.getByRole('button', { name: 'Review', exact: true }).waitFor()
       assert(await page.getByRole('button', { name: 'Review', exact: true }).getAttribute('aria-pressed') === 'true', 'accented Commands query did not open the matching tab')
@@ -10458,7 +10460,7 @@ async function checkLibraryEditing(browser) {
       await page.getByTestId('command-palette-btn').click()
       const commands = page.getByRole('combobox', { name: 'Search commands', exact: true })
       await commands.fill('save game')
-      assert(await page.locator('[data-command-id="save-library"] button').isEnabled(), 'Save game to Library is unavailable after a move')
+      assert(await page.locator('[data-command-id="save-library"]').isEnabled(), 'Save game to Library is unavailable after a move')
       await commands.press('Enter')
       const dialog = page.locator('.library-dialog')
       const name = dialog.locator('[data-library-name]')
@@ -11004,7 +11006,7 @@ async function checkAutoSaveCursor(browser) {
       const fen = async () => {
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('copy fen')
-        await page.locator('[data-command-id="copy-fen"] button').click()
+        await page.locator('[data-command-id="copy-fen"]').click()
         await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
         return page.evaluate(() => window.__cursorCopies.at(-1))
       }
@@ -11234,11 +11236,11 @@ async function checkPositionStudyNotes(browser) {
       const copyCommand = async () => {
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('copy pgn')
-        return page.locator('[data-command-id="copy-pgn"] button')
+        return page.locator('[data-command-id="copy-pgn"]')
       }
       assert(await (await copyCommand()).isDisabled(), 'the untouched standard board offers an empty game copy')
       await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('save game')
-      const saveCommand = page.locator('[data-command-id="save-library"] button')
+      const saveCommand = page.locator('[data-command-id="save-library"]')
       assert(await saveCommand.isDisabled() && (await page.locator('[data-command-id="save-library"]').innerText()).includes('before saving'), 'an untouched board offers a save without a reason')
       await page.keyboard.press('Escape')
       const importText = async text => {
@@ -11631,7 +11633,7 @@ async function checkKeyboardPremoves(browser, cases = [['White', 'queued'], ['Bl
           await pgn.waitFor({ state: 'detached' })
           await page.getByTestId('command-palette-btn').click()
           await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Play from this position')
-          await page.locator('[data-command-id="play-from-here"] button').click()
+          await page.locator('[data-command-id="play-from-here"]').click()
         }
         await page.getByRole('button', { name: 'Set AI speed to Fast', exact: true }).click()
         if (side === 'White') {
@@ -14133,7 +14135,7 @@ async function checkPieceSetsAndCapturedPieces(browser) {
       && decodeURIComponent(document.querySelector('[data-square="e8"] [data-piece] > img').src.split(',')[1]).includes('linearGradient'), null, { message: 'the board did not change to Firi' })
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
     await page.locator('.command-palette').waitFor()
-    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-command-id="download-position-image"] button').click()])
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-command-id="download-position-image"]').click()])
     const bytes = fs.readFileSync(await download.path())
     const gold = await page.evaluate(async base64 => {
       const image = new Image()
@@ -14520,7 +14522,7 @@ async function checkBackgroundReview(browser) {
       const openFromPalette = async () => {
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Review your recent games')
-        await page.locator('[data-command-id="review-my-games"] button').click()
+        await page.locator('[data-command-id="review-my-games"]').click()
       }
       await openFromPalette()
       const dialog = page.getByRole('dialog', { name: 'Review your games' })
@@ -14661,6 +14663,118 @@ async function checkBackgroundReview(browser) {
 }
 
 /**
+ * axe on every main screen and dialog, on a desktop and a phone (A2): no
+ * WCAG 2.2 A or AA violation, colour contrast included. Each screen is
+ * reached the way a reader reaches it, through the command palette, and
+ * read with its dialog open, so the page behind it counts too. A finished
+ * review is read as it lands and on its first key moment.
+ */
+async function checkAccessibilityAudit(browser) {
+  const axeSource = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8')
+  const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa']
+  const audit = async (page, where) => {
+    // axe reads computed colours: let fades and slides finish first.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await page.waitForTimeout(300)
+    const violations = await page.evaluate(async tags => {
+      const result = await window.axe.run(document, { runOnly: { type: 'tag', values: tags }, resultTypes: ['violations'] })
+      return result.violations.map(violation => ({
+        id: violation.id,
+        impact: violation.impact,
+        count: violation.nodes.length,
+        nodes: violation.nodes.slice(0, 3).map(node => `${node.target.join(' ')}${node.any[0]?.message ? ` (${node.any[0].message})` : ''}`),
+      }))
+    }, TAGS)
+    return violations.map(found => `${where}: ${found.id} [${found.impact}] ×${found.count}: ${found.nodes.join(' | ')}`)
+  }
+  const fromPalette = async (page, query, id) => {
+    await page.getByTestId('command-palette-btn').click()
+    await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill(query)
+    await page.locator(`[data-command-id="${id}"]`).click()
+  }
+  const dialogs = [
+    { name: 'New game', query: 'New game', id: 'new-game' },
+    { name: 'PGN and FEN', query: 'PGN and FEN', id: 'pgn' },
+    { name: 'Library', query: 'Library', id: 'library' },
+    { name: 'Mistake deck', query: 'Practise your mistakes', id: 'practise-mistakes' },
+    { name: 'Background review', query: 'Review your recent games', id: 'review-my-games' },
+    { name: 'Insights', query: 'Insights from your games', id: 'insights' },
+  ]
+  const layouts = [
+    { label: '1280px, dark', options: { viewport: { width: 1280, height: 900 }, colorScheme: 'dark' } },
+    { label: '390px, light', options: { viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true, deviceScaleFactor: 2 } },
+  ]
+  const found = []
+  for (const layout of layouts) {
+    const context = await browser.newContext({ ...layout.options, reducedMotion: 'reduce' })
+    await context.addInitScript({ content: axeSource })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByTestId('start-card').waitFor()
+      found.push(...await audit(page, `Play (${layout.label})`))
+
+      for (const dialog of dialogs) {
+        await fromPalette(page, dialog.query, dialog.id)
+        const shown = page.locator('[role="dialog"][aria-modal="true"]').last()
+        await shown.waitFor()
+        await page.locator('.lazy-dialog-panel').waitFor({ state: 'detached' })
+        found.push(...await audit(page, `${dialog.name} (${layout.label})`))
+        await page.keyboard.press('Escape')
+        await shown.waitFor({ state: 'detached' })
+      }
+
+      await page.getByTestId('command-palette-btn').click()
+      await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('review')
+      found.push(...await audit(page, `Command palette (${layout.label})`))
+      await page.keyboard.press('Escape')
+
+      await fromPalette(page, 'Settings', 'settings')
+      await page.locator('.settings-body .switch-control').first().waitFor()
+      found.push(...await audit(page, `Settings (${layout.label})`))
+      await page.keyboard.press('Escape')
+      await page.locator('.settings-body').waitFor({ state: 'detached' })
+
+      await fromPalette(page, 'Analysis mode', 'mode-analysis')
+      await page.locator('.coach-card').waitFor()
+      found.push(...await audit(page, `Analysis, Analyze tab (${layout.label})`))
+      await fromPalette(page, 'Review', 'tab-review')
+      await page.locator('.review-scaffold').first().waitFor()
+      found.push(...await audit(page, `Analysis, Review tab (${layout.label})`))
+      await fromPalette(page, 'Engine Lab', 'tab-lab')
+      await page.locator('.engine-lab-card').first().waitFor()
+      found.push(...await audit(page, `Analysis, Engine Lab (${layout.label})`))
+
+      // A finished review, then its first key moment with the why-line.
+      const reviewPage = await context.newPage()
+      reviewPage.on('pageerror', error => errors.push(error.message))
+      await reviewPage.addInitScript(fakeEngineScript('practice-ownership'))
+      await reviewPage.addInitScript(readings => {
+        window.__practiceReadings = readings
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1 }))
+      }, operaGameReadings())
+      await reviewPage.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await reviewPage.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
+      await reviewPage.locator('.pgn-dialog textarea').fill(OPERA_GAME)
+      await reviewPage.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      const moments = reviewPage.getByTestId('key-moments')
+      await moments.waitFor({ timeout: 30000 })
+      found.push(...await audit(reviewPage, `Finished review (${layout.label})`))
+      await moments.getByRole('button', { name: /^First key moment, / }).click()
+      await reviewPage.locator('.key-moment-count').filter({ hasText: 'Key moment 1 of' }).waitFor()
+      found.push(...await audit(reviewPage, `Finished review, first key moment (${layout.label})`))
+      assert(errors.length === 0, `accessibility audit (${layout.label}) page errors: ${errors.join('; ')}`)
+    } finally {
+      await context.close()
+    }
+  }
+  assert(found.length === 0, `axe found ${found.length} violation${found.length === 1 ? '' : 's'}:\n  ${found.join('\n  ')}`)
+  console.log('  accessibility: axe finds no WCAG 2.2 A or AA violation on Play, the six dialogs, the palette, Settings, the three Analysis tabs and a finished review, at 1280px dark and 390px light')
+}
+
+/**
  * Insights from your games (F3).
  *
  * Desktop: four games are reviewed in the background (the Opera game twice,
@@ -14707,7 +14821,7 @@ async function checkInsights(browser) {
   const fromPalette = async (page, query, id) => {
     await page.getByTestId('command-palette-btn').click()
     await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill(query)
-    await page.locator(`[data-command-id="${id}"] button`).click()
+    await page.locator(`[data-command-id="${id}"]`).click()
   }
   /** Fetch the stood-in archive for the reader and wait for the list to finish. */
   const reviewArchive = async (page, games) => {
@@ -14915,7 +15029,7 @@ async function checkTheAppOpensWhatIsSharedWithIt(browser) {
   const choose = async (page, id) => {
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
     await page.locator('.command-palette').waitFor()
-    await page.locator(`[data-command-id="${id}"] button`).click()
+    await page.locator(`[data-command-id="${id}"]`).click()
     await page.locator('.command-palette').waitFor({ state: 'detached' })
   }
 
@@ -20172,7 +20286,7 @@ async function checkShortDesktopDialogs(browser) {
       }
       await input.fill('settings')
       await visible(input, 'Commands filtered search', false)
-      const settings = page.locator('[data-command-id="settings"] button')
+      const settings = page.locator('[data-command-id="settings"]')
       await visible(settings, 'Commands Settings')
       await page.screenshot({ path: `/tmp/web-chess-short-dialogs-${height}-${rem}-${theme}-commands-after.png` })
       await settings.press('Enter')
@@ -23118,7 +23232,7 @@ async function checkPgnDownloadRecovery(browser) {
         const exportCommand = async () => {
           await page.getByTestId('command-palette-btn').click()
           await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('export pgn')
-          return page.locator('[data-command-id="export-pgn"] button')
+          return page.locator('[data-command-id="export-pgn"]')
         }
         const unavailable = await exportCommand()
         assert(await unavailable.isDisabled() && (await page.locator('[data-command-id="export-pgn"]').textContent()).includes('No game or position study'), 'the empty standard board offers a meaningless PGN export')
@@ -24491,7 +24605,7 @@ async function checkPracticeOwnsTheBoard(browser) {
       const practiceCommand = async () => {
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('show practice move')
-        return page.locator('[data-command-id="practice-reveal"] button')
+        return page.locator('[data-command-id="practice-reveal"]')
       }
       const disabledPracticeCommand = async reason => {
         const command = await practiceCommand()
@@ -24789,7 +24903,7 @@ async function checkReturnToDrill(browser) {
           await page.getByTestId('command-palette-btn').click()
           await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Return to the drill question')
           const row = page.locator('[data-command-id="drill-return"]')
-          assert(await row.locator('button').isDisabled() && (await row.innerText()).includes(reason), `the unavailable return command omits its reason: ${reason}`)
+          assert(await row.isDisabled() && (await row.innerText()).includes(reason), `the unavailable return command omits its reason: ${reason}`)
           await page.keyboard.press('Escape')
           await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
         }
@@ -24853,7 +24967,7 @@ async function checkReturnToDrill(browser) {
         assert(await card.count() === 0, 'the fixture did not leave the drill card behind')
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Return to the drill question')
-        await page.locator('[data-command-id="drill-return"] button').click({ timeout: 5000 })
+        await page.locator('[data-command-id="drill-return"]').click({ timeout: 5000 })
         await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
         assert(await page.getByRole('button', { name: 'Analyze', exact: true }).getAttribute('aria-pressed') === 'true', 'the return command left the drill card in another tab')
         await card.getByText(`Not the line. It plays ${answer}.`, { exact: true }).waitFor()
@@ -25048,7 +25162,7 @@ async function checkDrillRevealAction(browser) {
           await page.getByTestId('command-palette-btn').click()
           await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Show the drill move')
           const row = page.locator('[data-command-id="drill-reveal"]')
-          assert(await row.locator('button').isDisabled() && (await row.innerText()).includes(reason), `the unavailable hint command omits its reason: ${reason}`)
+          assert(await row.isDisabled() && (await row.innerText()).includes(reason), `the unavailable hint command omits its reason: ${reason}`)
           await page.keyboard.press('Escape')
           await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
         }
@@ -25096,7 +25210,7 @@ async function checkDrillRevealAction(browser) {
         }
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Show the drill move')
-        await page.locator('[data-command-id="drill-reveal"] button').click()
+        await page.locator('[data-command-id="drill-reveal"]').click()
         await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
         const next = side === 'White' ? 'Nf3' : 'Nc6'
         await card.getByText(`The line plays ${next}.`, { exact: true }).waitFor()
@@ -26204,7 +26318,7 @@ async function checkCommandCopyFailures(browser) {
       await page.evaluate(() => { window.__commandCopyMode = 'success' })
       await page.getByTestId('command-palette-btn').click()
       await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('copy position link')
-      await page.locator('[data-command-id="copy-position-link"] button').click()
+      await page.locator('[data-command-id="copy-position-link"]').click()
       await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
       const initialLink = await page.evaluate(() => window.__commandCopies.at(-1))
       assert(new URLSearchParams(new URL(initialLink).hash.slice(1)).get('fen') === new (require('chess.js').Chess)().fen(), 'the untouched board cannot share an exact starting-position link')
@@ -26215,7 +26329,7 @@ async function checkCommandCopyFailures(browser) {
       const run = async (id, query) => {
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill(query)
-        await page.locator(`[data-command-id="${id}"] button`).click()
+        await page.locator(`[data-command-id="${id}"]`).click()
         await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
       }
       const commands = [['copy-fen', 'copy fen', 'FEN'], ['copy-pgn', 'copy pgn', 'PGN'], ['copy-game-link', 'copy game link', 'Game link'], ['copy-position-link', 'copy position link', 'Position link']]
@@ -26285,7 +26399,7 @@ async function checkCommandCopyFailures(browser) {
       await shared.keyboard.press('Escape')
       await shared.getByTestId('command-palette-btn').click()
       await shared.getByRole('combobox', { name: 'Search commands', exact: true }).fill('copy position link')
-      assert(await shared.locator('[data-command-id="copy-position-link"] button').isEnabled(), 'a standalone position cannot share its own link')
+      assert(await shared.locator('[data-command-id="copy-position-link"]').isEnabled(), 'a standalone position cannot share its own link')
       assert(errors.length === 0, `Commands clipboard errors: ${errors.join('; ')}`)
       assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'Commands clipboard feedback overflows')
       console.log(`  command copy (${width}px, ${scale}x): exact FEN, Unicode PGN, replayable game link and an actual variation-position link; zero-move recipient can share; old rejected/successful replies cannot replace newer feedback`)
@@ -26320,54 +26434,48 @@ async function checkCommandPaletteKeyboard(browser) {
       const square = page.locator('#chessboard-square-a1')
       const before = await square.boundingBox()
       /*
-       * Tab until Flip board has focus, rather than assuming how many
-       * presses that takes. Two is Chromium's answer and the suite asserted
-       * it; Firefox stops somewhere else on the way and the whole run died
-       * there, at the thirty-third result line. Where an engine puts its tab
-       * stops is the engine's business -- this pass has already had to learn
-       * that once, from WebKit skipping buttons entirely -- and the property
-       * here is what happens once the command has focus.
+       * The commands are a combobox's options: reached from the search field
+       * with the arrow keys, never by Tab, since an option's content is not a
+       * control a screen reader can name. Tab goes between the field and
+       * Close (WebKit skips buttons, so it may only ever find the field), and
+       * never into the list.
        */
-      const flipFocused = () => page.locator('[data-command-id="flip-board"] button')
-        .evaluate(el => el === document.activeElement)
-      let reachedFlip = false
       const visited = []
-      for (let press = 0; press < 10 && !reachedFlip; press += 1) {
+      for (let press = 0; press < 6; press += 1) {
         await page.keyboard.press('Tab')
         visited.push(await page.evaluate(() => {
           const active = document.activeElement
-          return active?.closest('[data-command-id]')?.getAttribute('data-command-id')
-            || active?.getAttribute('aria-label') || active?.tagName?.toLowerCase() || 'nothing'
+          if (active?.closest('[data-command-id]')) return `command ${active.closest('[data-command-id]').getAttribute('data-command-id')}`
+          if (!active?.closest('.command-palette')) return `outside: ${active?.tagName?.toLowerCase() || 'nothing'}`
+          return active.getAttribute('aria-label') || active.tagName.toLowerCase()
         }))
-        reachedFlip = await flipFocused()
       }
-      /*
-       * WebKit never gets there: it tabs to text fields and skips buttons, so
-       * the path reads ["body","Search commands","body","Search commands",...]
-       * for as long as you press. That is the same platform rule that made
-       * the skip links unreachable in Safari earlier in this pass, and it is
-       * not a defect here -- the palette's keyboard model is the combobox one
-       * it advertises, type to filter and arrow to select, which the block
-       * below this exercises and which works in every engine.
-       *
-       * So where Tab cannot reach a command, focus it and carry on. What is
-       * being tested is what happens once a command has focus, not the route
-       * a given engine takes to it.
-       */
-      if (!reachedFlip) {
-        console.log(`  palette: ${BROWSER_NAME} does not tab to command buttons (${JSON.stringify(visited.slice(0, 4))}); focusing directly`)
-        await page.locator('[data-command-id="flip-board"] button').focus()
-        reachedFlip = await flipFocused()
-      }
-      assert(reachedFlip, `Flip board could not be focused at all; Tab went ${JSON.stringify(visited)}`)
+      // WebKit's Tab, skipping buttons, passes through the page's body on
+      // its way back to the field; what matters is that it stops on no row.
+      const stops = BROWSER_NAME === 'webkit' ? ['Search commands', 'Close Commands', 'outside: body'] : ['Search commands', 'Close Commands']
+      assert(visited.every(stop => stops.includes(stop)), `Tab left the palette's two controls: ${JSON.stringify(visited)}`)
+      assert(await page.locator('.command-palette-list :is([tabindex], button, a, input)').count() === 0,
+        'a command row holds a focusable control')
+
+      // Keys pressed on Close are not the page's shortcuts.
+      await page.getByRole('button', { name: 'Close Commands', exact: true }).focus()
       await page.keyboard.press('f')
       const whileOpen = await square.boundingBox()
-      assert(Math.abs(whileOpen.x - before.x) < 1, 'a background shortcut flipped the board while a command button was focused')
+      assert(Math.abs(whileOpen.x - before.x) < 1, 'a background shortcut flipped the board while the palette had focus')
       assert(await page.locator('.panel.top').evaluate(el => el.inert), 'the modal palette leaves the toolbar interactive')
       assert(await page.locator('.board-stage').evaluate(el => el.inert), 'the modal palette leaves the board interactive')
       await page.keyboard.press('n')
       assert(await page.getByRole('dialog').count() === 1 && await page.locator('.command-palette').isVisible(),
         'a background shortcut opened a second dialog over the palette')
+
+      // Typed in the field, a letter filters; Enter runs the highlighted row.
+      const search = page.getByRole('combobox', { name: 'Search commands', exact: true })
+      await search.focus()
+      await page.keyboard.type('Flip board')
+      const flipBoardIsHighlighted = await search.getAttribute('aria-activedescendant')
+      assert(flipBoardIsHighlighted?.endsWith('-flip-board'), `typing "Flip board" highlighted ${flipBoardIsHighlighted}`)
+      const stillThere = await square.boundingBox()
+      assert(Math.abs(stillThere.x - before.x) < 1, 'typing "f" in the search field flipped the board')
       await page.keyboard.press('Enter')
       await page.waitForFunction(() => !document.querySelector('[role="dialog"]'))
       const after = await square.boundingBox()
@@ -26530,7 +26638,7 @@ async function checkPaletteReading(browser) {
         const box = await input.boundingBox()
         if (width <= 560) assert(Math.abs(box.y - start.y) <= 1, `filtering moved the phone search field: ${JSON.stringify({ width, scale, query, before: start.y, after: box.y })}`)
       }
-      assert(await page.locator('[data-command-id="enter-move"] button').isDisabled(), 'reading an unavailable reason enabled the action')
+      assert(await page.locator('[data-command-id="enter-move"]').isDisabled(), 'reading an unavailable reason enabled the action')
       await page.getByRole('button', { name: 'Close Commands', exact: true }).click()
       assert(errors.length === 0, `palette reading errors: ${errors.join('; ')}`)
       assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'readable palette overflows the viewport')
@@ -26568,7 +26676,7 @@ async function checkCommandPaletteLayout(browser) {
       assert(layout.onScreen && !layout.overflow, `command dialog overflows at ${width}x${height}, ${scale}x`)
       assert(layout.hintFits && layout.labelFits, `command name or disabled reason is clipped at ${width}x${height}, ${scale}x`)
       await input.fill('settings')
-      await page.locator('[data-command-id="settings"] button').click()
+      await page.locator('[data-command-id="settings"]').click()
       await page.locator('.settings-body').waitFor({ state: 'visible' })
       console.log(`  command layout (${width}x${height}, ${scale}x text): dialog, full label and reason fit; selection opens Settings`)
     } finally { await context.close() }
@@ -26852,6 +26960,7 @@ async function main() {
       'mistake-deck': checkTheMistakeDeck,
       'background-review': checkBackgroundReview,
       'insights': checkInsights,
+      'accessibility': checkAccessibilityAudit,
       'lookup-failures': checkAFailedLookupSaysSoPlainly,
       'graph-guide': checkGraphEstimateGuide,
       'board-canvas': checkBoardCanvas,
@@ -27866,6 +27975,7 @@ async function main() {
       checkTheMistakeDeck,
       checkBackgroundReview,
       checkInsights,
+      checkAccessibilityAudit,
       checkAFailedLookupSaysSoPlainly,
       checkTheLibrarySurvivesABackup,
       checkLibraryBackupLimits,

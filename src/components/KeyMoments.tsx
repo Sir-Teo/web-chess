@@ -114,23 +114,27 @@ export function KeyMoments({
                 role="group"
                 aria-label={`Key moment before ${moveName(moment)}`}
             >
+                {/* Named by what it shows, after a verb that only a screen
+                    reader hears: the grade, the cost and the best move are
+                    as much the row's label as the move is. (The spaces keep
+                    the words apart when read; grids lay out none.) */}
                 <button
                     type="button"
                     className="critical-moment-main"
                     disabled={!reachable(moment)}
-                    aria-label={`Review position before ${moveName(moment)}`}
                     title={hideAnswers ? undefined : bestHint ?? undefined}
                     onClick={() => onGoTo(moment)}
                 >
+                    <span className="visually-hidden">Review position before </span>
                     <span className="critical-moment-move">
-                        <strong>{moveName(moment)}</strong>
+                        <strong>{moveName(moment)}</strong>{' '}
                         <span>{REVIEW_LABELS[moment.quality]}{note && ` · ${COACH_NOTE_LABELS[note]}`}</span>
                     </span>
                     {group !== 'good' && (
-                        <span className="critical-moment-impact">{reviewImpactLabel(moment.deltaCp)}</span>
+                        <>{' '}<span className="critical-moment-impact">{reviewImpactLabel(moment.deltaCp)}</span></>
                     )}
                     {group !== 'good' && bestHint && !hideAnswers && (
-                        <span className="critical-moment-best">{bestHint}</span>
+                        <>{' '}<span className="critical-moment-best">{bestHint}</span></>
                     )}
                 </button>
                 {group !== 'good' && bestHint && reachable(moment) && (

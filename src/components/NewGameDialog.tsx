@@ -130,7 +130,7 @@ export function NewGameDialog({
                                     data-selected-mode={mode === opt.value ? 'true' : undefined}
                                 >
                                     <span className="mode-icon">{opt.icon}</span>
-                                    <strong>{opt.label}</strong>
+                                    <strong>{opt.label}</strong>{' '}
                                     <span className="mode-desc">{opt.description}</span>
                                 </button>
                             ))}
@@ -153,7 +153,7 @@ export function NewGameDialog({
                                     aria-pressed={timeControlId === preset.id}
                                     aria-label={`${preset.label}: ${preset.blurb}`}
                                 >
-                                    <strong>{preset.label}</strong>
+                                    <strong>{preset.label}</strong>{' '}
                                     <span>{preset.blurb}</span>
                                 </button>
                             ))}

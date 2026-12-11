@@ -96,11 +96,11 @@
     background: var(--glass-3);
 }
 
-.command-palette-button:disabled {
+.command-palette-row[aria-disabled='true'] .command-palette-button {
     cursor: default;
 }
 
-.command-palette-button:disabled :is(.command-palette-label, .command-palette-key) {
+.command-palette-row[aria-disabled='true'] :is(.command-palette-label, .command-palette-key) {
     opacity: 0.55;
 }
 
@@ -119,7 +119,7 @@
     opacity: 0.7;
 }
 
-.command-palette-button:disabled .command-palette-hint {
+.command-palette-row[aria-disabled='true'] .command-palette-hint {
     color: var(--text-secondary);
     opacity: 1;
 }

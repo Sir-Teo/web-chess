@@ -262,10 +262,12 @@ export function SettingsControls({
             >
               {/* Two squares and a coordinate: the swatch shows the
                   thing that actually varies, including whether the
-                  notation is readable on the dark square. */}
+                  notation is readable on the dark square. The coordinate
+                  is drawn by the stylesheet: it is part of the picture, and
+                  the button's text should be its name alone. */}
               <span className="board-theme-chip" aria-hidden="true">
                 <span style={{ background: theme.light }} />
-                <span style={{ background: theme.dark, color: theme.ink }}>a</span>
+                <span className="board-theme-coordinate" style={{ background: theme.dark, color: theme.ink }} />
               </span>
               <span className="board-theme-name">{theme.label}</span>
             </button>

@@ -9402,7 +9402,7 @@ function App() {
                         aria-label={`Play Stockfish: ${quickStartSummary}`}
                         data-testid="quick-start"
                       >
-                        <IconBot /> Play Stockfish
+                        <IconBot /> Play Stockfish{' '}
                         <span className="start-card-summary">{quickStartSummary}</span>
                       </button>
                       {/* Shown only on a day there is something to practise: a

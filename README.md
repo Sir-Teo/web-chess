@@ -79,6 +79,8 @@ npm run dev
 The browser suite runs every check and lists the failures together at the end.
 `UI_TEST_ONLY=name,name` runs named checks: a key of `focusedChecks` in
 `scripts/test-ui-browser.cjs`, or a check's function name.
+`UI_TEST_ONLY=accessibility` runs axe (WCAG 2.2 A and AA) on the main screens
+and dialogs, at a desktop and a phone size.
 `UI_TEST_SHARD=2/4` runs a quarter of them, as CI does, and
 `UI_TEST_FAIL_FAST=1` stops at the first failure. Install its browser once with
 `npm run test:ui:install`.

@@ -3933,6 +3933,8 @@ button.pv-move:focus-visible {
    panel: the UCI was handed a 0px track and the row still overflowed by 26px,
    so the trailing verdict was clipped off. Two lines fit all of it. */
 .review-move-row {
+  /* Holds its screen-reader-only parts, which sit outside the grid. */
+  position: relative;
   width: 100%;
   display: grid !important;
   grid-template-columns: auto auto minmax(0, 1fr) auto auto;
@@ -6575,6 +6577,10 @@ button.board-theme-swatch.selected {
   font-size: 0.56rem;
   font-weight: 700;
   line-height: 1;
+}
+
+.board-theme-coordinate::after {
+  content: 'a';
 }
 
 .board-theme-name {
