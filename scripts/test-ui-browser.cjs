@@ -25713,7 +25713,7 @@ async function checkCrossOriginIsolationIsRestored(browser) {
         : `the offline page was made isolated in ${BROWSER_NAME}`)
       assert(offline.sharedArrayBuffer === WORKER_ISOLATES, 'SharedArrayBuffer does not match the isolation on the offline load')
       await expectLazyDialogsOffline(page)
-      console.log(`  offline: app rendered from cache, ${WORKER_ISOLATES ? 'still isolated' : 'unisolated as online'}; dialogs never opened online still open`)
+      console.log(`  offline: app rendered from cache, ${WORKER_ISOLATES ? 'still isolated' : 'unisolated as online'}; every dialog loaded on demand, Settings and the Analysis tabs, never opened online, still open`)
     } finally {
       await goOffline(false)
     }
@@ -25724,12 +25724,14 @@ async function checkCrossOriginIsolationIsRestored(browser) {
 }
 
 /**
- * Opens each lazily loaded dialog in turn and closes it again. Offline, these
+ * Opens each part of the app that loads on demand, and closes it again: the
+ * dialogs, the Settings controls and the three Analysis tabs. Offline, these
  * load only if the service worker stored the whole build: before it did, a
  * dialog the reader had not opened online answered "That dialog could not be
  * loaded" with no way back short of going online.
  */
 async function expectLazyDialogsOffline(page) {
+  const loadFailure = page.getByText(/could not be loaded/)
   for (const [button, label] of [
     [/^Analyze a game$/, 'PGN import'],
     [/^Open saved games library$/, 'Library'],
@@ -25738,9 +25740,42 @@ async function expectLazyDialogsOffline(page) {
     await page.getByRole('button', { name: button }).first().click()
     const dialog = page.locator('[role=dialog]').first()
     await dialog.waitFor({ state: 'visible', timeout: 10000 }).catch(() => fail(`offline, the ${label} dialog did not open`))
-    assert(!(await page.getByText('That dialog could not be loaded').count()), `offline, the ${label} dialog failed to load`)
+    assert(!(await loadFailure.count()), `offline, the ${label} dialog failed to load`)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'hidden', timeout: 5000 })
+  }
+  // The rest are reached through the command palette.
+  const fromPalette = async (query, id) => {
+    await page.getByTestId('command-palette-btn').click()
+    await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill(query)
+    await page.locator(`[data-command-id="${id}"]`).click()
+  }
+  for (const [query, id, label] of [
+    ['Practise your mistakes', 'practise-mistakes', 'mistake deck'],
+    ['Review your recent games', 'review-my-games', 'background review'],
+    ['Insights from your games', 'insights', 'Insights'],
+  ]) {
+    await fromPalette(query, id)
+    const dialog = page.locator('[role="dialog"][aria-modal="true"]').last()
+    await dialog.waitFor({ state: 'visible', timeout: 10000 }).catch(() => fail(`offline, the ${label} dialog did not open`))
+    await page.locator('.lazy-dialog-panel').waitFor({ state: 'detached', timeout: 10000 }).catch(() => fail(`offline, the ${label} dialog stayed loading`))
+    assert(!(await loadFailure.count()), `offline, the ${label} dialog failed to load`)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached', timeout: 5000 })
+  }
+  for (const [query, id, ready, label] of [
+    ['Settings', 'settings', '.settings-body .switch-control', 'Settings controls'],
+    ['Analysis mode', 'mode-analysis', '.coach-card', 'Analyze tab'],
+    ['Review', 'tab-review', '.review-scaffold', 'Review tab'],
+    ['Engine Lab', 'tab-lab', '.engine-lab-card', 'Engine Lab'],
+  ]) {
+    await fromPalette(query, id)
+    await page.locator(ready).first().waitFor({ timeout: 10000 }).catch(() => fail(`offline, the ${label} did not load`))
+    assert(!(await loadFailure.count()), `offline, the ${label} failed to load`)
+    if (id === 'settings') {
+      await page.keyboard.press('Escape')
+      await page.locator('.settings-body').waitFor({ state: 'detached', timeout: 5000 })
+    }
   }
 }
 
@@ -25855,7 +25890,7 @@ async function checkOfflineAfterOneVisitWithServerHeaders(browser) {
     await page.waitForSelector('.board-area', { timeout: 10000 }).catch(() => fail('offline after one visit, the app did not render'))
     assert(await page.evaluate(() => self.crossOriginIsolated === true), 'offline after one visit, the app lost isolation')
     await expectLazyDialogsOffline(page)
-    console.log('  offline after one visit to a host with headers: app, isolation and every dialog')
+    console.log('  offline after one visit to a host with headers: app, isolation, every dialog loaded on demand, Settings and the Analysis tabs')
   } finally {
     await context.setOffline(false).catch(() => {})
     await context.close()
