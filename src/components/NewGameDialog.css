@@ -30,11 +30,14 @@
     color: var(--text-tertiary);
 }
 
+/* Errors quote what the reader typed, and a username is one unbreakable word:
+   at 200% text on a 320px phone "“Missing_Reader”." ran past the dialog. */
 .dialog-error {
     margin: 0.65rem 0 0;
     color: var(--danger);
     font-size: 0.8rem;
     line-height: 1.4;
+    overflow-wrap: anywhere;
 }
 
 .pgn-import-status {
@@ -1137,13 +1140,19 @@
     margin-bottom: 0.9rem;
 }
 
+/* Side by side and equal while both names fit, one to a row when they do not.
+   A fixed two-column grid kept them side by side regardless: at 200% text on
+   a phone, "Chess.com" in DejaVu Sans (the default sans on many Linux
+   desktops) ran 20px past the dialog's edge. */
 .archive-source-row {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    display: flex;
+    flex-wrap: wrap;
     gap: 0.4rem;
 }
 
 .archive-source-btn {
+    flex: 1 1 0;
+    min-width: max-content;
     padding: 0.45rem 0.6rem;
     border-radius: var(--radius-md);
     border: 1.5px solid var(--border-subtle);

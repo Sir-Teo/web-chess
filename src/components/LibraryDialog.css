@@ -380,5 +380,12 @@
     .library-favorite {
         min-width: 44px;
     }
+
+    /* A native select cannot wrap, so its widest option has to fit the row.
+       At 200% text on a 320px phone, "Longest first" in DejaVu Sans (the
+       default sans on many Linux desktops) needed 227px of a 224px row. */
+    .library-sort {
+        padding-inline: 0.45rem;
+    }
 }
 
