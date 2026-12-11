@@ -1600,6 +1600,14 @@ async function checkLabSettingsStayInSync(browser) {
         }
       })
       for (const value of ['96', '128', '96']) {
+        // Each setoption is followed by isready, and the console refuses the
+        // next command until readyok ("wait for the pending command"). The
+        // setting is stored before that reply, so the next command raced it,
+        // and on CI it lost. Release engine is enabled once nothing is pending.
+        await page.waitForFunction(() => {
+          const release = [...document.querySelectorAll('button')].find(button => button.textContent === 'Release engine')
+          return release && !release.disabled
+        })
         await page.evaluate(() => { window.__labSettingSnapshots = [] })
         await input.fill(`setoption name Hash value ${value}`)
         await input.press('Enter')
@@ -2880,11 +2888,24 @@ async function checkSavedReviewDeleteFocus(browser) {
       await remove.waitFor()
       await choice.selectOption(original.id)
       await page.evaluate(() => { window.__failReviewDelete = true })
+      // CI twice lost this confirmation -- never shown, or gone before the
+      // second press -- and no local run has. The button disarms on blur, so
+      // record where focus goes and report it if that happens again.
+      await page.evaluate(() => {
+        window.__deleteFocusLog = []
+        for (const type of ['focusin', 'focusout']) document.addEventListener(type, event => {
+          const target = event.target
+          window.__deleteFocusLog.push(`${type} ${target.getAttribute?.('aria-label') || target.textContent?.trim().slice(0, 30) || target.nodeName}`)
+        }, true)
+      })
+      const withFocusLog = async error => {
+        throw new Error(`${error.message.split('\n')[0]}; focus moves: ${JSON.stringify(await page.evaluate(() => window.__deleteFocusLog.slice(-10)))}`)
+      }
       await remove.focus()
       await remove.press('Enter')
-      await confirm.waitFor({ timeout: 3000 })
+      await confirm.waitFor({ timeout: 3000 }).catch(withFocusLog)
       assert((await stored()).length === 2, 'the first delete activation removed a saved review')
-      await confirm.press('Enter')
+      await confirm.press('Enter', { timeout: 5000 }).catch(withFocusLog)
       await panel.getByRole('status').filter({ hasText: 'QA review deletion failed.' }).waitFor()
       assert(await focused(remove) && await remove.isEnabled(), 'failed deletion did not return to an enabled retry button')
       assert(await visibleFocus(remove), 'retry focus is obscured')
@@ -17361,7 +17382,22 @@ async function checkOpeningIntelFocus(browser) {
       await page.clock.runFor(50)
       await page.locator('#chessboard-square-e2').click()
       await page.locator('#chessboard-square-e4').click()
-      await page.evaluate(scale => { document.documentElement.style.fontSize = `${scale * 100}%` }, scale)
+      // The app hears of the new text size from a ResizeObserver, which reports
+      // on a real frame, then applies it on an animation frame this clock owns.
+      // Running the clock before that report left the update pending until
+      // the runFor in open() below, where it moved the token field after its
+      // reveal: on CI, 26px below an 844x390 viewport. So resolve on a
+      // ResizeObserver report of the same frame before running the clock.
+      await page.evaluate(scale => new Promise(resolve => {
+        const probe = document.createElement('span')
+        probe.style.cssText = 'position: absolute; width: 1rem; height: 1rem; visibility: hidden; pointer-events: none'
+        document.body.append(probe)
+        const before = probe.getBoundingClientRect().width
+        document.documentElement.style.fontSize = `${scale * 100}%`
+        if (probe.getBoundingClientRect().width === before) { probe.remove(); resolve(); return }
+        const observer = new ResizeObserver(() => { observer.disconnect(); probe.remove(); resolve() })
+        observer.observe(probe)
+      }), scale)
       // Settle the cloud card's own 320ms request before holding navigation retries.
       await page.clock.runFor(1500)
       const intel = page.getByRole('button', { name: 'Open Opening Intel', exact: true })
