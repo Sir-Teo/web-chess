@@ -24068,6 +24068,16 @@ function contrastProbe(scope = 'body *') {
     if (!text || element.children.length > 0) continue
     const box = element.getBoundingClientRect()
     if (box.width < 2 || box.height < 2) continue
+    // Text that is laid out but never painted: the body of a closed
+    // <details>, or anything under `content-visibility: hidden`. Chromium
+    // skips restyling it, so its computed colour can be the theme it was
+    // mounted under -- the dark theme's grey on a light panel, at the font size
+    // before the reader's 200% -- which is a failure nobody can see, and came
+    // and went with render timing. Opening it restyles it, so it is measured
+    // whenever it is open.
+    const closedDetails = element.closest('details:not([open])')
+    if (closedDetails && element.closest('summary')?.parentElement !== closedDetails) continue
+    if (element.checkVisibility && !element.checkVisibility()) continue
     const style = getComputedStyle(element)
     if (style.visibility === 'hidden' || style.opacity === '0' || style.display === 'none') continue
     if (element.closest('[inert],[aria-hidden="true"]')) continue
