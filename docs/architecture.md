@@ -30,6 +30,13 @@ it under budget). Everything the entry imports statically is built into one
 not scattered over small files that load at startup anyway:
 
 - The dialogs (new game, import, library), each its own chunk.
+- The Analyze tab (`components/AnalyzeTab.tsx`, through
+  `components/analyzeTabChunk.ts`), since the app opens in Play. When the
+  first screen is the Analyze tab, `main.tsx` waits for it as it does for a
+  piece set, so returning to Analysis never shows it loading.
+- The Settings sheet's controls (`components/SettingsControls.tsx`). The
+  sheet itself is in the entry, so it opens at once; its focus goes in once
+  the controls are there.
 - The Review tab's parts (`components/reviewTabParts.ts`): key moments,
   the report, the run notes, the book card, the move list and saved
   reviews, in one chunk.
@@ -53,11 +60,12 @@ not scattered over small files that load at startup anyway:
   read only when the dialog opens.
 - The piece sets other than the board's own (`assets/pieces/<set>/`), one
   chunk each, through `components/pieceArt.tsx`. A reader who chose one gets
-  it before the first render (`main.tsx` waits up to 1.5 s for it), so the
-  standard pieces never show first.
+  it before the first render (`main.tsx` waits up to 1.5 s for it, with the
+  Analyze tab), so the standard pieces never show first.
 
-The Analysis tabs are fetched in idle time once Analysis is on screen, and
-the graphs in idle time in either mode, so opening one rarely waits. Their
+The other Analysis tabs are fetched in idle time once Analysis is on screen,
+and the graphs, the Analyze tab and the Settings controls in idle time in
+either mode, so opening one rarely waits. Their
 wrappers come from `components/lazyChunk.ts`: once a chunk is in memory, a
 part that mounts for the first time renders at once instead of suspending
 for a frame, which would otherwise hide the whole tab behind its "Loading…"

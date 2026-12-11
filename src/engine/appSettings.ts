@@ -48,6 +48,12 @@ export function resolveTheme(preference: ThemePreference, systemPrefersLight: bo
 
 export const ANALYZE_PRESET_IDS: AnalyzePresetId[] = ['blunder-check', 'game-review', 'deep-candidate', 'mate-hunt']
 export const OPENING_RATING_PRESET_IDS: OpeningRatingPresetId[] = ['all', 'club', 'advanced']
+/** The opening explorer's rating bands: what each preset asks Lichess for. */
+export const OPENING_RATING_PRESETS: Array<{ id: OpeningRatingPresetId; label: string; ratings: number[] }> = [
+  { id: 'all', label: 'All ratings', ratings: [] },
+  { id: 'club', label: '1600-2200', ratings: [1600, 1800, 2000, 2200] },
+  { id: 'advanced', label: '2000+', ratings: [2000, 2200, 2500] },
+]
 
 export const ANALYZE_MODE_IDS: AnalyzeMode[] = ['quick', 'deep', 'infinite', 'mate', 'review']
 

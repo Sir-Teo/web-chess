@@ -3,7 +3,9 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { loadPieceArt, pieceArtNow } from './components/pieceArt'
+import { analyzeTabChunk, firstScreenShowsAnalyzeTab } from './components/analyzeTabChunk'
 import { loadPersistedSettings } from './engine/appSettings'
+import { parseFenShareHash } from './engine/shareLink'
 import { ANALYSIS_SETTINGS_STORAGE_KEY } from './storageKeys'
 
 type ErrorBoundaryState = {
@@ -53,12 +55,14 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
 }
 
 /**
- * How long the first render waits for a chosen piece set. The set is a small
- * chunk the service worker keeps, so this is a few milliseconds on any visit
- * after the one that chose it; past this, the board starts with the standard
- * pieces and changes over when the set arrives.
+ * How long the first render waits for a part of the first screen that loads
+ * on its own: a chosen piece set, or the Analyze tab. Both are small chunks
+ * the service worker keeps, so this is a few milliseconds on any visit after
+ * the first; past this, the app starts without them and they arrive after
+ * (the standard pieces, then the chosen set; a line saying the tab is on its
+ * way, then the tab).
  */
-const PIECE_SET_WAIT_MS = 1500
+const FIRST_SCREEN_WAIT_MS = 1500
 
 /**
  * Null when nothing need be waited for: the standard set, which is part of
@@ -67,7 +71,13 @@ const PIECE_SET_WAIT_MS = 1500
 function chosenPieceSetLoading(): Promise<unknown> | null {
   const id = loadPersistedSettings().pieceSetId
   if (pieceArtNow(id) !== undefined) return null
-  return Promise.race([loadPieceArt(id), new Promise(resolve => window.setTimeout(resolve, PIECE_SET_WAIT_MS))])
+  return loadPieceArt(id)
+}
+
+/** The Analyze tab, when the first screen shows it. */
+function analyzeTabLoading(): Promise<unknown> | null {
+  const sharesAPosition = parseFenShareHash(window.location.hash) !== null
+  return firstScreenShowsAnalyzeTab(loadPersistedSettings(), sharesAPosition) ? analyzeTabChunk.load() : null
 }
 
 function renderApp() {
@@ -78,7 +88,14 @@ function renderApp() {
   )
 }
 
-// A reader who chose another set should not see the standard pieces first.
-const pieceSetLoading = chosenPieceSetLoading()
-if (pieceSetLoading) void pieceSetLoading.then(renderApp)
-else renderApp()
+// A reader who chose another set should not see the standard pieces first,
+// nor one who works in Analysis a line saying the tab is loading.
+const firstScreenLoading = [chosenPieceSetLoading(), analyzeTabLoading()].filter(wait => wait !== null)
+if (firstScreenLoading.length) {
+  void Promise.race([
+    Promise.allSettled(firstScreenLoading),
+    new Promise(resolve => window.setTimeout(resolve, FIRST_SCREEN_WAIT_MS)),
+  ]).then(renderApp)
+} else {
+  renderApp()
+}

@@ -17,13 +17,14 @@ const BUDGETS = {
   // code shared with lazy chunks is not scattered over small files. The
   // entry itself is only the modulepreload polyfill and an import of it.
   // Nearly all of the next figure now, so it shares that budget.
-  entryJsGzip: 136 * KB,
+  entryJsGzip: 130 * KB,
   // The app's own JavaScript that loads before React mounts: the entry and
   // every chunk it preloads, less the library chunks (react, chess) and
-  // Rolldown's runtime. Chunking cannot flatter this one. 126.2 KB once the
-  // Review and Engine Lab tabs and the graphs load on demand; the milestone
-  // target is 120 KB.
-  appStartupJsGzip: 136 * KB,
+  // Rolldown's runtime. Chunking cannot flatter this one. 126.4 KB once the
+  // Analyze tab and the Settings controls load on demand as well as the
+  // Review and Engine Lab tabs and the graphs; the milestone target is 120 KB,
+  // so this budget sits closer than 10% above, to keep what was won.
+  appStartupJsGzip: 130 * KB,
   // Everything index.html makes the browser fetch before React can mount:
   // entry, modulepreloads and stylesheet, gzip (243.5 KB).
   criticalPathGzip: 268 * KB,

@@ -51,7 +51,6 @@ import {
   hasOpeningExplorerAuthToken,
   openingExplorerGameCount,
   openingMoveGameCount,
-  openingMoveActionLabel,
   shouldContinueOpeningBookLine,
   type OpeningDatabaseSource,
   type OpeningSpeed,
@@ -77,7 +76,6 @@ import { bestMoveLabel, moveNumberPrefix, ponderMoveLabel } from './engine/moveL
 import {
   countLabel,
   engineTelemetryLabel,
-  formatCloudNodes,
   knownPgnHeader,
   percentage,
 } from './engine/panelReadings'
@@ -107,11 +105,10 @@ import {
   normalizeOptionalIntegerInput,
   normalizeRequiredIntegerInput,
   optionalIntegerInputToNullable,
-  parseIntegerInputValue,
   type NumericInputValue,
 } from './engine/numericInput'
 import type { EngineProfileId } from './engine/profiles'
-import { evaluationEngine, evaluationSourceLabel, sameEvaluationEngine } from './engine/evaluationSource'
+import { evaluationEngine, sameEvaluationEngine } from './engine/evaluationSource'
 import { createReviewSession, recordReviewResult, snapshotReviewSession, type ReviewSession, type ReviewSnapshot } from './engine/reviewSession'
 import { exportReviewPgn } from './engine/reviewPgn'
 import { restoreSavedReview, reviewLineKey, type SavedReview } from './engine/savedReviews'
@@ -124,7 +121,6 @@ import { useAppLaunches, type AppLaunch } from './hooks/useAppLaunches'
 import { clearSharedRecovery, recordSharedRecovery, shouldResumeSharedRecovery } from './engine/sharedRecovery'
 import { nullMoveProbe } from './engine/threats'
 import {
-  tablebaseMoveActionLabel,
   tablebaseMoveSummary,
   tablebaseSummary,
 } from './engine/tablebaseLabels'
@@ -144,7 +140,7 @@ import { moveSoundFor } from './engine/moveSound'
 import { spokenMove } from './engine/spokenMove'
 import { gameTreeCursor, hasSiblingVariations, siblingVariation } from './engine/moveTree'
 import { chessComPositionUrl, lichessAnalysisUrl } from './engine/externalLinks'
-import { BOARD_THEMES, boardThemeById } from './engine/boardThemes'
+import { boardThemeById } from './engine/boardThemes'
 import {
   clockMsAfterMove,
   createClock,
@@ -185,7 +181,7 @@ import {
   squareAtPoint,
   toggleDrawnArrow,
 } from './engine/touchDraw'
-import { coachReadingSource, describeCoachDepth, isExactTablebaseCoachMove, selectCoachBestMove, selectCoachLineSource } from './engine/coach'
+import { coachReadingSource, describeCoachDepth, isExactTablebaseCoachMove, selectCoachBestMove } from './engine/coach'
 import { isReviewPracticeAnswer } from './engine/reviewPractice'
 import { createPracticeJudge, type PracticeJudge, type PracticeVerdict } from './engine/practiceJudge'
 import { AUTOMATIC_SEARCH_CAP_MS, REVIEW_SEARCH_CAP_MS, withSearchCap } from './engine/searchCaps'
@@ -215,7 +211,7 @@ import {
   LIMIT_NODES_BOUNDS,
   MATE_TARGET_BOUNDS,
   MOVES_TO_GO_BOUNDS,
-  OPENING_SOURCES,
+  OPENING_RATING_PRESETS,
   OPENING_SPEEDS,
   QUICK_MOVETIME_BOUNDS,
   defaultHashMb,
@@ -237,7 +233,6 @@ import { SIDE_CHOICES, resolveSideChoice, type SideChoice } from './engine/sideC
 import { WatchControls } from './components/WatchControls'
 import { AI_SPEED_MS, AUTOPLAY_MS, type AiSpeed } from './components/aiSpeed'
 import { WdlBar } from './components/WdlBar'
-import { HorizontalWdlBar } from './components/HorizontalWdlBar'
 import { MoveListTree } from './components/MoveListTree'
 import { MoveEntry } from './components/MoveEntry'
 import { buildMoveTimeSeries, formatMoveTime, parseTimeControlTag } from './engine/moveTimes'
@@ -245,17 +240,16 @@ import { useElementHeight } from './hooks/useElementWidth'
 import { useModalFocus } from './hooks/useModalFocus'
 import { useDisarmAfter } from './hooks/useDisarmAfter'
 import { useMoveSound } from './hooks/useMoveSound'
-import { IconClock, IconBot, IconDraw, IconBarChart, IconSearch, IconSwords, IconAlert, IconKing, IconRefresh, IconFlag, IconFlip, IconDownload, IconClipboard, IconUsers, IconZap, IconSettings, IconPlay, IconStop, IconTrendingUp } from './components/icons'
+import { IconClock, IconBot, IconDraw, IconBarChart, IconSearch, IconSwords, IconKing, IconRefresh, IconFlag, IconFlip, IconDownload, IconClipboard, IconUsers, IconZap, IconSettings, IconPlay, IconStop, IconTrendingUp } from './components/icons'
 import { isCompositionKey, isPlainShortcut, isTypingTarget } from './components/shortcutKeys'
 import { CommandPaletteDialog } from './components/CommandPaletteDialog'
 import type { Command } from './components/commandPalette'
 import { COMMAND_PALETTE_ARIA_KEYSHORTCUTS, commandPaletteShortcutLabel, isCommandPaletteChord } from './components/commandPalette'
+import { analyzeTabChunk } from './components/analyzeTabChunk'
 import { lazyChunk } from './components/lazyChunk'
 import { pieceImage, usePieceArt } from './components/pieceArt'
 import type { PieceCode } from './engine/pieceSets'
-import { PieceSetPicker } from './components/PieceSetPicker'
 import { MaterialCount } from './components/MaterialCount'
-import { PlayerNamesField } from './components/PlayerNamesField'
 import type { DeckOffer } from './components/DeckReviewNote'
 import { decideDeckSides, deckGameTitle, withPlayerName, type DeckSide, type PlayedHere } from './engine/deckSides'
 import type { ReviewToAdd } from './engine/deckActions'
@@ -305,6 +299,17 @@ const ReviewBookCard = reviewTabChunk.part(parts => parts.ReviewBookCard)
 const ReviewRunNotes = reviewTabChunk.part(parts => parts.ReviewRunNotes)
 const ReviewMoveList = reviewTabChunk.part(parts => parts.ReviewMoveList)
 const DeckReviewNote = reviewTabChunk.part(parts => parts.DeckReviewNote)
+/** The Analyze tab, fetched in idle time; `main.tsx` waits for it when the first screen shows it. */
+const loadAnalyzeTab = analyzeTabChunk.load
+const AnalyzeTab = analyzeTabChunk.part(parts => parts.AnalyzeTab)
+/**
+ * The Settings sheet's controls, closed until asked for: fetched in idle time,
+ * and when the sheet opens first. The sheet itself (`settings-body`) stays
+ * here, so it opens at once and its focus waits for the controls.
+ */
+const settingsChunk = lazyChunk(() => import('./components/SettingsControls'))
+const loadSettingsControls = settingsChunk.load
+const SettingsControls = settingsChunk.part(parts => parts.SettingsControls)
 const LibraryDialog = lazy(() =>
   import('./components/LibraryDialog').then(module => ({ default: module.LibraryDialog })),
 )
@@ -375,14 +380,8 @@ const readSystemPrefersLight = () => typeof window !== 'undefined' && Boolean(wi
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 const readReducedMotion = () => typeof window !== 'undefined' && Boolean(window.matchMedia?.(REDUCED_MOTION_QUERY).matches)
 
-const LICHESS_TOKEN_PAGE_URL = 'https://lichess.org/account/oauth/token/create?'
 const SAMPLE_PGN_CACHE_LIMIT = 12
 const DEFAULT_LEFT_PANEL_WIDTH = 320
-const OPENING_RATING_PRESETS: Array<{ id: OpeningRatingPresetId; label: string; ratings: number[] }> = [
-  { id: 'all', label: 'All ratings', ratings: [] },
-  { id: 'club', label: '1600-2200', ratings: [1600, 1800, 2000, 2200] },
-  { id: 'advanced', label: '2000+', ratings: [2000, 2200, 2500] },
-]
 const PROMOTION_OPTIONS: Array<{ piece: PromotionPiece; label: string }> = [
   { piece: 'q', label: 'Queen' },
   { piece: 'r', label: 'Rook' },
@@ -408,14 +407,7 @@ const AUTO_ANALYZE_DEBOUNCE_MS = 140
 // analysis is only interrupted for a moment.
 const THREAT_MOVETIME_MS = 700
 const REVIEW_BOOK_PREFETCH_LIMIT = 30
-const SEARCH_MOVES_HELP_ID = 'search-moves-help'
 
-const analyzePresets: Array<{ id: AnalyzePresetId; label: string; summary: string }> = [
-  { id: 'blunder-check', label: 'Fast Blunder Check', summary: 'Quick scan after each move.' },
-  { id: 'game-review', label: 'Game Review', summary: 'Balanced depth across the line.' },
-  { id: 'deep-candidate', label: 'Deep Candidate Search', summary: 'Higher depth and wider MultiPV.' },
-  { id: 'mate-hunt', label: 'Mate Hunt', summary: 'Prioritize forced mating lines.' },
-]
 
 
 
@@ -463,28 +455,6 @@ function DialogLoadingFallback({ label, onClose }: { label: string; onClose: () 
     </div>
   )
 }
-
-/**
- * What Settings tells the reader they can press: the app's only list of
- * shortcuts, so it has to match the keydown handler.
- *
- * The palette chord is built rather than written out, so the list cannot say
- * Ctrl on a Mac.
- */
-const KEYBOARD_SHORTCUTS: { keys: string[]; action: string }[] = [
-  { keys: ['N'], action: 'New game' },
-  { keys: ['←', '→'], action: 'Previous / next move' },
-  { keys: ['↑', '↓'], action: 'Previous / next variation at this move' },
-  { keys: ['Home', 'End'], action: 'First / last position' },
-  { keys: ['F'], action: 'Flip the board' },
-  { keys: ['Esc'], action: 'Cancel selection or premove; leave marking mode' },
-  { keys: ['T'], action: 'Show what the opponent threatens (Analysis mode)' },
-  { keys: ['Z'], action: 'Take back your last move (Play mode)' },
-  { keys: ['H'], action: 'Ask the engine for a hint (Play mode)' },
-  { keys: ['Space'], action: 'Pause or resume the game and clock (Play) · autoplay the moves (Analysis)' },
-  { keys: [commandPaletteShortcutLabel()], action: 'Open the command palette' },
-  { keys: ['?'], action: 'Show these shortcuts' },
-]
 
 function uniqueSquares(squares: Square[]): Square[] {
   return Array.from(new Set(squares))
@@ -1646,17 +1616,42 @@ function App() {
     setSettingsOpen(false)
     restoreModalTriggerFocusRef.current()
   }, [])
-  useModalFocus(settingsOpen, settingsBodyRef, closeSettings)
+  /**
+   * The sheet's controls load on demand (`SettingsControls`), and the sheet's
+   * first focus is one of them, so focus goes in once they are here: at once
+   * when idle time has fetched them, a moment later on a first open before
+   * that. A chunk that failed settles too, so Escape and Tab still work
+   * around the message that says so.
+   */
+  const [settingsControlsSettled, setSettingsControlsSettled] = useState(false)
+  useEffect(() => {
+    if (!settingsOpen || settingsControlsSettled) return
+    let live = true
+    const settle = () => {
+      if (live) setSettingsControlsSettled(true)
+    }
+    loadSettingsControls().then(settle, settle)
+    return () => {
+      live = false
+    }
+  }, [settingsOpen, settingsControlsSettled])
+  const settingsReady = settingsOpen && settingsControlsSettled
+  useModalFocus(settingsReady, settingsBodyRef, closeSettings)
   // "?" says "show these shortcuts", but the dialog's own first focus is its
   // first enabled switch, below the list, and scrolling to it would carry the
   // list out of view. Runs after the hook above, so it has the last word, and
   // only for "?"; Tab from the heading still reaches the switches.
   useEffect(() => {
+    if (!settingsReady) {
+      // Closed before the controls came: the "?" is spent.
+      if (!settingsOpen) settingsOpenedForShortcutsRef.current = false
+      return
+    }
     const forShortcuts = settingsOpenedForShortcutsRef.current
     settingsOpenedForShortcutsRef.current = false
-    if (!settingsOpen || !forShortcuts) return
+    if (!forShortcuts) return
     settingsBodyRef.current?.querySelector<HTMLElement>('.shortcut-heading')?.focus()
-  }, [settingsOpen])
+  }, [settingsOpen, settingsReady])
 
   // No wheel-to-navigate; it conflicts with trackpads and touch.
 
@@ -1701,13 +1696,17 @@ function App() {
   }, [analysisEngineProfile, engineEnabled])
   /**
    * The parts that load on demand, fetched in idle time so that showing one
-   * does not wait for the network: the graphs in any mode, since Play shows
-   * move times too, and the Analysis tabs once Analysis is on screen.
+   * does not wait for the network: the graphs, the Settings controls and the
+   * Analyze tab in any mode, since Play shows move times too, has Settings
+   * and is one press from Analysis; and the other Analysis tabs once
+   * Analysis is on screen.
    */
   useEffect(() => {
     const analysisShown = workspaceMode === 'analysis'
     const preload = () => {
       void loadTrendGraphs().catch(() => undefined)
+      void loadAnalyzeTab().catch(() => undefined)
+      loadSettingsControls().then(() => setSettingsControlsSettled(true), () => undefined)
       if (!analysisShown) return
       void loadReviewTabParts().catch(() => undefined)
       void loadEngineLabPanel().catch(() => undefined)
@@ -2639,7 +2638,6 @@ function App() {
   const parsedSearchMoveInput = useMemo(() => parseCandidateMoveInput(searchMovesInput, fen), [fen, searchMovesInput])
   const parsedSearchMoves = parsedSearchMoveInput.validMoves
   const invalidSearchMoveTokens = parsedSearchMoveInput.invalidTokens
-  const invalidSearchMovePreview = invalidSearchMoveTokens.slice(0, 3).join(', ')
   const openingTotals = openingExplorer.data
     ? {
       white: openingExplorer.data.white,
@@ -8506,484 +8504,81 @@ function App() {
                     until this tab closes.
                   </p>
                 )}
-                <p className="panel-copy small command-summary">
-                  Workspace: <strong>{workspaceMode === 'play' ? 'Play mode' : 'Analysis mode'}</strong>
-                </p>
-                {engineEnabled && (
-                  <p className="panel-copy small command-summary" title={profileMessage}>
-                    Engine: <strong>{activeProfile.name}</strong>
-                  </p>
-                )}
-                <h4 className="settings-subhead shortcut-heading pointer-fine-only" tabIndex={-1}>Keyboard shortcuts</h4>
-                <dl className="shortcut-list pointer-fine-only">
-                  {KEYBOARD_SHORTCUTS.map(({ keys, action }) => (
-                    <div key={action}>
-                      <dt>{keys.map(key => <kbd key={key}>{key}</kbd>)}</dt>
-                      <dd>{action}</dd>
-                    </div>
-                  ))}
-                </dl>
-                <label
-                  className="switch-control"
-                  title={engineEnabled ? undefined : 'Switch to Analysis mode to analyze automatically.'}
-                >
-                  <input
-                    type="checkbox"
-                    checked={autoAnalyze}
-                    disabled={!engineEnabled}
-                    onChange={e => setAutoAnalyze(e.target.checked)}
-                  />
-                  <span>Auto-analyze after every move</span>
-                </label>
-                {/* The title says why it is off, but a touch screen never shows
-                    a title, so a phone saw a grey box with no reason. */}
-                {!engineEnabled && (
-                  <p className="panel-copy small">Available in Analysis mode.</p>
-                )}
-                <label className="switch-control">
-                  <input
-                    type="checkbox"
-                    checked={showBoardArrows}
-                    onChange={e => setShowBoardArrows(e.target.checked)}
-                  />
-                  <span>Show board arrow overlays</span>
-                </label>
-                {/* Sound and the drawing gestures both work in Play mode, so they
-                    sit with the switches that are always here rather than inside
-                    the Analyze controls, which Play mode does not render at all. */}
-                <label className="switch-control">
-                  <input
-                    type="checkbox"
-                    checked={soundEnabled}
-                    onChange={event => setSoundEnabled(event.target.checked)}
-                  />
-                  <span>Move sounds</span>
-                </label>
-                {/* Under its own switch, so it does not read as a description
-                    of the board colours above it. */}
-                <p className="panel-copy small">
-                  {soundEnabled
-                    ? 'A knock for a move, heavier for a capture, and a tone for check, promotion and the end of the game. Moves you navigate to are silent.'
-                    : 'Moves are silent.'}
-                </p>
-                <label
-                  className="switch-control"
-                  title="Hide the pieces and play from memory. The move list, the coordinates and the last move stay."
-                >
-                  <input
-                    type="checkbox"
-                    checked={blindfold}
-                    onChange={event => setBlindfold(event.target.checked)}
-                  />
-                  <span>Blindfold</span>
-                </label>
-                <label
-                  className="switch-control"
-                  title="In a game against the engine, say so when a move gives up a lot, with the take-back one click away."
-                >
-                  <input
-                    type="checkbox"
-                    checked={blunderNudges}
-                    onChange={event => setBlunderNudges(event.target.checked)}
-                  />
-                  <span>Point out my mistakes while playing</span>
-                </label>
-                <label
-                  className="switch-control"
-                  title="In pass and play, turn the board after each move so the player on move sees it from their side."
-                >
-                  <input
-                    type="checkbox"
-                    checked={autoFlipBoard}
-                    onChange={event => setAutoFlipBoard(event.target.checked)}
-                  />
-                  <span>Turn the board for each player in pass and play</span>
-                </label>
-                <div className="board-theme-row">
-                  <span className="board-theme-label" id="board-theme-label">Board</span>
-                  <div className="board-theme-swatches" role="group" aria-labelledby="board-theme-label">
-                    {BOARD_THEMES.map(theme => (
-                      <button
-                        key={theme.id}
-                        type="button"
-                        className={`board-theme-swatch ${boardThemeId === theme.id ? 'selected' : ''}`}
-                        aria-pressed={boardThemeId === theme.id}
-                        aria-label={`${theme.label} board`}
-                        title={theme.label}
-                        onClick={() => setBoardThemeId(theme.id)}
-                      >
-                        {/* Two squares and a coordinate: the swatch shows the
-                            thing that actually varies, including whether the
-                            notation is readable on the dark square. */}
-                        <span className="board-theme-chip" aria-hidden="true">
-                          <span style={{ background: theme.light }} />
-                          <span style={{ background: theme.dark, color: theme.ink }}>a</span>
-                        </span>
-                        <span className="board-theme-name">{theme.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <PieceSetPicker value={pieceSetId} onChange={setPieceSetId} theme={boardTheme} />
-                <div className="board-theme-row">
-                  <span className="board-theme-label" id="app-theme-label">Theme</span>
-                  <div className="analysis-mode-pills" role="group" aria-labelledby="app-theme-label">
-                    {([
-                      { id: 'dark', label: 'Dark' },
-                      { id: 'light', label: 'Light' },
-                      { id: 'system', label: 'System' },
-                    ] as const).map(option => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        className={`mode-pill ${theme === option.id ? 'active' : ''}`}
-                        aria-pressed={theme === option.id}
-                        onClick={() => setTheme(option.id)}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <PlayerNamesField names={playerNames} onChange={setPlayerNames} />
-                {/* A mouse gesture, so it cannot go in the keyboard list, and an
-                    undiscoverable feature is not a feature. The second copy is
-                    for a touch device, where the first would promise a gesture
-                    that cannot be performed. */}
-                <p className="panel-copy small pointer-fine-only">
-                  Right-drag on the board to draw your own arrow, right-click a square to mark it.
-                  Hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> for the other two colours. Your marks are
-                  blue, so nothing the engine draws can be mistaken for them; they clear on your next
-                  move or left click.
-                </p>
-                <p className="panel-copy small pointer-coarse-only">
-                  Press <strong>Arrows</strong> beside the board, then drag from square to square for an
-                  arrow or tap a square to mark it. Drawing the same one again takes it away, and lifting
-                  your finger off the board abandons it. Your marks are blue, so nothing the engine draws
-                  can be mistaken for them; they clear on your next move. Press it again to move pieces.
-                  The other two colours are on a mouse, where they are modifier keys.
-                </p>
-                {/* Hover has no touch equivalent either, but the click it
-                    replaces does, so the coarse-pointer copy says what to press
-                    rather than describing a gesture the screen cannot make. */}
-                <p className="panel-copy small pointer-fine-only">
-                  Point at any move in an engine line to see that position on the board without playing
-                  it. Click it to play the line into the game as a variation.
-                </p>
-                <p className="panel-copy small pointer-coarse-only">
-                  Tap any move in an engine line to play the line into the game as a variation.
-                </p>
-                {engineEnabled && workspaceMode === 'analysis' && (
-                  <details className="advanced-settings" open>
-                    <summary>Analyze controls</summary>
-                    <div className="advanced-section">
-                      <div className="analysis-mode-pills" role="group" aria-label="Analysis search mode">
-                        {([
-                          { id: 'quick', label: 'Quick' },
-                          { id: 'deep', label: 'Deep' },
-                          { id: 'infinite', label: 'Infinite' },
-                          { id: 'mate', label: 'Mate' },
-                          { id: 'review', label: 'Review' },
-                        ] as const).map(mode => (
-                          <button
-                            key={mode.id}
-                            type="button"
-                            className={`mode-pill ${analyzeMode === mode.id ? 'active' : ''}`}
-                            aria-pressed={analyzeMode === mode.id}
-                            onClick={() => {
-                              setActivePreset(null)
-                              setAnalyzeMode(mode.id)
-                            }}
-                          >
-                            {mode.label}
-                          </button>
-                        ))}
-                      </div>
-                      {(analyzeMode === 'deep' || analyzeMode === 'review') && (
-                        <label className="control">
-                          <span>Depth</span>
-                          <input
-                            type="range"
-                            min={6}
-                            max={32}
-                            step={1}
-                            value={searchDepth}
-                            aria-label="Search depth"
-                            aria-valuetext={`${searchDepth} plies`}
-                            onChange={e => {
-                              setActivePreset(null)
-                              setSearchDepth(Number(e.target.value))
-                            }}
-                          />
-                          <strong>{searchDepth}</strong>
-                        </label>
-                      )}
-                      {analyzeMode === 'quick' && (
-                        <label className="engine-option-row">
-                          <span>Move time (ms)</span>
-                          <input
-                            type="number"
-                            min={50}
-                            max={30000}
-                            step={50}
-                            value={quickMovetimeMs}
-                            onChange={e => {
-                              setActivePreset(null)
-                              setQuickMovetimeMs(parseIntegerInputValue(e.target.value))
-                            }}
-                            onBlur={() => setQuickMovetimeMs(value => normalizeRequiredIntegerInput(value, QUICK_MOVETIME_BOUNDS))}
-                          />
-                        </label>
-                      )}
-                      {analyzeMode === 'mate' && (
-                        <>
-                          <label className="engine-option-row">
-                            <span>Mate target (moves)</span>
-                            <input
-                              type="number"
-                              min={1}
-                              max={30}
-                              step={1}
-                              value={mateTarget}
-                              aria-describedby="mate-target-help"
-                              onChange={e => {
-                                setActivePreset(null)
-                                setMateTarget(parseIntegerInputValue(e.target.value))
-                              }}
-                              onBlur={() => setMateTarget(value => normalizeRequiredIntegerInput(value, MATE_TARGET_BOUNDS))}
-                            />
-                          </label>
-                          <p id="mate-target-help" className="panel-copy small mate-target-help">
-                            Search for mate within this many moves. If none is found, the search can
-                            keep running; press Stop to end it.
-                          </p>
-                        </>
-                      )}
-                      <label className="control">
-                        <span>MultiPV</span>
-                        <input
-                          type="range"
-                          min={1}
-                          max={5}
-                          step={1}
-                          value={multiPv}
-                          aria-label="MultiPV analysis lines"
-                          aria-valuetext={`${multiPv} principal ${multiPv === 1 ? 'variation' : 'variations'}`}
-                          onChange={e => {
-                            setActivePreset(null)
-                            setMultiPv(Number(e.target.value))
-                          }}
-                        />
-                        <strong>{multiPv} {multiPv === 1 ? 'line' : 'lines'}</strong>
-                      </label>
-                      <label
-                        className="switch-control"
-                        title={showBoardArrows ? undefined : 'Turn on board arrows first.'}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={showTopMoveArrows}
-                          disabled={!showBoardArrows}
-                          onChange={e => setShowTopMoveArrows(e.target.checked)}
-                        />
-                        <span>Show top move arrows (live score colors)</span>
-                      </label>
-                      {showBoardArrows && showTopMoveArrows && (
-                        <label className="control">
-                          <span>Top arrows</span>
-                          <input
-                            type="range"
-                            min={1}
-                            max={5}
-                            step={1}
-                            value={topMoveArrowCount}
-                            aria-label="Top move arrow count"
-                            aria-valuetext={`${topMoveArrowCount} ${topMoveArrowCount === 1 ? 'arrow' : 'arrows'}`}
-                            onChange={e => setTopMoveArrowCount(Number(e.target.value))}
-                          />
-                          <strong>{topMoveArrowCount}</strong>
-                        </label>
-                      )}
-                      {/* The arrows are the engine's lines, sliced: the board
-                          draws the smaller of these two numbers and the
-                          slider shows the larger. Out of the box they
-                          disagree -- MultiPV 2, top arrows 3 -- so a reader
-                          who has changed nothing has a control promising one
-                          more arrow than the board draws, and dragging it to
-                          5 does nothing at all. Said rather than clamped:
-                          the count is remembered, and a slider that rewrote
-                          itself when MultiPV dropped would lose a setting
-                          the reader chose. The two controls beside this one
-                          already explain themselves the same way. */}
-                      {showBoardArrows && showTopMoveArrows && topMoveArrowCount > multiPv && (
-                        <p className="panel-copy small">
-                          MultiPV is {multiPv}, so the board draws {multiPv} of them.
-                        </p>
-                      )}
-                      <p className="panel-copy small">
-                        {showBoardArrows
-                          ? `Better lines render greener and worse lines redder${analyzeMode === 'infinite' ? ' (updates live in infinite mode).' : '.'}`
-                          : 'Board arrows are hidden in all game modes.'}
-                      </p>
-                      <label className="switch-control">
-                        <input
-                          type="checkbox"
-                          checked={showAdvancedAnalyze}
-                          onChange={e => {
-                            setActivePreset(null)
-                            setShowAdvancedAnalyze(e.target.checked)
-                          }}
-                        />
-                        <span>Advanced search limits</span>
-                      </label>
-                      {showAdvancedAnalyze && (
-                        <div className="engine-lab-card">
-                          <label className="engine-option-row">
-                            <span>Nodes limit</span>
-                            <input
-                              type="number"
-                              min={1}
-                              max={LIMIT_NODES_BOUNDS.max}
-                              step={1000}
-                              value={limitNodes}
-                              onChange={e => setLimitNodes(parseIntegerInputValue(e.target.value))}
-                              onBlur={() => setLimitNodes(value => normalizeOptionalIntegerInput(value, LIMIT_NODES_BOUNDS))}
-                            />
-                          </label>
-                          <label className="engine-option-row">
-                            <span>Candidate moves</span>
-                            <input
-                              type="text"
-                              value={searchMovesInput}
-                              onChange={e => setSearchMovesInput(e.target.value)}
-                              placeholder="e4 Nf3 e2e4"
-                              aria-describedby={SEARCH_MOVES_HELP_ID}
-                              aria-invalid={invalidSearchMoveTokens.length ? true : undefined}
-                            />
-                          </label>
-                          <p
-                            id={SEARCH_MOVES_HELP_ID}
-                            className={`panel-copy small ${invalidSearchMoveTokens.length ? 'warning-copy' : 'command-summary'}`}
-                            role={invalidSearchMoveTokens.length ? 'alert' : undefined}
-                          >
-                            {invalidSearchMoveTokens.length
-                              ? `Ignoring invalid or illegal ${invalidSearchMoveTokens.length === 1 ? 'move' : 'moves'}: ${invalidSearchMovePreview}${invalidSearchMoveTokens.length > 3 ? '...' : ''}`
-                              : parsedSearchMoves.length
-                                ? `Search limited to ${parsedSearchMoves.join(' ')}.`
-                                : 'Optional: limit Stockfish to legal candidates like e4, Nf3, or e2e4.'}
-                          </p>
-                          <label className="switch-control">
-                            <input
-                              type="checkbox"
-                              checked={useClockLimits}
-                              onChange={e => setUseClockLimits(e.target.checked)}
-                            />
-                            <span>Use clock-style limits</span>
-                          </label>
-                          {useClockLimits && (
-                            <>
-                              <label className="engine-option-row">
-                                <span>White time (ms)</span>
-                                <input type="number" min={0} max={CLOCK_TIME_BOUNDS.max} step={100} value={whiteTimeMs}
-                                  onChange={e => setWhiteTimeMs(parseIntegerInputValue(e.target.value))}
-                                  onBlur={() => setWhiteTimeMs(value => normalizeRequiredIntegerInput(value, CLOCK_TIME_BOUNDS))} />
-                              </label>
-                              <label className="engine-option-row">
-                                <span>Black time (ms)</span>
-                                <input type="number" min={0} max={CLOCK_TIME_BOUNDS.max} step={100} value={blackTimeMs}
-                                  onChange={e => setBlackTimeMs(parseIntegerInputValue(e.target.value))}
-                                  onBlur={() => setBlackTimeMs(value => normalizeRequiredIntegerInput(value, CLOCK_TIME_BOUNDS))} />
-                              </label>
-                              <label className="engine-option-row">
-                                <span>White increment (ms)</span>
-                                <input type="number" min={0} max={CLOCK_INCREMENT_BOUNDS.max} step={50} value={whiteIncMs}
-                                  onChange={e => setWhiteIncMs(parseIntegerInputValue(e.target.value))}
-                                  onBlur={() => setWhiteIncMs(value => normalizeRequiredIntegerInput(value, CLOCK_INCREMENT_BOUNDS))} />
-                              </label>
-                              <label className="engine-option-row">
-                                <span>Black increment (ms)</span>
-                                <input type="number" min={0} max={CLOCK_INCREMENT_BOUNDS.max} step={50} value={blackIncMs}
-                                  onChange={e => setBlackIncMs(parseIntegerInputValue(e.target.value))}
-                                  onBlur={() => setBlackIncMs(value => normalizeRequiredIntegerInput(value, CLOCK_INCREMENT_BOUNDS))} />
-                              </label>
-                              <label className="engine-option-row">
-                                <span>Moves to go</span>
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={MOVES_TO_GO_BOUNDS.max}
-                                  step={1}
-                                  value={movesToGo}
-                                  onChange={e => setMovesToGo(parseIntegerInputValue(e.target.value))}
-                                  onBlur={() => setMovesToGo(value => normalizeOptionalIntegerInput(value, MOVES_TO_GO_BOUNDS))}
-                                />
-                              </label>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </details>
-                )}
-                {!engineEnabled && (
-                  <p className="panel-copy small">
-                    Engine tools are disabled in Play mode. Switch to Analysis mode for engine settings and deep analysis.
-                  </p>
-                )}
-                {engineEnabled && (
-                  <details className="advanced-settings">
-                    <summary>Advanced engine options</summary>
-                    <div className="advanced-section">
-                      <label className="control">
-                        <span>Hash</span>
-                        <input type="range" min={16} max={512} step={1} value={hashMb}
-                          aria-label="Engine hash size"
-                          aria-valuetext={`${hashMb} megabytes`}
-                          onChange={e => setHashMb(Number(e.target.value))} />
-                        <strong>{hashMb} MB</strong>
-                      </label>
-                      <label className="engine-option-row">
-                        <span>Review engines</span>
-                        <select aria-label="Maximum review engines" value={reviewMaxWorkers}
-                          disabled={isBatchReviewing}
-                          onChange={e => setReviewMaxWorkers(Number(e.target.value))}>
-                          <option value={1}>1 · sequential</option>
-                          <option value={2}>Up to 2</option>
-                          <option value={3}>Up to 3</option>
-                          <option value={4}>Up to 4 · automatic</option>
-                        </select>
-                      </label>
-                      <p className="panel-copy small review-resource-plan">
-                        Long reviews: up to {reviewResourcePlan.workers} {reviewResourcePlan.workers === 1 ? 'engine' : 'engines'},
-                        {' '}{reviewResourcePlan.threadsPerWorker} {reviewResourcePlan.threadsPerWorker === 1 ? 'thread' : 'threads'} and
-                        {' '}{reviewResourcePlan.hashMbPerWorker} MB hash each, cleared before every position, so a review grades a game
-                        {' '}the same on any device. Short reviews use one engine.
-                        {' '}Each extra engine also needs memory for its network and board state.
-                        {activeProfile.requiresIsolation && ' The total stays within Threads in Engine Lab.'}
-                      </p>
-                      <label className="switch-control">
-                        <input type="checkbox" checked={showWdl}
-                          onChange={e => setShowWdl(e.target.checked)} />
-                        <span>Show win/draw/loss splits (UCI_ShowWDL)</span>
-                      </label>
-                      <p className="panel-copy small">
-                        The evaluation bar stays either way, and always reads the score; this
-                        marks the drawn share on it, adds the split under each engine line,
-                        and draws the WDL trend graph.
-                      </p>
-                      <p className="panel-copy small">
-                        The engine profile, what the browser supports, and the UCI
-                        options live together in Analysis → Engine Lab.
-                      </p>
-                      <button type="button" onClick={resetSavedWorkspace}>
-                        Reset saved workspace
-                      </button>
-                      <p className="panel-copy small">
-                        Clears persisted analyze/lab controls and panel sizes for this browser.
-                      </p>
-                    </div>
-                  </details>
-                )}
+                <LazyDialogBoundary message="Settings could not be loaded. Reload the page to get them back — the game on the board is unaffected.">
+                  <Suspense fallback={<p className="panel-copy small" role="status">Loading settings…</p>}>
+                    <SettingsControls
+                      workspaceMode={workspaceMode}
+                      engineEnabled={engineEnabled}
+                      searchDepth={searchDepth}
+                      setSearchDepth={setSearchDepth}
+                      multiPv={multiPv}
+                      setMultiPv={setMultiPv}
+                      hashMb={hashMb}
+                      setHashMb={setHashMb}
+                      reviewMaxWorkers={reviewMaxWorkers}
+                      setReviewMaxWorkers={setReviewMaxWorkers}
+                      showWdl={showWdl}
+                      setShowWdl={setShowWdl}
+                      autoAnalyze={autoAnalyze}
+                      setAutoAnalyze={setAutoAnalyze}
+                      setActivePreset={setActivePreset}
+                      analyzeMode={analyzeMode}
+                      setAnalyzeMode={setAnalyzeMode}
+                      showAdvancedAnalyze={showAdvancedAnalyze}
+                      setShowAdvancedAnalyze={setShowAdvancedAnalyze}
+                      quickMovetimeMs={quickMovetimeMs}
+                      setQuickMovetimeMs={setQuickMovetimeMs}
+                      mateTarget={mateTarget}
+                      setMateTarget={setMateTarget}
+                      limitNodes={limitNodes}
+                      setLimitNodes={setLimitNodes}
+                      searchMovesInput={searchMovesInput}
+                      setSearchMovesInput={setSearchMovesInput}
+                      useClockLimits={useClockLimits}
+                      setUseClockLimits={setUseClockLimits}
+                      whiteTimeMs={whiteTimeMs}
+                      setWhiteTimeMs={setWhiteTimeMs}
+                      blackTimeMs={blackTimeMs}
+                      setBlackTimeMs={setBlackTimeMs}
+                      whiteIncMs={whiteIncMs}
+                      setWhiteIncMs={setWhiteIncMs}
+                      blackIncMs={blackIncMs}
+                      setBlackIncMs={setBlackIncMs}
+                      movesToGo={movesToGo}
+                      setMovesToGo={setMovesToGo}
+                      showBoardArrows={showBoardArrows}
+                      setShowBoardArrows={setShowBoardArrows}
+                      showTopMoveArrows={showTopMoveArrows}
+                      setShowTopMoveArrows={setShowTopMoveArrows}
+                      topMoveArrowCount={topMoveArrowCount}
+                      setTopMoveArrowCount={setTopMoveArrowCount}
+                      soundEnabled={soundEnabled}
+                      setSoundEnabled={setSoundEnabled}
+                      blunderNudges={blunderNudges}
+                      setBlunderNudges={setBlunderNudges}
+                      blindfold={blindfold}
+                      setBlindfold={setBlindfold}
+                      autoFlipBoard={autoFlipBoard}
+                      setAutoFlipBoard={setAutoFlipBoard}
+                      boardThemeId={boardThemeId}
+                      setBoardThemeId={setBoardThemeId}
+                      boardTheme={boardTheme}
+                      pieceSetId={pieceSetId}
+                      setPieceSetId={setPieceSetId}
+                      playerNames={playerNames}
+                      setPlayerNames={setPlayerNames}
+                      theme={theme}
+                      setTheme={setTheme}
+                      activeProfile={activeProfile}
+                      profileMessage={profileMessage}
+                      reviewResourcePlan={reviewResourcePlan}
+                      isBatchReviewing={isBatchReviewing}
+                      parsedSearchMoves={parsedSearchMoves}
+                      invalidSearchMoveTokens={invalidSearchMoveTokens}
+                      resetSavedWorkspace={resetSavedWorkspace}
+                    />
+                  </Suspense>
+                </LazyDialogBoundary>
                   </div>
                 </>
               )}
@@ -9958,561 +9553,97 @@ function App() {
               )}
 
               {workspaceMode === 'analysis' && analysisTab === 'analyze' && (
-                <>
-                  {/* The review is the reason most games are brought here, so
-                      it is offered from this tab until it has run, and while
-                      on offer it is the primary action, above Analyze. */}
-                  {reviewOffered && (
-                    <div className="inline-actions review-offer-row">
-                      <button
-                        type="button"
-                        className="btn-primary review-offer-btn"
-                        onClick={reviewFinishedGame}
-                        title="Grade every move, find the turning points, and score the accuracy"
-                        aria-label="Review this game: grade every move and score the accuracy"
-                        data-testid="review-offer"
-                      >
-                        <IconBarChart /> Review this game
-                      </button>
-                    </div>
-                  )}
-                  {/* Analyze is always on offer: it starts a search, restarts
-                      one after a setting changed, takes the engine over from a
-                      search typed into the console, or wakes a released
-                      engine. Stop joins it while there is a search to stop,
-                      including one waiting for that engine to load, though
-                      not the import sweep's background ones. It is the
-                      primary action only when it is the next thing to do: not
-                      beside a review on offer, and not once this position
-                      already has its reading or a search running for it. */}
-                  <div className="inline-actions analysis-actions">
-                    <button type="button" className={analyzeIsPrimary ? 'btn-primary analyze-position-btn' : 'analyze-position-btn'}
-                      aria-label="Analyze position" onClick={() => runAnalyze()}>
-                      <IconPlay /> Analyze position
-                    </button>
-                    {searchToStop && (
-                      <button type="button" className="analysis-stop" aria-label="Stop analysis" onClick={stop}>
-                        <IconStop /> Stop
-                      </button>
-                    )}
-                  </div>
-                  {!isMobileLayout && playFromHereRow}
-                  {!isMobileLayout && drillRow}
-                  {drillCard}
-                  {experienceToggle}
-                  {keepSearchingSwitch}
-                  {isCandidateSearch && !drillAwaitingAnswer && (
-                    <p className="panel-copy small" role="status" data-testid="candidate-search-notice">
-                      Searching only {candidateSearchMoves.map(move => bestMoveLabel(fen, move)).join(', ')}.
-                      {' '}Candidate results do not change the position score or game review.
-                    </p>
-                  )}
-                  <div className="coach-card">
-                    {/* Headed Coach under the Pro switch, the card contradicted the
-                        choice made one row above it. */}
-                    <h3><span className="section-icon"><IconKing /></span> {analysisExperience === 'beginner' ? 'Coach' : 'Position'}</h3>
-                    {analysisExperience === 'beginner' && coachVerdict && (
-                      <p className="coach-verdict" role="status">{coachVerdict}</p>
-                    )}
-                    <div className="coach-grid">
-                      <div>
-                        <span>{analysisExperience === 'beginner' ? 'Position' : 'Evaluation'}{coachSource === 'cloud' ? ' · cloud' : coachSource === 'imported' ? ' · PGN' : ''}</span>
-                        <strong>{coachEvaluation}</strong>
-                      </div>
-                      <div>
-                        <span>{isCandidateSearch && !coachBestMoveIsTablebase ? 'Best candidate' : 'Best move'}</span>
-                        <strong title={drillAwaitingAnswer ? undefined : coachBestMove ?? undefined}>{coachBestMoveText}</strong>
-                      </div>
-                      <div>
-                        <span>Reply</span>
-                        <strong title={drillAwaitingAnswer ? undefined : coachReplyMove ?? undefined}>{coachReplyMoveText}</strong>
-                      </div>
-                      <div title={coachDepthReading.title}>
-                        <span>Position depth</span>
-                        <strong>{coachDepthReading.label}</strong>
-                      </div>
-                    </div>
-                    {positionSource && !boardEnding && (analysisExperience === 'pro' || positionEngineChanged) && (
-                      <p className="panel-copy small evaluation-source" data-testid="position-engine-source">
-                        Position score: {evaluationSourceLabel(positionSource)}.
-                        {positionEngineChanged && ' Saved reading from a different engine profile.'}
-                      </p>
-                    )}
-                    {coachLine && !boardEnding && !coachBestMoveIsTablebase && !drillAwaitingAnswer && (
-                      <p className="panel-copy small coach-line-source">
-                        Candidate line · local engine D{coachLine.depth}
-                        {isCandidateSearch && ` · Candidate score ${formatWhitePovEvaluation(fen, coachLine.cp, coachLine.mate)}`}
-                      </p>
-                    )}
-                    {/* The Coach line is the one a beginner is most likely to
-                        want to see played out: the Pro panel's buttons, on a
-                        shorter line. */}
-                    {(() => {
-                      if (boardEnding) return <p>The game is over here. Go back to explore another continuation.</p>
-                      if (drillAwaitingAnswer) return <p className="panel-copy small">The line is hidden while you find the drill move.</p>
-                      // See `selectCoachLineSource` for why a stored best move
-                      // counts as a line.
-                      const source = selectCoachLineSource({
-                        fen,
-                        engineLine: coachLine,
-                        cloudMoves: currentCloudEval?.pvs[0]?.moves,
-                        storedBestMove: coachBestMove,
-                        bestMoveIsTablebase: coachBestMoveIsTablebase,
-                      })
-                      const steps = source ? pvLineMoves(source.fen, source.pv, 6) : []
-                      if (!steps.length) {
-                        return (
-                          <p>
-                            {coachLineSan || 'Start analysis to get a candidate line.'}
-                          </p>
-                        )
-                      }
-                      const lineFen = source!.fen
-                      return (
-                        <p className="pv-moves coach-line-moves">
-                          {steps.map(step => (
-                            <button
-                              key={`${step.index}-${step.uci}`}
-                              type="button"
-                              className="pv-move"
-                              onClick={() => playPvLine(lineFen, source!.pv, step.index)}
-                              onMouseEnter={() => showLinePreview(step, steps)}
-                              onMouseLeave={clearLinePreview}
-                              onFocus={() => showLinePreview(step, steps)}
-                              onBlur={clearLinePreview}
-                              title={`Point at ${step.san} to see the position; click to play the line here`}
-                              aria-label={`Play this line up to ${step.numbered}`}
-                            >
-                              {step.prefix && <span className="pv-move-number">{step.prefix}</span>}
-                              {step.san}
-                            </button>
-                          ))}
-                        </p>
-                      )
-                    })()}
-                    {/* The question a player asks before every move, and the one
-                        thing the panel could not answer. A null-move search:
-                        the same position with the other side to move. */}
-                    {/* Not offered once the game is over, where its only answer
-                        is "nothing to threaten". Kept for the T key's reply,
-                        which is the same sentence and needs somewhere to go. */}
-                    {(!boardEnding || threatError) && (
-                    <div className="coach-threat">
-                      {!boardEnding && (
-                      <button
-                        type="button"
-                        className="coach-threat-btn"
-                        onClick={requestThreat}
-                        disabled={isProbingThreat}
-                      >
-                        <IconAlert /> {isProbingThreat ? 'Reading the threat…' : 'What is threatened?'}
-                      </button>
-                      )}
-                      {activeThreat && (
-                        <p className="coach-threat-answer" role="status">
-                          <strong>{activeThreat.san}</strong>
-                          <span>
-                            {' is the threat'}
-                            {analysisExperience === 'pro' ? ` · ${activeThreat.evaluation} after it` : ''}
-                          </span>
-                        </p>
-                      )}
-                      {threatError && (
-                        <p className="coach-threat-answer error-copy" role="status">{threatError}</p>
-                      )}
-                    </div>
-                    )}
-                    {/* The best move's traits ("Center: claims central space") are a
-                        clue to it, and hidden with it while a drill asks for the move. */}
-                    {coachMoveInsight && !drillAwaitingAnswer && (
-                      <div className="coach-insight">
-                        <div className="coach-tags" role="group" aria-label="Best move traits">
-                          {coachMoveInsight.tags.map(tag => <span key={tag}>{tag}</span>)}
-                        </div>
-                        <p>{coachMoveInsight.summary}</p>
-                        {analysisExperience === 'pro' && (
-                          <div className="coach-metrics">
-                            {coachMoveInsight.gapLabel && <span>Margin {coachMoveInsight.gapLabel}</span>}
-                            {engineBookAgreement !== null && (
-                              <span>Book {engineBookAgreement ? 'match' : 'differs'}</span>
-                            )}
-                            {tablebase.result?.moves[0]?.uci === coachBestMove && <span>TB exact</span>}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {opening && (
-                      <p className="coach-opening">
-                        <strong>{opening.eco}</strong> {opening.name}
-                      </p>
-                    )}
-                  </div>
-                  {isMobileLayout && playFromHereRow}
-                  {isMobileLayout && drillRow}
-                  {/* An empty analysis board is a board waiting for a game. The
-                      PGN icon in the top bar is one way in; a reader who has
-                      just arrived should not have to find it. */}
-                  {mainLineNodes.length <= 1 && !isPositionStudy && (
-                    <div className="right-section analyze-move-card">
-                      <h3><span className="section-icon"><IconSwords /></span> Moves</h3>
-                      <p className="panel-copy small">
-                        Play moves on the board, type one above, or bring a game in.
-                      </p>
-                      <div className="inline-actions">
-                        <button type="button" onClick={openPgnDialog} title="Paste a PGN, fetch your Lichess or chess.com games, or set up a position">
-                          <IconDownload /> Import or fetch a game
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  {(mainLineNodes.length > 1 || isPositionStudy) && (
-                    <div className="right-section analyze-move-card">
-                      <h3><span className="section-icon"><IconSwords /></span> {isPositionStudy ? 'Position study' : 'Moves'}</h3>
-                      <MoveListTree
-                        tree={gameTree}
-                        onNavigate={navigateMoveListAndPonder}
-                      />
-                    </div>
-                  )}
-                  {tablebase.eligible && (
-                    <div className="tablebase-card">
-                      <h3><span className="section-icon"><IconKing /></span> Endgame Tablebase</h3>
-                      <p ref={tablebaseStatusRef} tabIndex={-1} role="status"
-                        className={`panel-copy small command-summary ${tablebase.error ? 'error-copy' : ''}`}>
-                        {tablebase.status === 'loading' || tablebase.status === 'idle'
-                          ? `${tablebase.pieceCount} pieces · checking exact result...`
-                          : tablebase.result
-                            ? `${tablebase.pieceCount} pieces · ${tablebaseSummary(tablebase.result)}`
-                            : tablebase.error
-                              ? `Tablebase: ${tablebase.error}`
-                              : `${tablebase.pieceCount} pieces · no tablebase result`}
-                      </p>
-                      {tablebase.status === 'error' && (
-                        <button type="button" className="remote-retry" onClick={() => {
-                          tablebaseStatusRef.current?.focus()
-                          tablebase.retry()
-                        }}>Retry tablebase</button>
-                      )}
-                      {/* Each of these is a move ranked by its result: in a drilled
-                          endgame, the answer at the top of a list. */}
-                      {tablebase.result?.moves.length && !drillAwaitingAnswer ? (
-                        <div className="tablebase-move-list">
-                          <p className="panel-copy small">Choose a move to focus engine analysis.</p>
-                          {tablebase.result.moves.slice(0, 4).map(move => (
-                            <button
-                              key={move.uci}
-                              type="button"
-                              className="tablebase-move-row"
-                              aria-label={tablebaseMoveActionLabel(move)}
-                              title={tablebaseMoveActionLabel(move)}
-                              onClick={() => analyzeCandidateMoves([move.uci])}
-                            >
-                              <strong>{move.san}</strong>
-                              <span>{tablebaseMoveSummary(move)}</span>
-                              {analysisExperience === 'pro' && <span>{move.uci}</span>}
-                            </button>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  )}
-                  {analysisExperience === 'pro' && (
-                    <>
-                      <div className="preset-grid">
-                        {analyzePresets.map(preset => (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            className={`preset-card ${activePreset === preset.id ? 'active' : ''}`}
-                            aria-label={`${preset.label}. ${preset.summary}`}
-                            aria-pressed={activePreset === preset.id}
-                            onClick={() => applyPreset(preset.id)}
-                          >
-                            <strong>{preset.label}</strong>
-                            <span>{preset.summary}</span>
-                          </button>
-                        ))}
-                      </div>
-                      <p className="panel-copy small command-summary">
-                        {activeGoCommand ? `Command: ${activeGoCommand}` : 'Command: idle'} {queueLength > 0 ? `· queue ${queueLength}` : ''}
-                      </p>
-                    </>
-                  )}
-                  {analysisExperience === 'pro' && (currentCloudEval || cloudEvalStatus === 'loading' || cloudEvalStatus === 'missing' || cloudEvalStatus === 'error') && (
-                    <div className="cloud-eval-card">
-                      <h3><span className="section-icon"><IconZap /></span> Cloud Eval</h3>
-                      <p ref={cloudEvalStatusRef} tabIndex={-1} role="status"
-                        className={`panel-copy small command-summary ${cloudEvalStatus === 'error' ? 'error-copy' : ''}`}>
-                        {currentCloudEval
-                          ? `Lichess cache · D${currentCloudEval.depth} · ${formatCloudNodes(currentCloudEval.knodes)}`
-                          : cloudEvalStatus === 'loading'
-                            ? 'Checking Lichess cache…'
-                            : cloudEvalStatus === 'missing'
-                              ? 'No cloud eval for this position.'
-                              : `Cloud eval: ${cloudEvalError ?? 'unavailable'}`}
-                      </p>
-                      {cloudEvalStatus === 'error' && (
-                        <button type="button" className="remote-retry" onClick={() => {
-                          cloudEvalStatusRef.current?.focus()
-                          retryCloudEvaluation()
-                        }}>Retry cloud eval</button>
-                      )}
-                      {currentCloudEval && !drillAwaitingAnswer && (
-                        <div className="cloud-line-list">
-                          {currentCloudEval.pvs.slice(0, cloudEvalMultiPv).map((line, index) => {
-                            const score = cloudLineToSideToMoveScore(fen, line)
-                            return (
-                              <article key={`${index}-${line.moves.join(' ')}`} className="cloud-line-row">
-                                <header>
-                                  <strong>#{index + 1}</strong>
-                                  <span>D{currentCloudEval.depth}</span>
-                                  <span>{formatWhitePovEvaluation(fen, score.cp, score.mate)}</span>
-                                </header>
-                                <p>{pvToSan(fen, { multipv: index + 1, depth: currentCloudEval.depth, pv: line.moves }) || line.moves.slice(0, 8).join(' ')}</p>
-                                <p className="pv-uci">{line.moves.slice(0, 8).join(' ')}</p>
-                              </article>
-                            )
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {analysisExperience === 'pro' && (
-                  <div className="opening-intel-card" ref={openingIntelRef}>
-                    <div className="opening-intel-head">
-                      <h3><span className="section-icon"><IconBarChart /></span> Opening Intel</h3>
-                      <div className="opening-source-toggle" role="group" aria-label="Opening database source">
-                        {OPENING_SOURCES.map(source => (
-                          <button
-                            key={source}
-                            type="button"
-                            className={`mode-pill ${openingSource === source ? 'active' : ''}`}
-                            aria-pressed={openingSource === source}
-                            onClick={() => setOpeningSource(source)}
-                          >
-                            {source === 'masters' ? 'Masters' : 'Lichess'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    {lichessOAuthToken && openingAuthToken === lichessOAuthToken ? (
-                      <div className="opening-token-meta lichess-login-row">
-                        <span data-testid="lichess-login-status">Logged in with Lichess for this session.</span>
-                        <button type="button" onClick={logOutOfLichess}>Log out</button>
-                      </div>
-                    ) : (
-                      <div className="opening-token-meta lichess-login-row">
-                        {lichessLogin.status === 'waiting' ? (
-                          <>
-                            <span role="status">Finish logging in in the Lichess window.</span>
-                            <button type="button" onClick={cancelLichessLogin}>Cancel</button>
-                          </>
-                        ) : (
-                          <>
-                            <button type="button" className="btn-primary lichess-login-btn" onClick={startLichessLogin}>
-                              Log in with Lichess
-                            </button>
-                            <span>The explorer needs it; nothing is saved.</span>
-                          </>
-                        )}
-                      </div>
-                    )}
-                    {lichessLogin.error && <p className="panel-copy small error-copy" role="alert">{lichessLogin.error}</p>}
-                    <label className="engine-option-row">
-                      <span>Or a token</span>
-                      <input
-                        className="opening-token-input"
-                        type="password"
-                        value={openingAuthToken}
-                        aria-label="Lichess API token"
-                        onChange={event => setOpeningAuthToken(event.target.value)}
-                        autoComplete="off"
-                        spellCheck={false}
-                        placeholder="Session-only API token"
-                      />
-                    </label>
-                    <div className="opening-token-meta">
-                      <span>Session only; never saved.</span>
-                      <a href={LICHESS_TOKEN_PAGE_URL} target="_blank" rel="noreferrer">
-                        Create token
-                      </a>
-                    </div>
-                    {openingSource === 'lichess' && (
-                      <>
-                        <div className="opening-speed-toggle" role="group" aria-label="Lichess time controls">
-                          {OPENING_SPEEDS.map(speed => (
-                            <button
-                              key={speed}
-                              type="button"
-                              className={`mode-pill ${openingSpeeds.includes(speed) ? 'active' : ''}`}
-                              aria-pressed={openingSpeeds.includes(speed)}
-                              onClick={() => toggleOpeningSpeed(speed)}
-                            >
-                              {speed}
-                            </button>
-                          ))}
-                        </div>
-                        <label className="engine-option-row">
-                          <span>Rating bucket</span>
-                          <select
-                            value={openingRatingPreset}
-                            aria-label="Opening rating bucket"
-                            onChange={event => setOpeningRatingPreset(event.target.value as OpeningRatingPresetId)}
-                          >
-                            {OPENING_RATING_PRESETS.map(preset => (
-                              <option key={preset.id} value={preset.id}>
-                                {preset.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </>
-                    )}
-                    <p ref={openingExplorerStatusRef} tabIndex={-1} role="status"
-                      className={`panel-copy small ${!openingExplorer.data && openingExplorer.error ? 'error-copy' : openingExplorer.authRequired ? 'warning-copy' : ''}`}>
-                      {openingExplorer.data
-                        ? openingExplorer.data.opening
-                          ? `${openingExplorer.data.opening.eco} · ${openingExplorer.data.opening.name}`
-                          : 'No named opening at this position.'
-                        : openingExplorer.loading
-                          ? 'Loading opening database...'
-                          : openingExplorer.authRequired
-                            ? 'Opening Explorer requires a Lichess token. Create a personal token with no scopes; local ECO names stay available offline.'
-                            : openingExplorer.error ? `Opening DB: ${openingExplorer.error}` : ''}
-                    </p>
-                    {openingExplorer.error && !openingExplorer.data && (
-                      <button type="button" className="remote-retry" onClick={() => {
-                        openingExplorerStatusRef.current?.focus()
-                        openingExplorer.retry()
-                      }}>Retry opening database</button>
-                    )}
-                    {openingExplorer.data && (
-                      <>
-                        <p className="panel-copy small command-summary">
-                          Games {openingTotalGames.toLocaleString()} · White {percentage(openingTotals?.white ?? 0, openingTotalGames).toFixed(1)}% ·
-                          Draw {percentage(openingTotals?.draws ?? 0, openingTotalGames).toFixed(1)}% ·
-                          Black {percentage(openingTotals?.black ?? 0, openingTotalGames).toFixed(1)}%
-                        </p>
-                        {engineBookAgreement !== null && !drillAwaitingAnswer && (
-                          <p className="panel-copy small">
-                            Engine/book agreement: {engineBookAgreement ? 'yes' : 'no'}{currentEngineBestUci ? ` (${currentEngineBestUci})` : ''}
-                          </p>
-                        )}
-                        {/* Ranked by how often each is played: drilling an opening,
-                            the move at the top is usually the one being asked for. */}
-                        {openingTopMoves.length > 0 && drillAwaitingAnswer && (
-                          <p className="panel-copy small">The book moves are hidden while you find the drill move.</p>
-                        )}
-                        {openingTopMoves.length > 0 && !drillAwaitingAnswer && (
-                          <div className="opening-move-list">
-                            {openingTopMoves.map(move => {
-                              const games = openingMoveGameCount(move)
-                              return (
-                                <button
-                                  key={move.uci}
-                                  type="button"
-                                  className="opening-move-row"
-                                  aria-label={openingMoveActionLabel(
-                                    move.san,
-                                    games,
-                                    percentage(games, openingTotalGames),
-                                  )}
-                                  title={openingMoveActionLabel(
-                                    move.san,
-                                    games,
-                                    percentage(games, openingTotalGames),
-                                  )}
-                                  onClick={() => analyzeCandidateMoves([move.uci])}
-                                >
-                                  <strong>{move.san}</strong>
-                                  <span>{percentage(games, openingTotalGames).toFixed(1)}%</span>
-                                  <span>{games.toLocaleString()}</span>
-                                </button>
-                              )
-                            })}
-                          </div>
-                        )}
-                        {openingTopMoves.length > 0 && !drillAwaitingAnswer && (
-                          <button type="button" onClick={analyzeTopBookMoves}>
-                            Analyze top book moves
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                  )}
-                  <div className="pv-list">
-                    <h3><span className="section-icon"><IconSearch /></span> {isCandidateSearch ? 'Candidate lines' : 'Lines'}</h3>
-                    {drillAwaitingAnswer ? (
-                      <p className="panel-copy small">Hidden while you find the drill move.</p>
-                    ) : (<>
-                    {currentFenLines.length === 0 && !activeGoCommand && !currentLastBestMove && (
-                      <div className="empty-state">
-                        <span className="empty-state-icon" aria-hidden="true"><IconSearch /></span>
-                        {/* Two quite different empty states. With a cloud eval
-                            in hand the Coach card above is already showing a
-                            line, and "start analysis" reads as a contradiction
-                            rather than as an offer. */}
-                        <p>
-                          {coachSource === 'cloud'
-                            ? 'Lichess had this position analysed already, and the Coach card is showing it. Analyze to search it here.'
-                            : 'Start analysis to see principal variation lines here.'}
-                        </p>
-                      </div>
-                    )}
-                    {currentFenLines
-                      .slice(0, analysisExperience === 'beginner' ? 2 : undefined)
-                      .map(line => (
-                        <article key={`${line.multipv}-${line.depth}-${line.pv[0] ?? 'pv'}`}>
-                          <header>
-                            <strong>#{line.multipv}</strong>
-                            <span>D{line.depth}</span>
-                            <span>{formatWhitePovEvaluation(line.fen ?? fen, line.cp, line.mate)}</span>
-                          </header>
-                          {(() => {
-                            const lineFen = line.fen ?? fen
-                            const steps = pvLineMoves(lineFen, line.pv, 8)
-                            if (!steps.length) {
-                              return <p>{line.pv.slice(0, 8).join(' ')}</p>
-                            }
-                            return (
-                              <p className="pv-moves">
-                                {steps.map(step => (
-                                  <button
-                                    key={`${step.index}-${step.uci}`}
-                                    type="button"
-                                    className="pv-move"
-                                    onClick={() => playPvLine(lineFen, line.pv, step.index)}
-                                    onMouseEnter={() => showLinePreview(step, steps)}
-                                    onMouseLeave={clearLinePreview}
-                                    onFocus={() => showLinePreview(step, steps)}
-                                    onBlur={clearLinePreview}
-                                    title={`Point at ${step.san} to see the position; click to play the line here`}
-                                    aria-label={`Play this line up to ${step.numbered}`}
-                                  >
-                                    {step.prefix && <span className="pv-move-number">{step.prefix}</span>}
-                                    {step.san}
-                                  </button>
-                                ))}
-                              </p>
-                            )
-                          })()}
-                          {analysisExperience === 'pro' && (
-                            <p className="pv-uci">{line.pv.slice(0, 8).join(' ')}</p>
-                          )}
-                          {showWdl && line.wdl && (
-                            <HorizontalWdlBar fen={line.fen ?? fen} wdl={line.wdl} orientation={orientation} />
-                          )}
-                        </article>
-                      ))}
-                    {currentLastPonderMove && (
-                      <p className="best-move" title={currentLastPonderMove}>
-                        Expected reply: {ponderMoveLabel(fen, currentLastBestMove, currentLastPonderMove)}
-                      </p>
-                    )}
-                    </>)}
-                  </div>
-                </>
+                <LazyDialogBoundary message="The Analyze tab could not be loaded. Reload the page to get it back — the game on the board is unaffected.">
+                  <Suspense fallback={<p className="panel-copy small" role="status">Loading the Analyze tab…</p>}>
+                    <AnalyzeTab
+                      fen={fen}
+                      orientation={orientation}
+                      openingIntelRef={openingIntelRef}
+                      isMobileLayout={isMobileLayout}
+                      showWdl={showWdl}
+                      analysisExperience={analysisExperience}
+                      activePreset={activePreset}
+                      openingSource={openingSource}
+                      setOpeningSource={setOpeningSource}
+                      openingSpeeds={openingSpeeds}
+                      openingRatingPreset={openingRatingPreset}
+                      setOpeningRatingPreset={setOpeningRatingPreset}
+                      openingAuthToken={openingAuthToken}
+                      setOpeningAuthToken={setOpeningAuthToken}
+                      threatError={threatError}
+                      lichessOAuthToken={lichessOAuthToken}
+                      lichessLogin={lichessLogin}
+                      cancelLichessLogin={cancelLichessLogin}
+                      startLichessLogin={startLichessLogin}
+                      logOutOfLichess={logOutOfLichess}
+                      gameTree={gameTree}
+                      boardEnding={boardEnding}
+                      openingExplorerStatusRef={openingExplorerStatusRef}
+                      openingExplorer={openingExplorer}
+                      opening={opening}
+                      activeGoCommand={activeGoCommand}
+                      queueLength={queueLength}
+                      stop={stop}
+                      tablebaseStatusRef={tablebaseStatusRef}
+                      cloudEvalStatusRef={cloudEvalStatusRef}
+                      tablebase={tablebase}
+                      cloudEvalError={cloudEvalError}
+                      cloudEvalMultiPv={cloudEvalMultiPv}
+                      currentCloudEval={currentCloudEval}
+                      retryCloudEvaluation={retryCloudEvaluation}
+                      cloudEvalStatus={cloudEvalStatus}
+                      reviewFinishedGame={reviewFinishedGame}
+                      currentLastBestMove={currentLastBestMove}
+                      currentLastPonderMove={currentLastPonderMove}
+                      openingTotals={openingTotals}
+                      openingTotalGames={openingTotalGames}
+                      openingTopMoves={openingTopMoves}
+                      currentFenLines={currentFenLines}
+                      coachLine={coachLine}
+                      candidateSearchMoves={candidateSearchMoves}
+                      isCandidateSearch={isCandidateSearch}
+                      positionSource={positionSource}
+                      positionEngineChanged={positionEngineChanged}
+                      coachEvaluation={coachEvaluation}
+                      coachVerdict={coachVerdict}
+                      coachBestMove={coachBestMove}
+                      coachBestMoveIsTablebase={coachBestMoveIsTablebase}
+                      drillAwaitingAnswer={drillAwaitingAnswer}
+                      coachBestMoveText={coachBestMoveText}
+                      coachReplyMove={coachReplyMove}
+                      coachReplyMoveText={coachReplyMoveText}
+                      coachSource={coachSource}
+                      coachDepthReading={coachDepthReading}
+                      coachLineSan={coachLineSan}
+                      requestThreat={requestThreat}
+                      activeThreat={activeThreat}
+                      isProbingThreat={isProbingThreat}
+                      currentEngineBestUci={currentEngineBestUci}
+                      engineBookAgreement={engineBookAgreement}
+                      coachMoveInsight={coachMoveInsight}
+                      toggleOpeningSpeed={toggleOpeningSpeed}
+                      applyPreset={applyPreset}
+                      runAnalyze={runAnalyze}
+                      analyzeCandidateMoves={analyzeCandidateMoves}
+                      analyzeTopBookMoves={analyzeTopBookMoves}
+                      mainLineNodes={mainLineNodes}
+                      reviewOffered={reviewOffered}
+                      searchToStop={searchToStop}
+                      analyzeIsPrimary={analyzeIsPrimary}
+                      playPvLine={playPvLine}
+                      showLinePreview={showLinePreview}
+                      clearLinePreview={clearLinePreview}
+                      openPgnDialog={openPgnDialog}
+                      isPositionStudy={isPositionStudy}
+                      navigateMoveListAndPonder={navigateMoveListAndPonder}
+                      experienceToggle={experienceToggle}
+                      keepSearchingSwitch={keepSearchingSwitch}
+                      drillCard={drillCard}
+                      playFromHereRow={playFromHereRow}
+                      drillRow={drillRow}
+                    />
+                  </Suspense>
+                </LazyDialogBoundary>
               )}
 
               {workspaceMode === 'analysis' && analysisTab === 'review' && (
