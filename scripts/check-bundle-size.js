@@ -12,11 +12,12 @@ import { gzipSync } from 'node:zlib'
 
 const KB = 1024
 const BUDGETS = {
-  // The app's own entry chunk, gzip. Rolldown moves modules the entry shares
-  // with a lazy chunk or a worker into chunks of their own, which shrinks this
-  // figure without anything loading later, so it is reported for continuity
-  // and the next budget is the one to watch.
-  entryJsGzip: 132 * KB,
+  // The app's own startup chunk, gzip: every app module the entry imports
+  // statically, which vite.config.ts gathers into one chunk (`app`) so that
+  // code shared with lazy chunks is not scattered over small files. The
+  // entry itself is only the modulepreload polyfill and an import of it.
+  // Nearly all of the next figure now, so it shares that budget.
+  entryJsGzip: 136 * KB,
   // The app's own JavaScript that loads before React mounts: the entry and
   // every chunk it preloads, less the library chunks (react, chess) and
   // Rolldown's runtime. Chunking cannot flatter this one. 126.2 KB once the
@@ -54,7 +55,9 @@ const check = (name, actual, budget) => {
   rows.push({ name, actual, budget, ok: actual <= budget })
 }
 
-check(`entry ${entry.split('/').pop()} (gzip)`, gzip(entry), BUDGETS.entryJsGzip)
+// The app chunk where vite.config.ts makes one; the entry itself otherwise.
+const appChunk = critical.find(url => /\/assets\/app-[\w-]+\.js$/.test(url)) ?? entry
+check(`app chunk ${appChunk.split('/').pop()} (gzip)`, gzip(appChunk), BUDGETS.entryJsGzip)
 const libraryChunk = url => /\/assets\/(?:react|chess|rolldown-runtime)-[\w-]+\.js$/.test(url)
 const appStartup = critical.filter(url => url.endsWith('.js') && !libraryChunk(url))
 check(`app JS at startup, ${appStartup.length} files (gzip)`, appStartup.reduce((sum, url) => sum + gzip(url), 0), BUDGETS.appStartupJsGzip)

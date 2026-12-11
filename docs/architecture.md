@@ -23,9 +23,11 @@ flowchart LR
   library, Lichess login.
 - `src/components/` — panels and dialogs.
 
-What the first screen does not show loads on demand, so the entry chunk
+What the first screen does not show loads on demand, so the startup code
 holds only the board and its panels (`scripts/check-bundle-size.js` keeps
-it under budget):
+it under budget). Everything the entry imports statically is built into one
+`app` chunk (`vite.config.ts`), so code that a lazy part shares with it is
+not scattered over small files that load at startup anyway:
 
 - The dialogs (new game, import, library), each its own chunk.
 - The Review tab's parts (`components/reviewTabParts.ts`): key moments,
