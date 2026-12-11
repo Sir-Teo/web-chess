@@ -1,51 +1,17 @@
-import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { EngineProcess } from '../../src/engine/engineProcess'
 import { createPracticeJudge, type PracticeJudge } from '../../src/engine/practiceJudge'
 import { profileById } from '../../src/engine/profiles'
+import { nodeEngineProcess, shippedEngine } from './nodeEngine'
 
 /**
  * Practice's judge against the shipped engine, not a fake: the verdicts rest
  * on what Stockfish really does with `searchmoves` and MultiPV 2, which no
  * scripted reply can vouch for.
  */
-const ENGINE = join(process.cwd(), 'node_modules/stockfish/bin/stockfish-19-lite-single.js')
+const ENGINE = shippedEngine('stockfish-19-lite-single.js')
+const nodeEngine = () => nodeEngineProcess(ENGINE)
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
-
-/** The judge's `EngineProcess`, over a Node child process instead of a Worker. */
-function nodeEngine(): EngineProcess {
-  const child = spawn(process.execPath, [ENGINE], { stdio: ['pipe', 'pipe', 'ignore'] })
-  const lines: string[] = []
-  const waiters: Array<{ predicate: (line: string) => boolean; resolve: () => void }> = []
-  let pending = ''
-  child.stdout.on('data', (chunk: Buffer) => {
-    pending += chunk.toString()
-    const complete = pending.split('\n')
-    pending = complete.pop() ?? ''
-    for (const raw of complete) {
-      const line = raw.trim()
-      if (!line) continue
-      lines.push(line)
-      for (let index = waiters.length - 1; index >= 0; index -= 1) {
-        if (waiters[index]!.predicate(line)) waiters.splice(index, 1)[0]!.resolve()
-      }
-    }
-  })
-  return {
-    worker: undefined as unknown as Worker,
-    lines,
-    send: command => { child.stdin.write(`${command}\n`) },
-    await: (predicate, timeoutMs, label) =>
-      new Promise<void>((resolve, reject) => {
-        if (lines.some(predicate)) { resolve(); return }
-        const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label}.`)), timeoutMs)
-        waiters.push({ predicate, resolve: () => { clearTimeout(timer); resolve() } })
-      }),
-    terminate: () => { child.kill() },
-  }
-}
 
 describe.skipIf(!existsSync(ENGINE))('practice judge on the shipped Stockfish 19 lite build', () => {
   let judge: PracticeJudge | null = null

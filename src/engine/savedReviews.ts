@@ -108,6 +108,10 @@ function readingFrom(value: unknown, settings: ReviewSettings): EvalSnapshot | n
       reading[key] = value[key]
     }
   }
+  if (value.reviewRegime !== undefined) {
+    if (!integer(value.reviewRegime, 1, 1000)) return null
+    reading.reviewRegime = value.reviewRegime
+  }
   return reading
 }
 

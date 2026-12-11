@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { engineBootFailureMessage } from './engineBootError'
-import { ENGINE_CRASH_RESTARTS, RESUMED_AFTER_CRASH, engineFailureDecision } from './engineCrash'
+import { ENGINE_CRASH_RESTARTS, RESUMED_AFTER_CRASH, engineFailureDecision, reviewEngineStoppedMessage } from './engineCrash'
 
 const TRAP = 'RuntimeError: memory access out of bounds'
 
@@ -41,5 +41,19 @@ describe('RESUMED_AFTER_CRASH', () => {
     for (const purpose of ['batch-review', 'import-sweep', 'threat', 'cloud-eval', 'pgn-annotation'] as const) {
       expect(RESUMED_AFTER_CRASH.has(purpose)).toBe(false)
     }
+  })
+})
+
+describe('reviewEngineStoppedMessage', () => {
+  it('says how far the review got and that Review Game carries on, with no Hash or Retry advice', () => {
+    const said = reviewEngineStoppedMessage({ profileName: 'Lite', raw: 'worker failed', graded: 14, total: 40 })
+    expect(said).toBe('Lite stopped again while reviewing, so the review stopped with 14 of 40 positions graded. Review Game carries on from there.')
+    expect(said).not.toMatch(/hash|retry/i)
+  })
+
+  it('names memory only when the crash says so, and points at what a review can change', () => {
+    const said = reviewEngineStoppedMessage({ profileName: 'Lite', raw: 'RuntimeError: memory access out of bounds', graded: 3, total: 9 })
+    expect(said).toContain('fewer review engines or a Lite profile')
+    expect(said).not.toMatch(/hash/i)
   })
 })

@@ -42,10 +42,16 @@ flowchart LR
   hook, and a review or an import sweep asks its lost position again when
   `engineRestarts` moves. A second crash before the restarted engine has
   finished a search is reported as a failure, with Retry.
-- A review of 12 or more positions boots a pool (`engine/reviewPool.ts`): one
-  engine per usable thread, up to 4, each given a contiguous block of the game
-  so its hash stays warm, with the reader's Hash divided between them. The
-  pool lives exactly as long as the review.
+- A review runs on engines of its own (`engine/reviewPool.ts`,
+  `engine/reviewPoolRunner.ts`): one, or for 12 or more positions on a desktop
+  one per usable thread up to 4, taking positions from one queue as each comes
+  free. Each searches on one thread with a fixed 16 MB table, cleared before
+  every position, so the grades do not depend on the device or on how many
+  engines ran (see the grading doc). A crash mid-search replaces that engine
+  once and searches the position again, and a second crash stops the review
+  with what it graded (`ReviewEngineCrashed`); an engine that will not start
+  hands the review to the shared engine. The engines live exactly as long as
+  the review.
 - Review practice judges a move other than the engine's with an engine of its
   own (`engine/practiceJudge.ts`, over the same `engine/engineProcess.ts` the
   pool uses). It boots when a practice question opens and lives while the

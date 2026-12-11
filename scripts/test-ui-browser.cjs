@@ -197,6 +197,7 @@ const SCENARIO = ${JSON.stringify(scenario)};
   };
   const NativeWorker = window.Worker;
   window.__uciCommands = [];
+  window.__uciByEngine = {};
   window.__uciBestmoves = 0;
   // How many engines the app constructed. A game review runs several at once
   // where the device can afford them, and this is how the suite can say which
@@ -386,6 +387,7 @@ const SCENARIO = ${JSON.stringify(scenario)};
     postMessage(command) {
       const text = String(command);
       window.__uciCommands.push(text);
+      (window.__uciByEngine[this.ordinal] ||= []).push(text);
       if (this.dead) return;
       if (window.__holdThreadConfiguration && text.startsWith('setoption name Threads value ')) {
         this.waitingForThreadSetup = true;
@@ -1589,8 +1591,15 @@ async function checkLabSettingsStayInSync(browser) {
   }
 }
 
+/**
+ * A review runs on its own engines in one fixed regime whatever the analysis
+ * settings say: one thread, 16 MB hash, the table cleared before every
+ * position. The analysis hash setting must not change how many engines a
+ * review gets or how they are configured, and a limit of 1 still reviews on a
+ * pool engine rather than the shared analysis engine.
+ */
 async function checkSingleThreadReviewPool(browser) {
-  for (const [hashMb, maxWorkers, expectedWorkers] of [[64, 4, 4], [32, 4, 2], [64, 1, 0]]) {
+  for (const [hashMb, maxWorkers, expectedWorkers] of [[64, 4, 4], [32, 4, 4], [256, 1, 1]]) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   const page = await context.newPage()
   try {
@@ -1607,15 +1616,33 @@ async function checkSingleThreadReviewPool(browser) {
     await page.getByRole('button', { name: 'Review', exact: true }).first().click()
     await page.getByRole('button', { name: /^review game$/i }).first().click()
     await page.waitForFunction(() => /Pending 0/.test(document.querySelector('.review-chips')?.textContent || ''))
-    const result = await page.evaluate(() => ({ workers: window.__engineCount, commands: window.__uciCommands }))
+    const result = await page.evaluate(() => ({ workers: window.__engineCount, commands: window.__uciCommands, byEngine: window.__uciByEngine }))
     assert(result.workers === expectedWorkers + 1, `review used ${result.workers - 1} workers for ${hashMb} MB / limit ${maxWorkers}; expected ${expectedWorkers}`)
     assert(!result.commands.some(c => /^setoption name Threads value [2-9]/.test(c)), 'a single-thread engine was given multiple threads')
+    const pool = Object.entries(result.byEngine).filter(([ordinal]) => Number(ordinal) > 1).map(([, lines]) => lines)
+    assert(pool.length === expectedWorkers, `${pool.length} pool engines received commands; expected ${expectedWorkers}`)
+    let searches = 0
+    for (const lines of pool) {
+      assert(lines.includes('setoption name Hash value 16'), `a review engine was not given the fixed 16 MB hash: ${lines.filter(l => l.startsWith('setoption')).join(' | ')}`)
+      assert(lines.includes('setoption name Threads value 1'), 'a review engine was not pinned to one thread')
+      lines.forEach((line, index) => {
+        if (!line.startsWith('go ')) return
+        searches += 1
+        const before = lines.slice(0, index)
+        const lastClear = before.lastIndexOf('ucinewgame')
+        const lastPosition = before.map(l => l.startsWith('position ')).lastIndexOf(true)
+        assert(lastClear >= 0 && lastClear < lastPosition, `review search ${searches} did not start from a cleared table`)
+        assert(before.slice(lastClear).includes('isready'), `review search ${searches} did not wait for the cleared table`)
+      })
+    }
+    assert(searches > 0, 'no review search reached a pool engine')
+    assert(!(result.byEngine[1] || []).some(l => l.startsWith('setoption name Hash value 16')), 'the review reconfigured the shared analysis engine')
     await openSettings(page)
     await page.locator('.advanced-settings > summary').filter({ hasText: 'Advanced engine options' }).click()
     await page.getByLabel('Maximum review engines').selectOption('2')
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1')).reviewMaxWorkers === 2)
     assert((await page.locator('.review-resource-plan').innerText()).includes('2 engines'), 'review resource summary disagrees with the worker limit')
-    console.log(`  single-thread profile: ${hashMb} MB / limit ${maxWorkers}, ${result.workers - 1} pool workers; resource control persists`)
+    console.log(`  review pool: analysis hash ${hashMb} MB / limit ${maxWorkers} → ${pool.length} engine${pool.length === 1 ? '' : 's'}, 1 thread and 16 MB each, ${searches} searches from a cleared table`)
   } finally { await context.close() }
   }
 }
@@ -2010,7 +2037,7 @@ async function checkReviewUsesSelectedEngine(browser, controls = false) {
       assert((await graphValues()).winrate === 50, 'returning to Review did not restore its graph')
       if (failPool) {
         assert(await page.evaluate(() => window.__failedCompletedFen && window.__fullCompletedPositions[window.__failedCompletedFen] === 1),
-          'pool fallback re-searched the result that was buffered before the failure')
+          'a review engine that failed and was replaced re-searched the result it had already given')
       }
       const before = await page.evaluate(() => window.__fullReviewSearches)
       await page.getByRole('button', { name: 'Review Game', exact: true }).click()
@@ -4040,7 +4067,8 @@ async function checkRepetitionReviewCompatibility(browser) {
       await page.getByRole('button', { name: 'Fresh review', exact: true }).click()
       await page.getByTestId('review-run-summary').filter({ hasText: 'Completed review' }).waitFor()
       assert(await countSearches() - before === expected, `review searched ${await countSearches() - before} positions instead of ${expected}`)
-      assert(await page.evaluate(() => window.__engineCount) === (workers === 4 ? 5 : 1), 'the intended serial/pool path did not run')
+      // A limit of 1 still reviews on a pool engine of its own, in the fixed regime.
+      assert(await page.evaluate(() => window.__engineCount) === workers + 1, 'the review did not run on its own pool engines')
       await page.getByRole('button', { name: 'Save review', exact: true }).click()
       await page.getByText('Review saved on this device.', { exact: false }).waitFor()
       const backup = await downloadBackup(page)
@@ -7225,7 +7253,7 @@ async function checkASmallDeviceGetsSmallDefaults(browser) {
     // bottom tier in the other two.
     assert(hash === 16, `a 2GB device was given ${hash} MB of hash`)
     assert(multiPv === 1, `a 2GB dual-core device was given ${multiPv} analysis lines`)
-    assert(/up to 1 engine, 1 thread each, 16 MB hash each/i.test(plan),
+    assert(/up to 1 engine, 1 thread and 16 MB hash each, cleared before every position/i.test(plan),
       `a 2GB dual-core device was planned a bigger review pool: ${JSON.stringify(plan)}`)
     console.log(`  small device: 2GB dual-core gets 16 MB hash, 1 line, and "${plan.replace(/^Long reviews: /, '').split('.')[0]}"`)
   } finally {
@@ -14549,8 +14577,11 @@ async function checkGiftHandedBackIsPointedOut(browser) {
  * a review -- and the review was put away with what it had. A crash after the
  * engine was up now restarts it once, and the review asks the position it
  * lost again and finishes. A second crash before the restarted engine has
- * finished a search is reported as a failure, saying what might help, and the
- * review stops rather than waiting on an engine that is gone.
+ * finished a search stops the review with what it graded, saying what might
+ * help, rather than waiting on an engine that is gone or handing the rest to
+ * the shared engine, which searches another way; Review Game then searches
+ * only the positions still missing. Reviews run on engines of their own, so
+ * none of this touches the shared engine.
  */
 async function checkEngineCrashMidReviewRecovers(browser) {
   for (const crashes of [[3], [3, 4]]) {
@@ -14586,19 +14617,33 @@ async function checkEngineCrashMidReviewRecovers(browser) {
         const lost = searched.crashed[0]
         assert(searched.searches.slice(3).includes(lost),
           `the position the crash lost was not searched again: ${JSON.stringify(searched.searches)}`)
-        assert(searched.engines === enginesBefore + 1, `a crash restarted ${searched.engines - enginesBefore} engines, not one`)
+        // The review's own engine, then its one replacement.
+        assert(searched.engines === enginesBefore + 2, `a crash restarted ${searched.engines - enginesBefore - 1} engines, not one`)
         assert(await page.getByRole('button', { name: 'Retry engine', exact: true }).count() === 0, 'a recovered crash left the engine in error')
         console.log('  engine crash mid-review: restarted once, said so without calling it a startup failure, asked the lost position again and finished the review')
       } else {
-        const error = page.getByText(/stopped again while searching/).first()
-        await error.waitFor({ timeout: 10000 })
-        const said = await error.innerText()
-        assert(/smaller hash size or a Lite profile/.test(said) && !/while starting/.test(said), `a second crash read "${said}"`)
-        await page.getByRole('button', { name: 'Retry engine', exact: true }).first().waitFor()
+        await notice.filter({ hasText: 'stopped again while reviewing' }).waitFor({ timeout: 10000 })
+        const said = await notice.innerText()
+        const counts = said.match(/stopped with (\d+) of (\d+) positions graded/)
+        assert(counts && /fewer review engines or a Lite profile/.test(said) && /Review Game carries on from there/.test(said)
+          && !/while starting|hash|retry/i.test(said), `a second crash read "${said}"`)
+        const [graded, total] = [Number(counts[1]), Number(counts[2])]
+        assert(graded === 2 && total > graded, `the review kept ${graded} of ${total} positions; expected the two searched before the crashes`)
         await page.waitForTimeout(500)
-        assert(await page.evaluate(() => window.__engineCount) === enginesBefore + 1, 'a second crash was restarted as well')
+        assert(await page.evaluate(() => window.__engineCount) === enginesBefore + 2, 'a second crash was restarted as well')
         assert(await page.getByRole('button', { name: /stop review/i }).count() === 0, 'the review kept waiting on an engine that was gone')
-        console.log('  engine crash mid-review, twice: reported as a failure with what might help, and the review stopped')
+        assert(await page.getByRole('button', { name: 'Retry engine', exact: true }).count() === 0, 'a review engine crash put the shared engine in error')
+        assert(await page.evaluate(() => window.__uciCommands.filter(c => /\bmovetime 10000\b/.test(c)).length) === 4,
+          'the shared engine took over the review after its engines crashed')
+
+        const before = await page.evaluate(() => window.__reviewSearches.length)
+        await page.getByRole('button', { name: /review game/i }).first().click()
+        await page.waitForFunction(
+          () => /Pending 0/.test(document.querySelector('.review-chips')?.textContent || ''),
+          null, { timeout: 30000 })
+        const resumed = await page.evaluate(() => window.__reviewSearches.length) - before
+        assert(resumed === total - graded, `Review Game searched ${resumed} positions after the crash; ${total - graded} were missing`)
+        console.log(`  engine crash mid-review, twice: the review stopped with ${graded} of ${total} graded and said what might help; Review Game searched only the ${resumed} missing`)
       }
     } finally {
       await context.close()

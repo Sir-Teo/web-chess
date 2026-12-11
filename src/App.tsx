@@ -104,8 +104,9 @@ import { type LibraryWriteResult, useGameLibrary } from './hooks/useGameLibrary'
 import { FEN_PARSE_ERROR, validateFenForAnalysis } from './engine/fen'
 import { buildImportSweepTargets, countImportSweepCandidates, type ImportSweepTarget } from './engine/importSweep'
 import { type BatchReviewTarget, planBatchReview } from './engine/batchReview'
-import { planReviewPool } from './engine/reviewPool'
-import { runReviewPool, type ReviewPoolRun } from './engine/reviewPoolRunner'
+import { REVIEW_HASH_MB, planReviewPool } from './engine/reviewPool'
+import { ReviewEngineCrashed, runReviewPool, type ReviewPoolRun } from './engine/reviewPoolRunner'
+import { reviewEngineStoppedMessage } from './engine/engineCrash'
 import {
   normalizeOptionalIntegerInput,
   normalizeRequiredIntegerInput,
@@ -1660,7 +1661,7 @@ function App() {
   const analysisStatusAnnouncement = `${engineName}. ${analysisStatusText}. ${analysisExperience === 'beginner' ? 'Coach view' : 'Pro view'}.`
   const reviewThreadBudget = Number(options.find(option => option.name === 'Threads')?.currentValue) || undefined
   const reviewResourcePlan = planReviewPool({
-    profile: activeProfile, capabilities, queueLength: 12, hashMb,
+    profile: activeProfile, capabilities, queueLength: 12,
     threadBudget: reviewThreadBudget, maxWorkers: reviewMaxWorkers,
   })
 
@@ -1843,8 +1844,10 @@ function App() {
 
     const rootFen = gameTreeRef.current.root.fen
     const previous = reviewSessionRef.current ? snapshotReviewSession(reviewSessionRef.current) : frozenReview
+    // Every review searches with the same table size, whatever Hash analysis
+    // uses: see `reviewPool.ts`.
     const session = createReviewSession(nodes, rootFen, {
-      engine: evaluationEngine(activeProfile, engineName), depth: options?.depth ?? searchDepth, hashMb, showWdl,
+      engine: evaluationEngine(activeProfile, engineName), depth: options?.depth ?? searchDepth, hashMb: REVIEW_HASH_MB, showWdl,
     }, evaluationsByFenRef.current, previous, Date.now(), !options?.fresh)
     reviewSessionRef.current = session
     const targets = session.queue
@@ -1869,26 +1872,19 @@ function App() {
     stop()
 
     /**
-     * Several engines at once where the device can afford them.
-     *
-     * A review is the slowest thing this app does and every position in it is
-     * independent, so the wall clock is a scheduling choice. `planReviewPool`
-     * decides whether the trade is worth making on this machine -- it divides
-     * the reader's Hash rather than multiplying it, and falls back to one
-     * engine on a phone, a short queue, or anything it cannot size.
+     * The review's own engines: several at once where the device can afford
+     * them, and always at least one, because the shared engine searches with
+     * the reader's threads and a warm table and would grade the game
+     * differently (see `reviewPool.ts`). The shared engine takes over only if
+     * these will not start.
      */
     const poolPlan = planReviewPool({
       profile: activeProfile,
       capabilities,
       queueLength: targets.length,
-      hashMb,
       threadBudget: reviewThreadBudget,
       maxWorkers: reviewMaxWorkers,
     })
-    if (poolPlan.workers <= 1) {
-      batchReviewQueueRef.current = targets
-      return
-    }
 
     flushReviewResults()
     // Nothing is queued for the shared engine: while the pool runs, the effect
@@ -1911,6 +1907,11 @@ function App() {
           reviewFlushRef.current.done += 1
           scheduleReviewFlush()
         },
+        // The same notice the shared engine's restart gives (see `engineRestarts`).
+        onRestart: message => {
+          if (reviewSessionRef.current !== session) return
+          announce(`${message} The review carries on.`, NOTICE_EXPLAIN_MS)
+        },
       },
     })
     reviewPoolRunRef.current = run
@@ -1920,7 +1921,7 @@ function App() {
         reviewPoolRunRef.current = null
         finishBatchReview()
       })
-      .catch(() => {
+      .catch((failure: unknown) => {
         // Resume from this session's accepted results, including the final
         // buffered ones. The shared map may still prefer a deeper foreign
         // reading, and cannot tell which targets this review completed.
@@ -1928,6 +1929,17 @@ function App() {
         flushReviewResults()
         run.cancel()
         reviewPoolRunRef.current = null
+        // An engine that ran and crashed twice stops the review with what it
+        // graded. Handing the rest to the shared engine would grade them in
+        // another regime, and the next Review Game searches only what is
+        // missing, in this one.
+        if (failure instanceof ReviewEngineCrashed) {
+          const graded = session.evaluations.size
+          const total = session.total
+          clearBatchReview()
+          announce(reviewEngineStoppedMessage({ profileName: activeProfile.name, raw: failure.raw, graded, total }), NOTICE_EXPLAIN_MS)
+          return
+        }
         const remaining = planBatchReview(
           session.nodes,
           session.rootFen,
@@ -1939,7 +1951,7 @@ function App() {
         setBatchReviewProgress({ done: remaining.done, total: remaining.total })
         setBatchReviewTick(tick => tick + 1)
       })
-  }, [activeProfile, capabilities, clearImportSweep, engineEnabled, engineName, finishBatchReview, flushReviewResults, frozenReview, hashMb, loadEngine, reviewMaxWorkers, reviewThreadBudget, scheduleReviewFlush, searchDepth, showWdl, status, stop])
+  }, [activeProfile, announce, capabilities, clearBatchReview, clearImportSweep, engineEnabled, engineName, finishBatchReview, flushReviewResults, frozenReview, loadEngine, reviewMaxWorkers, reviewThreadBudget, scheduleReviewFlush, searchDepth, showWdl, status, stop])
 
   useEffect(() => {
     if (!isBatchReviewing) return
@@ -8281,8 +8293,9 @@ function App() {
                       </label>
                       <p className="panel-copy small review-resource-plan">
                         Long reviews: up to {reviewResourcePlan.workers} {reviewResourcePlan.workers === 1 ? 'engine' : 'engines'},
-                        {' '}{reviewResourcePlan.threadsPerWorker} {reviewResourcePlan.threadsPerWorker === 1 ? 'thread' : 'threads'} each,
-                        {' '}{reviewResourcePlan.hashMbPerWorker} MB hash each. Short reviews use one engine.
+                        {' '}{reviewResourcePlan.threadsPerWorker} {reviewResourcePlan.threadsPerWorker === 1 ? 'thread' : 'threads'} and
+                        {' '}{reviewResourcePlan.hashMbPerWorker} MB hash each, cleared before every position, so a review grades a game
+                        {' '}the same on any device. Short reviews use one engine.
                         {' '}Each extra engine also needs memory for its network and board state.
                         {activeProfile.requiresIsolation && ' The total stays within Threads in Engine Lab.'}
                       </p>

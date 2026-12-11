@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Chess } from 'chess.js'
 import { type BatchReviewTarget, buildBatchReviewTargets, planBatchReview } from './batchReview'
 import type { EvalSnapshot } from './analysis'
+import { REVIEW_REGIME } from './reviewPool'
 
 /** A short line, as the game tree hands it over: root first, then each move. */
 function lineOf(sans: string[]): Array<{ fen: string; uci: string }> {
@@ -14,7 +15,8 @@ function lineOf(sans: string[]): Array<{ fen: string; uci: string }> {
     return nodes
 }
 
-const deep = (depth: number): EvalSnapshot => ({ cp: 20, depth, nodes: 200_000, purpose: 'manual' })
+/** A reading a review made, which another review may reuse. */
+const deep = (depth: number): EvalSnapshot => ({ cp: 20, depth, nodes: 200_000, purpose: 'batch-review', reviewRegime: REVIEW_REGIME })
 
 describe('building review targets', () => {
     const nodes = lineOf(['e4', 'e5', 'Nf3'])
@@ -49,6 +51,16 @@ describe('planning a review', () => {
         const plan = planBatchReview(nodes, rootFen, new Map(), 18)
         expect(plan.queue).toHaveLength(4)
         expect(plan).toMatchObject({ done: 0, total: 4 })
+    })
+
+    it('does not reuse an analysis reading, however deep: it searched on more threads, from a warm table', () => {
+        const analysis: EvalSnapshot = { cp: 20, depth: 30, nodes: 9_000_000, purpose: 'manual' }
+        const olderRegime: EvalSnapshot = { ...deep(30), reviewRegime: REVIEW_REGIME - 1 }
+        for (const reading of [analysis, olderRegime]) {
+            const plan = planBatchReview(nodes, rootFen, new Map([[nodes[1]!.fen, reading]]), 18)
+            expect(plan.done).toBe(0)
+            expect(plan.queue.map(target => target.fen)).toContain(nodes[1]!.fen)
+        }
     })
 
     it('counts a position already searched deeply enough as done', () => {

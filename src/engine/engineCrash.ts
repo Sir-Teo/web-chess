@@ -72,3 +72,25 @@ export function engineFailureDecision(input: {
         : 'Retry the engine, or choose another engine profile.'),
   }
 }
+
+/**
+ * What a review says when one of its own engines crashes a second time.
+ *
+ * Not `engineFailureDecision`'s failure message: that one is about the shared
+ * engine, which has a Retry button and a Hash setting. A review engine has
+ * neither -- its table is fixed (see `reviewPool.ts`) -- so what helps is
+ * fewer of them at once or a lighter build, and the work already done is kept:
+ * Review Game searches only the positions still missing.
+ */
+export function reviewEngineStoppedMessage(input: {
+  profileName: string
+  raw: string
+  graded: number
+  total: number
+}): string {
+  const memory = OUT_OF_MEMORY.test(String(input.raw ?? ''))
+  return `${input.profileName} stopped again while reviewing, so the review stopped with `
+    + `${input.graded} of ${input.total} positions graded. `
+    + (memory ? 'It may be running out of memory: fewer review engines or a Lite profile would help. ' : '')
+    + 'Review Game carries on from there.'
+}

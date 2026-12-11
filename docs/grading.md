@@ -38,6 +38,39 @@ seconds, whichever comes first. A search that hits the time limit keeps the
 deepest reading it reached, which still grades from depth 10. The limit exists
 because some positions never finish a fixed-depth search.
 
+## The same game gets the same grades on any device
+
+Every review search is made the same way: on one thread, with a 16 MB table
+that is cleared before the position, by the review's own engines rather than
+the one analysis uses. Your Threads and Hash settings shape analysis, not the
+review. A position's reading then depends only on the position, the review
+depth and the engine build, so a fresh review of one game gives the same
+readings, grades and accuracy with one engine or four, and on the threaded
+build or the single-threaded one. `tests/engine/reviewReproducible.test.ts`
+checks this on the shipped builds.
+
+It was not so before. Analysis spreads one search over several threads, which
+makes its result depend on scheduling, and an engine's table carried over
+whatever it had searched last. Reviewing the same game on one engine and then
+on two changed the reading of 56 of its 117 positions, enough to move grades.
+Clearing the table costs nothing measurable, because a position's own search
+fills it far faster than its neighbours' leftovers help.
+
+Two things can still make a review differ:
+
+- A reading reused from an earlier review at a greater depth. A review reuses
+  a reading only if a review made it, the same way; **Fresh review** searches
+  every position again.
+- The 10-second limit, on a device slow enough to reach it. Then the reading
+  is the depth that device reached in the time. At depth 16 a desktop finishes
+  each position in well under a second.
+- Review engines that will not start at all. Then the analysis engine reviews
+  the game instead, with your settings, and those readings are not reused by
+  a later review. A review engine that crashes is restarted once and asked the
+  same position again; if it crashes again, the review stops with what it has
+  graded rather than finish on the analysis engine, and **Review Game** carries
+  on from there.
+
 ## Accuracy weights sharp moments and does not let one disaster vanish
 
 Each move scores from 0 to 100 by the winning chances it gave up, with

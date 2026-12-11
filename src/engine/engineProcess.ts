@@ -56,8 +56,12 @@ export function createEngineProcess(profile: EngineProfile): EngineProcess {
       }
     }
   }
-  worker.onerror = () => {
-    failure = new Error('Engine worker error.')
+  // What the worker died of, when it says: a WebAssembly trap reads
+  // "memory access out of bounds", which is what tells a crash that wants
+  // fewer engines from any other (`engineCrash.ts`).
+  worker.onerror = (event: Event) => {
+    const said = 'message' in event && typeof event.message === 'string' ? event.message.trim() : ''
+    failure = new Error(said || 'Engine worker error.')
     failWaiters(failure)
   }
 

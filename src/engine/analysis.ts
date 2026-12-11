@@ -26,6 +26,13 @@ export type EvalSnapshot = {
   mode?: AnalyzeMode
   purpose?: AnalyzePurpose
   searchedAt?: number
+  /**
+   * Set on a review search made the reproducible way: one thread, a table of
+   * fixed size cleared first (see `reviewPool.ts`). Only these are reused by
+   * a review. The number names the way, so a later change to it cannot pass
+   * off an older reading as one of its own.
+   */
+  reviewRegime?: number
 }
 
 /**

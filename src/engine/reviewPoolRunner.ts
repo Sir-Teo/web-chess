@@ -5,23 +5,27 @@ import type { BatchReviewTarget } from './batchReview'
 import type { EngineProfile } from './profiles'
 import { createEngineProcess, type EngineProcess } from './engineProcess'
 import { buildGoCommand, buildPositionCommand } from './uci'
-import { splitReviewQueue, type ReviewPoolPlan } from './reviewPool'
+import { REVIEW_REGIME, type ReviewPoolPlan } from './reviewPool'
 import { engineStartupTimeoutMs } from './engineStartup'
 import { evaluationEngine, type EvaluationEngine } from './evaluationSource'
 import { REVIEW_SEARCH_CAP_MS, withSearchCap } from './searchCaps'
+import { engineFailureDecision } from './engineCrash'
 
 /**
- * Running a game review across several engines at once.
+ * Running a game review on engines of its own.
  *
- * The single-engine path lives in `App.tsx` as a state machine keyed off the
- * shared engine's status, and it stays there: it is what an ordinary analysis
- * uses, and what this falls back to. This owns engines of its own, boots them
- * for the length of one review, and terminates them at the end -- a review is
- * a burst of work with a beginning and an end, which is exactly the shape that
- * justifies its own engines rather than sharing the one the panel is using.
+ * This boots one or more engines for the length of one review and terminates
+ * them at the end -- a review is a burst of work with a beginning and an end,
+ * which is exactly the shape that justifies its own engines rather than
+ * sharing the one the panel is using. The shared engine's state machine in
+ * `App.tsx` is what a review falls back to if these will not start.
  *
- * Every position is independent, so the only ordering that matters is the one
- * `splitReviewQueue` preserves inside each block, for the transposition table.
+ * Every position is searched the same way, whichever engine takes it and
+ * whatever it searched before: one thread, a table of REVIEW_HASH_MB, and
+ * `ucinewgame` to clear it first. So the reading of a position depends on the
+ * position, the depth and the engine build, and nothing else, and a review
+ * grades a game the same on any device and with any number of engines (see
+ * `reviewPool.ts`, and `tests/engine/reviewReproducible.test.ts`).
  */
 
 /**
@@ -36,10 +40,38 @@ export type ReviewPoolCallbacks = {
   onResult: (fen: string, snapshot: EvalSnapshot) => void
   /** One position finished, for the progress bar. Called after `onResult`. */
   onProgress: () => void
+  /**
+   * An engine stopped mid-search and was replaced; its position is searched
+   * again. `message` says so in the words the shared engine's restart uses.
+   */
+  onRestart?: (message: string) => void
+}
+
+/**
+ * A review engine crashed again before its replacement had finished a search.
+ *
+ * Distinct from an engine that will not start: that one hands the review to
+ * the shared engine, but a pool that ran and keeps crashing says so and stops
+ * the review with what it has, because the shared engine would search the
+ * rest in another regime (`reviewPool.ts`) and grade them differently.
+ */
+export class ReviewEngineCrashed extends Error {
+  /** What the engine said when it died, for telling memory from anything else. */
+  readonly raw: string
+
+  constructor(raw: string) {
+    super(raw)
+    this.name = 'ReviewEngineCrashed'
+    this.raw = raw
+  }
 }
 
 export type ReviewPoolRun = {
-  /** Resolves when every target has been searched, or rejects if the pool could not run. */
+  /**
+   * Resolves when every target has been searched. Rejects with
+   * `ReviewEngineCrashed` when an engine crashed twice in a row, and with
+   * anything else when the pool could not run at all.
+   */
   done: Promise<void>
   /** Stop everything and terminate the engines. Safe to call more than once. */
   cancel: () => void
@@ -80,6 +112,7 @@ export function snapshotFromSearchLines(lines: string[], searchedAt: number, eng
     mode: 'review',
     purpose: 'batch-review',
     searchedAt,
+    reviewRegime: REVIEW_REGIME,
   }
 }
 
@@ -97,8 +130,17 @@ export function runReviewPool(input: {
   depth: number
   showWdl: boolean
   callbacks: ReviewPoolCallbacks
+  /** How to start an engine. Tests pass Node child processes of the shipped build. */
+  create?: (profile: EngineProfile) => EngineProcess
 }): ReviewPoolRun {
-  const blocks = splitReviewQueue(input.targets, input.plan.workers)
+  const create = input.create ?? createEngineProcess
+  // One queue, which each engine takes its next position from as it comes
+  // free. Which engine searches which position changes no reading, so the
+  // only thing the order decides is that no engine sits idle at the end
+  // while another works through a block of hard positions.
+  let next = 0
+  const take = (): BatchReviewTarget | undefined => (next < input.targets.length ? input.targets[next++] : undefined)
+  const engineCount = Math.min(Math.max(1, Math.floor(input.plan.workers)), input.targets.length)
   const engines: EngineProcess[] = []
   let cancelled = false
 
@@ -107,10 +149,11 @@ export function runReviewPool(input: {
     for (const engine of engines) engine.terminate()
   }
 
-  const runBlock = async (block: BatchReviewTarget[]) => {
-    const engine = createEngineProcess(input.profile)
+  /** Start an engine and bring it to the review's settings. Null if the run was cancelled meanwhile. */
+  const boot = async (): Promise<{ engine: EngineProcess; source: EvaluationEngine } | null> => {
+    const engine = create(input.profile)
     engines.push(engine)
-    if (cancelled) { engine.terminate(); return }
+    if (cancelled) { engine.terminate(); return null }
 
     engine.send('uci')
     await engine.await(line => line === 'uciok', engineStartupTimeoutMs(input.profile), 'uciok')
@@ -126,24 +169,66 @@ export function runReviewPool(input: {
     engine.lines.length = 0
     engine.send('isready')
     await engine.await(line => line === 'readyok', engineStartupTimeoutMs(input.profile), 'readyok')
+    return { engine, source }
+  }
 
-    for (const target of block) {
-      if (cancelled) return
-      engine.lines.length = 0
-      engine.send(buildPositionCommand(target.fen, target.historyMoves, target.rootFen))
-      engine.send(buildGoCommand('custom', withSearchCap({ depth: input.depth }, REVIEW_SEARCH_CAP_MS)))
-      await engine.await(line => line.startsWith('bestmove '), SEARCH_TIMEOUT_MS, `bestmove for ${target.fen}`)
-      if (cancelled) return
+  const search = async (engine: EngineProcess, source: EvaluationEngine, target: BatchReviewTarget) => {
+    // A table that still holds the last position's search would make this
+    // reading depend on which engine took which positions.
+    engine.lines.length = 0
+    engine.send('ucinewgame')
+    engine.send('isready')
+    await engine.await(line => line === 'readyok', SEARCH_TIMEOUT_MS, `readyok before ${target.fen}`)
+    engine.lines.length = 0
+    engine.send(buildPositionCommand(target.fen, target.historyMoves, target.rootFen))
+    engine.send(buildGoCommand('custom', withSearchCap({ depth: input.depth }, REVIEW_SEARCH_CAP_MS)))
+    await engine.await(line => line.startsWith('bestmove '), SEARCH_TIMEOUT_MS, `bestmove for ${target.fen}`)
+    return snapshotFromSearchLines(engine.lines, Date.now(), source)
+  }
 
-      const snapshot = snapshotFromSearchLines(engine.lines, Date.now(), source)
+  /**
+   * One engine's share of the queue. An engine that will not start rejects
+   * the run, so `App` can fall back with nothing half-done. One that stops
+   * mid-search is replaced once and the position searched again, as the
+   * shared engine is (`engineCrash.ts`); stopping again before the
+   * replacement has finished a search rejects the run.
+   */
+  const runEngine = async () => {
+    let current = await boot()
+    let restartsUsed = 0
+    let target = take()
+    while (current && target && !cancelled) {
+      let snapshot: EvalSnapshot | null
+      try {
+        snapshot = await search(current.engine, current.source, target)
+      } catch (error) {
+        if (cancelled) throw error
+        const decision = engineFailureDecision({
+          profileName: input.profile.name,
+          raw: error instanceof Error ? error.message : String(error),
+          booted: true,
+          restartsUsed,
+        })
+        if (!decision.restart) throw new ReviewEngineCrashed(error instanceof Error ? error.message : String(error))
+        restartsUsed += 1
+        current.engine.terminate()
+        input.callbacks.onRestart?.(decision.message)
+        current = await boot()
+        continue
+      }
+      if (cancelled) return
+      restartsUsed = 0
       if (snapshot) input.callbacks.onResult(target.fen, snapshot)
       input.callbacks.onProgress()
+      target = take()
     }
   }
 
   const done = (async () => {
     try {
-      await Promise.all(blocks.map(runBlock))
+      await Promise.all(Array.from({ length: engineCount }, runEngine))
+      // However far the engines had got, a cancelled run did not review the game.
+      if (cancelled) throw new Error('The review was cancelled.')
     } finally {
       for (const engine of engines) engine.terminate()
     }
