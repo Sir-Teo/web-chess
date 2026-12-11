@@ -39,6 +39,25 @@ async function waitForBoardToSettle(page, { minMs = 400, timeoutMs = 10000 } = {
 }
 
 /**
+ * Where the board sits after a text-size change, and whether it fits: inside
+ * its stage sideways, and either above the scroller's bottom or in a stage
+ * that scrolls. Self-contained, so it can be sent to the page as source.
+ */
+function measureBoardFit() {
+  const board = document.querySelector('.board-surface').getBoundingClientRect()
+  const main = document.querySelector('.main-container').getBoundingClientRect()
+  const stage = document.querySelector('.board-stage')
+  const stageRect = stage.getBoundingClientRect()
+  const stageScrolls = getComputedStyle(stage).overflowY === 'auto' && stage.scrollHeight > stage.clientHeight
+  const fits = (board.bottom <= main.bottom + 1 || stageScrolls)
+    && board.left >= stageRect.left && board.right <= stageRect.right + 1
+    && document.documentElement.scrollWidth <= innerWidth
+  const round = rect => [rect.left, rect.top, rect.right, rect.bottom].map(Math.round)
+  return { fits, board: round(board), main: round(main), stage: round(stageRect), stageScrolls,
+    pageWidth: document.documentElement.scrollWidth, compactChrome: document.querySelector('.app-shell')?.dataset.compactChrome ?? null }
+}
+
+/**
  * Whether this page still runs its rendering callbacks: how long an animation
  * frame and a new ResizeObserver's first report take, or null after 1.5s.
  * The app learns of a text-size change through both.
@@ -454,26 +473,21 @@ async function main() {
           })
           await page.evaluate(() => { document.documentElement.style.fontSize = '32px' })
           await toTop()
+          // A board that has not started to resize is as still as one that
+          // has finished, so waiting for stillness alone is not enough: on
+          // CI's WebKit, running the dev server, the board was still at its
+          // 1x size 0.7s after the text grew. Wait for it to fit, up to 15s,
+          // then for it to stop moving, and judge it after that.
+          await page.waitForFunction(`(${measureBoardFit})().fits`, null, { timeout: 15000 }).catch(() => {})
           await waitForBoardToSettle(page)
           await toTop()
-          const boardFit = await page.evaluate(() => {
-            const board = document.querySelector('.board-surface').getBoundingClientRect()
-            const main = document.querySelector('.main-container').getBoundingClientRect()
-            const stage = document.querySelector('.board-stage')
-            const stageRect = stage.getBoundingClientRect()
-            const stageScrolls = getComputedStyle(stage).overflowY === 'auto' && stage.scrollHeight > stage.clientHeight
-            const fits = (board.bottom <= main.bottom + 1 || stageScrolls)
-              && board.left >= stageRect.left && board.right <= stageRect.right + 1
-              && document.documentElement.scrollWidth <= innerWidth
-            const round = rect => [rect.left, rect.top, rect.right, rect.bottom].map(Math.round)
-            return { fits, board: round(board), main: round(main), stage: round(stageRect), stageScrolls,
-              pageWidth: document.documentElement.scrollWidth, compactChrome: document.querySelector('.app-shell')?.dataset.compactChrome ?? null }
-          })
+          const boardFit = await page.evaluate(measureBoardFit)
           if (!boardFit.fits) {
-            // CI's WebKit kept the 1x layout under 2x text for the whole wait,
-            // which no local run reproduces. Record why: whether the page runs
-            // rendering callbacks at all, and whether a window blur -- which
-            // clears the app's record of held pointers -- lets it catch up.
+            // CI's WebKit kept the 1x layout under 2x text, which no local
+            // run reproduces. If that lasts 15s, record why: whether the page
+            // runs rendering callbacks at all, and whether a window blur --
+            // which clears the app's record of held pointers -- lets it catch
+            // up.
             boardFit.renderingAtBoot = renderingAtBoot
             boardFit.renderingNow = await renderingCallbacks(page)
             await page.evaluate(() => window.dispatchEvent(new Event('blur')))
