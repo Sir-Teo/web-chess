@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { engineBootFailureMessage } from './engineBootError'
-import { ENGINE_CRASH_RESTARTS, engineFailureDecision } from './engineCrash'
+import { ENGINE_CRASH_RESTARTS, RESUMED_AFTER_CRASH, engineFailureDecision } from './engineCrash'
 
 const TRAP = 'RuntimeError: memory access out of bounds'
 
@@ -30,5 +30,16 @@ describe('engineFailureDecision', () => {
     })
     expect(engineFailureDecision({ profileName: 'Stockfish Lite', raw: '', booted: true, restartsUsed: ENGINE_CRASH_RESTARTS }).message)
       .toBe('Stockfish Lite stopped again while searching. Retry the engine, or choose another engine profile.')
+  })
+})
+
+describe('RESUMED_AFTER_CRASH', () => {
+  it('resumes readings of the board, and leaves searches with their own owner alone', () => {
+    for (const purpose of ['manual', 'auto', 'import-load', 'review-ponder'] as const) {
+      expect(RESUMED_AFTER_CRASH.has(purpose)).toBe(true)
+    }
+    for (const purpose of ['batch-review', 'import-sweep', 'threat', 'cloud-eval', 'pgn-annotation'] as const) {
+      expect(RESUMED_AFTER_CRASH.has(purpose)).toBe(false)
+    }
   })
 })

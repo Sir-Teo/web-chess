@@ -1,4 +1,5 @@
 import { engineBootFailureMessage } from './engineBootError'
+import type { AnalyzePurpose } from './uci'
 
 /**
  * What to do when the engine's worker dies, and what to say about it.
@@ -17,6 +18,20 @@ import { engineBootFailureMessage } from './engineBootError'
 
 /** Automatic restarts an engine gets before a crash counts as a failure. */
 export const ENGINE_CRASH_RESTARTS = 1
+
+/**
+ * The searches a restarted engine asks again by itself: readings of the board
+ * in front of the reader. The rest have owners that answer for them. A review
+ * or an import sweep puts its position back in its own queue, the threat
+ * question says it was interrupted and can be asked again, and a cloud or PGN
+ * evaluation was never the engine's search.
+ */
+export const RESUMED_AFTER_CRASH: ReadonlySet<AnalyzePurpose> = new Set<AnalyzePurpose>([
+  'manual',
+  'auto',
+  'import-load',
+  'review-ponder',
+])
 
 const OUT_OF_MEMORY = /out of memory|memory access|rangeerror|allocation|oom/i
 

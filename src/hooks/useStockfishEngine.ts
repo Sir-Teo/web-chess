@@ -12,7 +12,7 @@ import {
 import { createStockfishWorker } from '../engine/stockfishWorker'
 import { engineStartupTimeoutMs } from '../engine/engineStartup'
 import { buildAnalyzeCommand, buildNewGameCommands, changedSetOptions, engineOptionValueToString, normalizeUciMoves, optionKey, parseBestMoveLine, parseSetOptionCommand, type AnalyzeMode, type AnalyzePurpose, type AnalyzeRequest, type UciGoLimits } from '../engine/uci'
-import { engineFailureDecision } from '../engine/engineCrash'
+import { RESUMED_AFTER_CRASH, engineFailureDecision } from '../engine/engineCrash'
 import { ENGINE_CONSOLE_LINE_LIMIT, isEngineLabPerftDiagnostic, isUnboundedEngineLabSearch } from '../engine/labCommands'
 import { withBoundedMapEntry } from './cacheLimit'
 import { evaluationEngine, type EvaluationEngine } from '../engine/evaluationSource'
@@ -1156,8 +1156,10 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
      * it always was. After it, the engine is restarted once, keeping its
      * readings, and the reader's own analysis is asked again; a review or an
      * import sweep asks its own position again when `engineRestarts` moves.
+     * Console commands still waiting are refused with `queueMessage`, the same
+     * text a failed engine refuses them with.
      */
-    const crashWorker = (raw: string, failure: () => void) => {
+    const crashWorker = (raw: string, queueMessage: string, failure: () => void) => {
       const decision = engineFailureDecision({
         profileName: profile.name,
         raw,
@@ -1169,7 +1171,9 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
         return
       }
       // Only a search that was running, or waiting its turn, is asked again:
-      // not one that had finished, and not the console's own work.
+      // not one that had finished, and not the console's own work. And only a
+      // reading of the board: the threat question is answered as interrupted,
+      // and a review or a sweep re-queues its own position.
       const interrupted = pendingAnalyzeRef.current
         ?? (isSearchingRef.current && !rawWorkRef.current ? currentAnalysisRequestRef.current : null)
       crashRestartsRef.current += 1
@@ -1179,16 +1183,14 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
       stopRequestedRef.current = false
       pendingAnalyzeRef.current = null
       newGamePendingRef.current = false
-      rejectQueuedCommands(decision.message)
+      rejectQueuedCommands(queueMessage)
       if (workerRef.current === worker) workerRef.current = null
       try {
         worker?.terminate()
       } catch {
         // Ignore shutdown errors from workers that are already gone.
       }
-      wakeAnalyzeRef.current = interrupted?.purpose === 'manual' || interrupted?.purpose === 'auto'
-        ? interrupted
-        : null
+      wakeAnalyzeRef.current = interrupted?.purpose && RESUMED_AFTER_CRASH.has(interrupted.purpose) ? interrupted : null
       visibilityResumeRequestRef.current = null
       preserveReadingsOnBootRef.current = true
       setActiveGoCommand('')
@@ -1268,9 +1270,10 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
 
         if (line.startsWith('__BOOT_ERROR__:')) {
           const message = line.replace('__BOOT_ERROR__:', '').trim()
-          crashWorker(message, () => failWorker(
+          const queueMessage = booted ? `${profile.name} stopped while searching.` : `Engine bootstrap failed for ${profile.name}.`
+          crashWorker(message, queueMessage, () => failWorker(
             engineFailureDecision({ profileName: profile.name, raw: message, booted, restartsUsed: crashRestartsRef.current }).message,
-            booted ? `${profile.name} stopped while searching.` : `Engine bootstrap failed for ${profile.name}.`,
+            queueMessage,
           ))
           return
         }
@@ -1423,11 +1426,12 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
       // The browser's messages usually end in a full stop of their own, and
       // two of them read as a typo.
       const punctuated = /[.!?]$/.test(message) ? message : `${message}.`
-      crashWorker(message, () => failWorker(
+      const queueMessage = `Engine worker error while running ${profile.name}: ${message}`
+      crashWorker(message, queueMessage, () => failWorker(
         booted
           ? engineFailureDecision({ profileName: profile.name, raw: message, booted, restartsUsed: crashRestartsRef.current }).message
           : `Engine worker error while running ${profile.name}: ${punctuated}`,
-        `Engine worker error while running ${profile.name}: ${message}`,
+        queueMessage,
       ))
     }
 

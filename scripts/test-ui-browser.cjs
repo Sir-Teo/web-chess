@@ -17738,7 +17738,9 @@ async function checkThreatShortcutDoesNotRestart(browser) {
 
 async function checkThreatInterruptionRecovery(browser) {
   for (const [width, height, scale, theme] of [[1280, 900, 1, 'dark'], [375, 812, 1, 'light'], [320, 812, 2, 'light'], [844, 390, 2, 'dark']]) {
-    for (const reason of ['leave-analysis', 'engine-profile', 'worker-error']) {
+    // One crash restarts the engine by itself; a second before it has finished
+    // a search leaves it failed, for Retry engine.
+    for (const reason of ['leave-analysis', 'engine-profile', 'worker-error', 'worker-errors']) {
       const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' })
       const page = await context.newPage(), errors = []
       page.on('pageerror', error => errors.push(error.message))
@@ -17773,8 +17775,14 @@ async function checkThreatInterruptionRecovery(browser) {
           await page.getByRole('button', { name: 'Analyze', exact: true }).click()
         } else {
           await page.evaluate(() => window.__consoleEngine.onerror({ message: 'QA interrupted threat worker' }))
-          await waitStatus('error')
-          await page.locator('.coach-threat-answer.error-copy').filter({ hasText: 'Ask again when the engine is ready.' }).waitFor()
+          await waitStatus('ready')
+          await page.locator('.coach-threat-answer.error-copy')
+            .filter({ hasText: 'The engine stopped while reading the threat and was restarted. Ask again when the engine is ready.' }).waitFor()
+          if (reason === 'worker-errors') {
+            await page.evaluate(() => window.__consoleEngine.onerror({ message: 'QA interrupted threat worker again' }))
+            await waitStatus('error')
+            await page.locator('.coach-threat-answer.error-copy').filter({ hasText: 'Ask again when the engine is ready.' }).waitFor()
+          }
         }
         await page.waitForFunction(() => document.querySelector('.coach-threat-btn')?.disabled === false)
         assert(await page.locator('.coach-threat-answer:not(.error-copy)').count() === 0, 'an interrupted search produced a threat answer')
@@ -17788,7 +17796,8 @@ async function checkThreatInterruptionRecovery(browser) {
         })
         assert(await page.locator('.coach-threat-answer:not(.error-copy)').count() === 0
           && await page.evaluate(sent => window.__uciCommands.length === sent, sent), 'a late terminated-worker reply revived the cancelled threat')
-        if (reason === 'worker-error') {
+        if (reason === 'worker-error') await page.evaluate(() => { window.__withholdEngineInfo = false })
+        if (reason === 'worker-errors') {
           await page.evaluate(() => { window.__withholdEngineInfo = false })
           await page.getByRole('button', { name: 'Retry engine', exact: true }).click()
           await waitStatus('ready')

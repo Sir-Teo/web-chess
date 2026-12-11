@@ -2724,11 +2724,18 @@ function App() {
     setThreatError(null)
   }, [engineEnabled, engineProfile])
 
+  // An engine that crashed and was restarted reports no error, so the restart
+  // count says the question's search is gone; see `engineRestarts`.
+  const threatRestartsSeenRef = useRef(engineRestarts)
   useEffect(() => {
-    if (status !== 'error' || !threatRequest) return
+    const restarted = engineRestarts !== threatRestartsSeenRef.current
+    threatRestartsSeenRef.current = engineRestarts
+    if (!threatRequest || (status !== 'error' && !restarted)) return
     setThreatRequest(null)
-    setThreatError('The engine could not finish reading the threat. Ask again when the engine is ready.')
-  }, [status, threatRequest])
+    setThreatError(restarted
+      ? 'The engine stopped while reading the threat and was restarted. Ask again when the engine is ready.'
+      : 'The engine could not finish reading the threat. Ask again when the engine is ready.')
+  }, [engineRestarts, status, threatRequest])
 
   const activeThreat = threatResult && threatResult.boardFen === fen ? threatResult : null
   const isProbingThreat = threatRequest !== null
