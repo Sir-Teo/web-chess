@@ -819,6 +819,16 @@ input[type="checkbox"] {
   text-overflow: ellipsis;
 }
 
+
+/* Where a run of the review's moments has got to: "2/5", whole, before the
+   verdict that can shorten to an ellipsis. */
+.board-meta-practice>.practice-run-count {
+  flex: none;
+  overflow: visible;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
 .board-meta-practice.retry {
   color: var(--quality-inaccuracy);
 }
@@ -3638,62 +3648,118 @@ button.pv-move:focus-visible {
   }
 }
 
-/* Stepping through the faults the review found, under the counts that say how
-   many there are. A 44px minimum on the two buttons, like every other control
-   a phone has to hit. */
-/* The count reads above the buttons rather than between them. Between them is
-   tidier and does not survive a narrow panel: with the count holding a fixed
-   width the two buttons were squeezed to their icons and the row still spilled
-   28px past a 200px panel -- the only row in this panel that did. Stacked, the
-   buttons get the whole width and the label above them has as much as it
-   needs. */
-.review-jump-row {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  margin-top: 0.1rem;
+/* The top of a finished review: the summary line, the way back to the first
+   moment, and the run that asks them in turn. "Next key moment" carries the
+   accent because it is the next thing to do; everything else in the card is
+   the panel's ordinary button.
+   The two step buttons share a row and wrap: the count sits on a line of its
+   own rather than between them. Between them is tidier and does not survive a
+   narrow panel -- with the count holding a fixed width the two buttons were
+   squeezed to their icons and the row spilled 28px past a 200px panel, the
+   only row in this panel that did when it was the review's jump row. */
+.key-moments-summary {
+  margin: 0 0 0.5rem;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
-.review-jump-actions {
+.key-moments-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.4rem;
+  margin-bottom: 0.45rem;
 }
 
-/* Only what `.panel button` does not already set. It is (0,1,1) and this is
-   (0,1,0), so every property the two share -- the flex box, min-height,
-   min-width, padding, font-size -- belongs to it, and declaring them here
-   just reads as though they were in force. */
-.review-jump-btn {
+/* Only what `.panel button` does not already set. It is (0,1,1), so these go
+   through the group, at (0,2,0): `.panel button` pins `min-height: 32px` on
+   everything in a panel and a bare class here would lose the coarse-pointer
+   44px below -- which is how the review's old jump buttons stayed 32px on a
+   phone. */
+.key-moments-actions .key-moment-next {
+  flex: 2 1 9rem;
+  min-width: 0;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.key-moments-actions .key-moment-previous {
+  flex: 1 1 6rem;
+  min-width: 0;
   font-weight: 600;
   white-space: nowrap;
 }
 
-/* Through the row, which wins at (0,2,0). Scoping is the point rather than a
-   style: `.panel button` pins `min-height: 32px` on everything in a panel, so
-   the `(pointer: coarse)` rule below was overridden and did nothing -- the two
-   buttons stayed 32px on a phone, under the 44px the toolbar's own controls
-   take and the browser harness enforces for them. Same move
-   `.top .compact-grid .mobile-actions button` makes for those. */
-.review-jump-actions .review-jump-btn {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.review-jump-btn svg {
+.key-moments-actions svg,
+.key-moments-card .key-moments-practice svg {
   width: 0.85em;
   height: 0.85em;
   flex: none;
 }
 
-.review-jump-count {
+.key-moment-count {
+  flex: 1 0 100%;
+  order: -1;
   font-size: 0.68rem;
   font-weight: 600;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
+.key-moments-card .key-moments-practice {
+  width: 100%;
+  margin-bottom: 0.55rem;
+  border-color: color-mix(in srgb, var(--info) 42%, var(--border-subtle));
+  background: color-mix(in srgb, var(--info) 10%, transparent);
+  color: var(--info);
+  font-weight: 700;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .key-moments-card .key-moments-practice:hover {
+    background: color-mix(in srgb, var(--info) 16%, transparent);
+    border-color: color-mix(in srgb, var(--info) 60%, var(--border-subtle));
+    color: var(--info);
+  }
+}
+
+.key-moment-group+.key-moment-group {
+  margin-top: 0.55rem;
+}
+
+.key-moment-group h4 {
+  margin: 0 0 0.3rem;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.key-moment-group h4 span {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+/* A finished review does not need its button any more than a reader wants to
+   run it again: it moves under the moments, says "Re-run review", and gives up
+   the width and weight it had while it was the only thing to press. */
+.review-rerun-row {
+  margin-top: var(--space-md);
+}
+
+.panel .batch-review-btn.quiet {
+  min-width: 0;
+  border-color: var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+}
+
 @media (pointer: coarse) {
-  .review-jump-actions .review-jump-btn {
+  .key-moments-actions :is(.key-moment-next, .key-moment-previous),
+  .key-moments-card .key-moments-practice {
     min-height: 2.75rem;
   }
 }
@@ -4060,7 +4126,6 @@ button.pv-move:focus-visible {
    Winrate graph
    ═══════════════════════════════════════════════════ */
 .analytics-card,
-.sample-library-card,
 .opening-intel-card,
 .cloud-eval-card,
 .engine-lab-card,
@@ -4353,118 +4418,9 @@ button.pv-move:focus-visible {
   background: var(--graph-black);
 }
 
-.sample-library-card {
-  margin-top: var(--space-md);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-card);
-  padding: 0.52rem;
-}
-
-.sample-library-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem;
-  margin-bottom: 0.45rem;
-}
-
-.sample-library-head h2 {
-  margin: 0;
-  font-size: 0.63rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0;
-  color: var(--text-tertiary);
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.sample-library-head span {
-  font-size: 0.66rem;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-}
-
-.sample-filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.28rem;
-  margin-bottom: 0.45rem;
-}
-
-.sample-game-list {
-  display: grid;
-  gap: 0.36rem;
-  max-height: 320px;
-  overflow: auto;
-}
-
-.sample-game-row {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-inset);
-  padding: 0.36rem 0.44rem;
-}
-
-.sample-game-row header {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.42rem;
-  align-items: baseline;
-  margin-bottom: 0.16rem;
-}
-
-.sample-game-row header strong {
-  font-size: 0.7rem;
-  color: var(--text-primary);
-}
-
-.sample-game-row header span {
-  font-size: 0.64rem;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-}
-
-.sample-game-row p {
-  margin: 0 0 0.2rem;
-  font-size: 0.66rem;
-  color: var(--text-secondary);
-  line-height: 1.35;
-}
-
-.sample-game-row p.sample-game-opening {
-  color: var(--text-muted);
-}
-
 .sample-sweep-copy {
-  margin: 0 0 0.45rem;
+  margin: 0.45rem 0 0;
   color: var(--text-muted);
-}
-
-/* Format, result and the load button share the row: a full-width button on a
-   line of its own cost a fifth of every card in a list you scroll. */
-.sample-game-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.42rem;
-  margin-top: 0.24rem;
-}
-
-.sample-game-actions p {
-  margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sample-game-actions button {
-  flex: none;
-  font-size: 0.66rem;
-  padding: 0.24rem 0.6rem;
 }
 
 /* ═══════════════════════════════════════════════════
@@ -5328,25 +5284,6 @@ button.pv-move:focus-visible {
     font-size: 0.78rem;
   }
 
-  .sample-game-row {
-    padding: 0.6rem;
-    box-shadow: inset 0 0 0 1px var(--glass-3);
-  }
-
-  .sample-game-actions button {
-    min-height: 44px;
-    padding: 0.42rem 0.6rem;
-  }
-
-  .sample-filter-row .mode-pill {
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-  .sample-game-row header strong {
-    font-size: 0.8rem;
-  }
-
   .control,
   .engine-option-row {
     margin-bottom: 1rem;
@@ -5669,23 +5606,6 @@ button.pv-move:focus-visible {
 
   .panel.left .analytics-card {
     flex: none;
-  }
-
-  /* The library absorbs whatever the graph cards leave. In Play mode they are
-     hidden entirely, and a fixed 320px list left a third of the rail blank. */
-  .panel.left .sample-library-card {
-    flex: 1 1 auto;
-    /* Floor keeps the header, filters and a couple of rows readable rather than
-       letting the graphs crush the card below its own content. */
-    min-height: 13rem;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .panel.left .sample-game-list {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: none;
   }
 }
 

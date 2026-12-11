@@ -461,6 +461,13 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
   const [lastPonderMove, setLastPonderMove] = useState<string | null>(null)
   const [lastPonderMoveFen, setLastPonderMoveFen] = useState<string | null>(null)
   const [activeGoCommand, setActiveGoCommand] = useState<string>('')
+  /**
+   * What the running search is for, as state so the page can tell a search
+   * the reader can stop from background work it should not offer to stop.
+   * Set when a search starts and not cleared when it ends: it is read only
+   * while `status` is 'analyzing'. A console `go` has no purpose.
+   */
+  const [activePurpose, setActivePurpose] = useState<AnalyzePurpose | undefined>(undefined)
   const [queueLength, setQueueLength] = useState(0)
   const [consoleSearchPaused, setConsoleSearchPaused] = useState(false)
   const [linesMap, setLinesMap] = useState<Map<number, EngineLine>>(new Map())
@@ -790,6 +797,7 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
           visibilityResumeRequestRef.current = null
           currentAnalysisCacheKeyRef.current = null
           setActiveGoCommand(trimmed)
+          setActivePurpose(undefined)
           setStatus('analyzing')
           if (unbounded && document.visibilityState === 'hidden') {
             item.suspension = 'paused'
@@ -881,6 +889,7 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
       }
 
       setStatus('analyzing')
+      setActivePurpose(request.purpose)
       resetLinesMap()
       setLastBestMove(null)
       setLastBestMoveFen(null)
@@ -1506,6 +1515,7 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
     lastPonderMove,
     lastPonderMoveFen,
     activeGoCommand,
+    activePurpose,
     queueLength,
     consoleSearchPaused,
     capabilities,

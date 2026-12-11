@@ -306,15 +306,20 @@ describe('writing settings out', () => {
 })
 
 describe('the theme preference', () => {
-  it('keeps a preference it knows and falls back to dark for anything else', () => {
+  it('keeps a preference it knows and follows the system for anything else', () => {
     installStorage(stored({ theme: 'light' }))
     expect(loadPersistedSettings().theme).toBe('light')
-    installStorage(stored({ theme: 'system' }))
-    expect(loadPersistedSettings().theme).toBe('system')
+    installStorage(stored({ theme: 'dark' }))
+    expect(loadPersistedSettings().theme).toBe('dark')
     installStorage(stored({ theme: 'sepia' }))
-    expect(loadPersistedSettings().theme).toBe('dark')
+    expect(loadPersistedSettings().theme).toBe('system')
     installStorage(stored({ theme: true }))
-    expect(loadPersistedSettings().theme).toBe('dark')
+    expect(loadPersistedSettings().theme).toBe('system')
+  })
+
+  it('follows the system for a first visit', () => {
+    installStorage(undefined)
+    expect(loadPersistedSettings().theme).toBe('system')
   })
 
   it('draws what the reader chose, and follows the OS only when asked to', () => {

@@ -9,6 +9,14 @@ import { BOARD_SQUARES, describeBoardSquare } from '../engine/boardAccessibility
 export const BOARD_A11Y_SYNC_MAX_RETRIES = 60
 
 /**
+ * How long after a move the board may take focus back for the square it
+ * landed on, in milliseconds. The piece arrives within the move animation
+ * (a few hundred milliseconds), so this is several times that; past it, focus
+ * the move did not disturb is the reader's.
+ */
+export const BOARD_FOCUS_HANDOFF_MS = 1500
+
+/**
  * Write each square's description onto the board `react-chessboard` rendered.
  *
  * The board is a third party's DOM, so the labels are applied to it rather than

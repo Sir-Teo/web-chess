@@ -27,6 +27,28 @@
   <link rel="manifest" href="manifest.json" />
   <meta name="color-scheme" content="dark" />
   <meta name="theme-color" content="#0d1117" />
+  <script>
+    // theme-bootstrap: the theme before the first paint. The default follows
+    // the system, so without this a reader whose system is light would see
+    // the dark page and skeleton until React mounts, then a flash to light.
+    // The same answer as resolveTheme and THEME_COLORS in
+    // src/engine/appSettings.ts; themeBootstrap.test.ts runs this against them.
+    (function () {
+      var preference = 'system'
+      try {
+        var saved = JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}').theme
+        if (saved === 'dark' || saved === 'light' || saved === 'system') preference = saved
+      } catch (error) { /* storage refused or unreadable: follow the system */ }
+      var light = preference === 'light' || (preference === 'system' &&
+        Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches))
+      var theme = light ? 'light' : 'dark'
+      document.documentElement.setAttribute('data-theme', theme)
+      var scheme = document.querySelector('meta[name="color-scheme"]')
+      if (scheme) scheme.setAttribute('content', theme)
+      var color = document.querySelector('meta[name="theme-color"]')
+      if (color) color.setAttribute('content', light ? '#f3f4f6' : '#0d1117')
+    })()
+  </script>
   <meta name="description"
     content="Web Chess — play, analyze and review your games with Stockfish right in the browser." />
   <title>Web Chess</title>
@@ -37,9 +59,10 @@
        mounted: measured on the production build at 390x844, 1651ms behind a
        4G connection and 5446ms behind a 3G one (at 214kB), every one of
        them a blank screen with no brand, no shape and no sign of progress.
-       The colours are the app's own defaults, and the page is already dark
-       before its stylesheet by way of the color-scheme meta above, so nothing
-       here changes what a reader sees once the real thing is up.
+       The colours are the app's own, for the theme the script above chose,
+       and the page is already in that theme before its stylesheet by way of
+       the color-scheme meta, so nothing here changes what a reader sees once
+       the real thing is up.
 
        React's createRoot replaces everything inside #root on its first render,
        so this needs no script to take it away.
@@ -88,8 +111,25 @@
       font: 600 0.95rem/1 system-ui, -apple-system, "Segoe UI", sans-serif;
       letter-spacing: 0.18em;
       text-transform: uppercase;
-      color: rgba(242, 243, 245, 0.42);
+      /* Pulsed by opacity rather than colour, so one animation serves both
+         themes: 0.54 of 0.78 is the 0.42 it rests at. */
+      color: rgba(242, 243, 245, 0.78);
+      opacity: 0.54;
       animation: boot-pulse 1.8s ease-in-out infinite;
+    }
+
+    [data-theme="light"] .boot-board {
+      border-color: rgba(15, 23, 42, 0.1);
+      background-color: rgba(15, 23, 42, 0.02);
+      background-image: conic-gradient(
+        rgba(15, 23, 42, 0.06) 0 25%,
+        transparent 0 50%,
+        rgba(15, 23, 42, 0.06) 0 75%,
+        transparent 0);
+    }
+
+    [data-theme="light"] .boot-name {
+      color: rgba(17, 24, 39, 0.78);
     }
 
     @keyframes boot-in {
@@ -97,7 +137,7 @@
     }
 
     @keyframes boot-pulse {
-      50% { color: rgba(242, 243, 245, 0.78); }
+      50% { opacity: 1; }
     }
 
     @media (prefers-reduced-motion: reduce) {

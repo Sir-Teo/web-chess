@@ -30,7 +30,6 @@ import {
   pvLineMoves,
   type PvMove,
   scoreToCp,
-  rankCriticalMoments,
   summarizeAccuracy,
   summarizeReview,
   uciToSan,
@@ -43,7 +42,7 @@ import {
   terminalSnapshotForFen,
   reportedCentipawnLoss,
 } from './engine/analysis'
-import { historicalSampleGames, type HistoricalSampleGame, type HistoricalSampleFormat } from './assets/historicalSamples'
+import type { HistoricalSampleGame } from './assets/historicalSamples'
 import {
   cloudEvalToSnapshot,
   cloudLineToSideToMoveScore,
@@ -70,8 +69,9 @@ import { type LibraryGame, extractLibraryMetadata, suggestGameName } from './eng
 import { libraryStorageIsDurable } from './engine/gameLibraryStorage'
 import { narrativeTagToneClass, narrativeTags } from './engine/narrativeTags'
 import type { ReviewPhaseFilter } from './engine/analysis'
-import { reviewImpactLabel } from './engine/reviewImpact'
-import { isReviewFault, reviewFaultPosition, reviewFaults, stepToReviewFault } from './engine/reviewNavigation'
+import { keyMoments } from './engine/keyMoments'
+import { KeyMoments } from './components/KeyMoments'
+import { isReviewFault, reviewFaults, stepToReviewFault } from './engine/reviewNavigation'
 import { normalizeSpinOptionInput } from './engine/options'
 import { topArrowColor } from './engine/arrowColors'
 import { bestMoveLabel, moveNumberPrefix, ponderMoveLabel } from './engine/moveLabels'
@@ -132,7 +132,7 @@ import {
   tablebaseSummary,
 } from './engine/tablebaseLabels'
 import { boardKeyboardDestination, isBoardSquare } from './engine/boardAccessibility'
-import { BOARD_A11Y_SYNC_MAX_RETRIES, syncRenderedBoardAccessibility } from './components/boardAccessibilitySync'
+import { BOARD_A11Y_SYNC_MAX_RETRIES, BOARD_FOCUS_HANDOFF_MS, syncRenderedBoardAccessibility } from './components/boardAccessibilitySync'
 import { isBoardInputLocked, isPromotionMove } from './engine/boardInput'
 import { boardSizing, isLandscapePhoneViewport, isMobileViewport } from './engine/boardSizing'
 import { maximumSidePanelWidth, resizeSidePanel, sidePanelSizing, type PanelWidths } from './engine/panelSizing'
@@ -232,6 +232,7 @@ import {
   type WorkspaceMode,
   type ThemePreference,
   resolveTheme,
+  THEME_COLORS,
 } from './engine/appSettings'
 import { ANALYSIS_SETTINGS_STORAGE_KEY } from './storageKeys'
 import type { GameMode, PlayerColor } from './components/NewGameDialog'
@@ -250,7 +251,7 @@ import { useElementHeight } from './hooks/useElementWidth'
 import { useModalFocus } from './hooks/useModalFocus'
 import { useDisarmAfter } from './hooks/useDisarmAfter'
 import { useMoveSound } from './hooks/useMoveSound'
-import { IconClock, IconBot, IconDraw, IconBarChart, IconSearch, IconSwords, IconAlert, IconKing, IconRefresh, IconFlag, IconFlip, IconDownload, IconClipboard, IconUsers, IconZap, IconSettings, IconPlay, IconStop, IconTrendingUp, IconChevronLeft, IconChevronRight } from './components/icons'
+import { IconClock, IconBot, IconDraw, IconBarChart, IconSearch, IconSwords, IconAlert, IconKing, IconRefresh, IconFlag, IconFlip, IconDownload, IconClipboard, IconUsers, IconZap, IconSettings, IconPlay, IconStop, IconTrendingUp } from './components/icons'
 import { isCompositionKey, isPlainShortcut, isTypingTarget } from './components/shortcutKeys'
 import { CommandPaletteDialog } from './components/CommandPaletteDialog'
 import type { Command } from './components/commandPalette'
@@ -272,7 +273,6 @@ const LibraryDialog = lazy(() =>
 )
 
 type Orientation = 'white' | 'black'
-type SampleLibraryFilter = 'all' | HistoricalSampleFormat
 type PromotionPiece = 'q' | 'r' | 'b' | 'n'
 type PendingPromotion = { from: Square; to: Square }
 type ImportSweepProgress = { done: number; total: number; sampledFrom?: number }
@@ -423,12 +423,6 @@ function DialogLoadingFallback({ label, onClose }: { label: string; onClose: () 
       </div>
     </div>
   )
-}
-
-function resultLabel(result: HistoricalSampleGame['result']): string {
-  if (result === '1-0') return 'White won'
-  if (result === '0-1') return 'Black won'
-  return 'Draw'
 }
 
 /**
@@ -840,16 +834,16 @@ function App() {
    * The theme is a document-level fact -- the tokens live on :root and the
    * browser draws its own scrollbars and form controls from color-scheme --
    * so it is written to the root element and the meta tag rather than to any
-   * component. Dark is the app's own look and the default; nothing here runs
-   * for a reader who never touched the switch except writing "dark" where
-   * "dark" already was.
+   * component. The default follows the system, and index.html has already
+   * written the same answer before the first paint (`themeBootstrap.test.ts`),
+   * so for a reader who never touched the switch this writes what is there.
    */
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme
     const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')
     if (meta) meta.content = resolvedTheme
     const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
-    if (themeColor) themeColor.content = resolvedTheme === 'light' ? '#f3f4f6' : '#0d1117'
+    if (themeColor) themeColor.content = THEME_COLORS[resolvedTheme]
   }, [resolvedTheme])
   /** Null whenever the game is untimed, which is the default and most of the time. */
   const [clock, setClock] = useState<ClockState | null>(null)
@@ -886,7 +880,6 @@ function App() {
   const timeControlIdRef = useRef(timeControlId)
   timeControlIdRef.current = timeControlId
   const [openingPrefetchTick, setOpeningPrefetchTick] = useState(0)
-  const [sampleFilter, setSampleFilter] = useState<SampleLibraryFilter>('all')
   const [sampleLoadingId, setSampleLoadingId] = useState<string | null>(null)
   const [sampleLoadError, setSampleLoadError] = useState<string | null>(null)
   const [isImportingGame, setIsImportingGame] = useState(false)
@@ -914,6 +907,12 @@ function App() {
   const [pendingGameReview, setPendingGameReview] = useState(false)
   const pendingReviewOptionsRef = useRef<{ fresh?: boolean; depth?: number } | undefined>(undefined)
   const [reviewPractice, setReviewPractice] = useState<ReviewPracticeState | null>(null)
+  /**
+   * "Practice these N moments": the review's practicable moments asked one
+   * after another. Plies rather than rows, so a deeper reading that regrades
+   * a move mid-run cannot hand the run a different position.
+   */
+  const [practiceRun, setPracticeRun] = useState<{ plies: number[]; at: number } | null>(null)
   const reviewPracticeAwaitingAnswer = Boolean(reviewPractice && reviewPractice.status !== 'correct'
     && !reviewPractice.hintRequested && reviewPractice.attempts < 2)
   const reviewPracticeChecking = reviewPractice?.status === 'checking' ? reviewPractice.checking ?? null : null
@@ -1077,7 +1076,7 @@ function App() {
   playerColorRef.current = playerColor
 
   // ── Click-to-move (tap support) ───────────────────────
-  const restoreBoardFocusRef = useRef<{ square: Square; origin: Element | null; fen: string } | null>(null)
+  const restoreBoardFocusRef = useRef<{ square: Square; origin: Element | null; fen: string; armedAt: number } | null>(null)
   const exerciseQuestionFocusRef = useRef<{ kind: 'drill' | 'practice'; fen: string } | null>(null)
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null)
   const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null)
@@ -1333,10 +1332,6 @@ function App() {
     enabled: workspaceMode === 'analysis'
       && (analysisTab === 'analyze' || (analysisTab === 'engine-lab' && hasOpeningExplorerToken)),
   })
-  const filteredSampleGames = useMemo(
-    () => historicalSampleGames.filter(sample => sampleFilter === 'all' || sample.format === sampleFilter),
-    [sampleFilter],
-  )
   const isImportSweepActive = importSweepProgress.total > 0 && importSweepProgress.done < importSweepProgress.total
   const openingFenPath = useMemo(() => currentPathNodes.map(n => n.fen), [currentPathNodes])
   const shouldLoadOpeningNames = currentPathNodes.length > 1
@@ -1610,6 +1605,7 @@ function App() {
     lastBestMove,
     lastPonderMove,
     activeGoCommand,
+    activePurpose,
     consoleSearchPaused,
     queueLength,
     capabilities,
@@ -3657,6 +3653,15 @@ function App() {
     }
     return countCoachNotes(shown)
   }, [reportedReviewRows, reviewCoachNotes])
+  /**
+   * The review's key moments, grouped (`keyMoments.ts`). The grouping reads the
+   * same notes in either view -- a missed chance is one in Pro too -- though
+   * only Coach view prints a note beside the grade.
+   */
+  const reviewKeyMoments = useMemo(() => keyMoments(
+    reportedReviewRows,
+    reviewCoachNotes ?? readCoachNotes(reviewRows, ply => reviewLineNodes[ply]?.fen),
+  ), [reportedReviewRows, reviewCoachNotes, reviewLineNodes, reviewRows])
   const reviewAccuracy = useMemo(() => summarizeAccuracy(reportedReviewRows), [reportedReviewRows])
   // A review records the identity of the worker, which must have finished booting.
   const reviewGameDisabledReason = reviewLineNodes.length <= 1
@@ -3666,7 +3671,17 @@ function App() {
       : status === 'error' ? 'The engine could not start. Choose another engine in Engine Lab.' : null
   const reviewFromPlay = workspaceMode === 'play' && status === 'disabled' && mainLineNodes.length > 1
   const reviewOffered = !reviewGameDisabledReason && !isBatchReviewing && !frozenReview
-  const analyzeIsPrimary = !reviewOffered && !currentEvaluation && status !== 'analyzing' && status !== 'loading'
+  /**
+   * A search the reader would want a Stop for: theirs, or one waiting for the
+   * engine to load. Not the import sweep's, which searches each position of a
+   * freshly imported game for 70ms in the background -- Stop then came and
+   * went with every one of them, too briefly to press, and where it wrapped
+   * onto a line of its own (320px at 200% text, 844x390) the panel under it
+   * jumped 64px in and out about every 55ms. A move pressed in that list
+   * moved out from under the pointer between press and release.
+   */
+  const searchToStop = status === 'loading' || (status === 'analyzing' && activePurpose !== 'import-sweep')
+  const analyzeIsPrimary = !reviewOffered && !currentEvaluation && !searchToStop
   // Same shape as the reason above: shown rather than hidden, so a reader
   // looking for the button learns why it will not do anything.
   const playFromHereDisabledReason = isGameOver
@@ -3687,23 +3702,58 @@ function App() {
   const expertCommandDisabledReason = expertModeEnabled
     ? engineBusyDisabledReason
     : 'Expert mode only: these commands take the engine over for a while.'
-  const reviewGameButtonText = isBatchReviewing ? `Stop review (${batchReviewPercent}%)` : 'Review Game'
+  /**
+   * A finished review leads with its key moments, so the button that started
+   * it steps back: "Re-run review", quiet and below them. It still matters --
+   * a changed depth or engine is picked up, and anything missing searched --
+   * but it is no longer the next thing to do.
+   */
+  const reviewFinished = Boolean(currentReviewReport?.complete) && !isBatchReviewing
+  /**
+   * A review that finishes lands on its key moments.
+   *
+   * The card appears above whatever the reader was looking at while the review
+   * ran, and the browser's scroll anchoring then holds that content still --
+   * which on a 375px phone left the screen on the bottom of the new card, its
+   * summary and "First key moment" scrolled away above. Measured: the card's
+   * top 188px above the viewport. So when a review ends complete, the card's
+   * top is brought into view if it is not already; the scroller's
+   * `scroll-padding-top` keeps it clear of the pinned board on a phone and the
+   * sticky header on a desktop. Focus stays where it was.
+   */
+  const keyMomentsRef = useRef<HTMLElement>(null)
+  const wasBatchReviewingRef = useRef(isBatchReviewing)
+  useEffect(() => {
+    const wasReviewing = wasBatchReviewingRef.current
+    wasBatchReviewingRef.current = isBatchReviewing
+    if (!wasReviewing || !reviewFinished) return
+    const frame = requestAnimationFrame(() => {
+      const card = keyMomentsRef.current
+      const scroller = card?.closest<HTMLElement>(isMobileLayout ? '.main-container' : '.panel-inner')
+      if (!card || !scroller) return
+      const bounds = scroller.getBoundingClientRect()
+      const visibleTop = bounds.top + (Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0)
+      const top = card.getBoundingClientRect().top
+      if (top >= visibleTop - 1 && top <= bounds.bottom - 96) return
+      card.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [isBatchReviewing, isMobileLayout, reviewFinished])
+  const reviewGameButtonText = isBatchReviewing
+    ? `Stop review (${batchReviewPercent}%)`
+    : reviewFinished ? 'Re-run review' : 'Review Game'
   const reviewGameButtonLabel = isBatchReviewing
     ? `${reviewGameButtonText}. ${batchReviewProgress.done} of ${batchReviewProgress.total} positions reviewed.`
     : reviewGameDisabledReason
-      ? `Review Game unavailable. ${reviewGameDisabledReason}`
-      : 'Review Game'
-  const criticalReviewRows = useMemo(
-    () => rankCriticalMoments(reportedReviewRows, 5),
-    [reportedReviewRows],
-  )
+      ? `${reviewGameButtonText} unavailable. ${reviewGameDisabledReason}`
+      : reviewGameButtonText
   /**
-   * Stepping through every fault the review found, not only the five Critical
-   * Moments ranks.
+   * Stepping through every fault the review found: the command palette's Next
+   * and Previous costly move. The review panel steps through key moments.
    *
    * Node index rather than ply: a fault at ply p was played from node p-1, and
    * that is where the reader wants to stand -- the position with the decision
-   * still in it, which is also where a Critical Moment lands them.
+   * still in it, which is also where a key moment lands them.
    */
   const boardNodeIndex = currentPathNodes.length - 1
   const reviewFaultCount = useMemo(() => reviewFaults(reportedReviewRows).length, [reportedReviewRows])
@@ -3713,10 +3763,6 @@ function App() {
   )
   const previousReviewFaultRow = useMemo(
     () => stepToReviewFault(reportedReviewRows, boardNodeIndex, -1),
-    [boardNodeIndex, reportedReviewRows],
-  )
-  const reviewFaultAt = useMemo(
-    () => reviewFaultPosition(reportedReviewRows, boardNodeIndex),
     [boardNodeIndex, reportedReviewRows],
   )
   // The review row for the move that led to the board's position, when the
@@ -4759,7 +4805,7 @@ function App() {
       // An empty square is only focusable while it is a legal target, so the
       // square the reader just pressed Enter on stops being focusable the
       // moment the move lands, and focus would drop to <body>.
-      restoreBoardFocusRef.current = { square: to, origin: document.activeElement, fen: game.fen() }
+      restoreBoardFocusRef.current = { square: to, origin: document.activeElement, fen: game.fen(), armedAt: performance.now() }
       // A new move answers the nudge about the last one, whichever way.
       setBlunderNudge(null)
       // And takes the board back from a replay.
@@ -5153,6 +5199,14 @@ function App() {
     const restoreBoardFocus = (settled: boolean) => {
       const pending = restoreBoardFocusRef.current
       if (!pending) return
+      // The handoff is for the moment the move lands. The settle timer below
+      // is its usual end, but every re-run of this effect restarts that
+      // timer, so it also has a deadline of its own (and ends at the first
+      // focus off the board: see the listener after this effect).
+      if (performance.now() - pending.armedAt > BOARD_FOCUS_HANDOFF_MS) {
+        restoreBoardFocusRef.current = null
+        return
+      }
       const { square, origin, fen: movedFen } = pending
       const active = document.activeElement as HTMLElement | null
       const squareEl = document.getElementById(`chessboard-square-${square}`)
@@ -5246,6 +5300,30 @@ function App() {
       window.clearTimeout(settleTimer)
     }
   }, [blindfold, fen, game, legalTargets, premove, premoveAllowed, previewChess, selectedSquare])
+
+  /**
+   * Focus the reader puts anywhere off the board ends a move's focus handoff.
+   *
+   * The handoff above takes focus back only when it finds focus on <body>,
+   * the board's own square, or the control the move was made from. Found on
+   * <body> is the ambiguous one: it is what a landing move leaves, and it is
+   * also what a button leaves for a frame when it disables itself while it
+   * works. With e2-e4 played and then Review Game, Save review and Export
+   * review backup pressed inside the handoff's window, the export's own
+   * disabled frame handed focus to the e4 pawn rather than back to the button
+   * the reader had pressed -- intermittently, at 375px, in the browser suite.
+   * Focus that went somewhere else first was a choice, and the handoff is over.
+   */
+  useEffect(() => {
+    const release = (event: FocusEvent) => {
+      if (!restoreBoardFocusRef.current) return
+      const target = event.target
+      if (!(target instanceof Element) || target === document.body) return
+      if (!target.closest('.board-surface')) restoreBoardFocusRef.current = null
+    }
+    document.addEventListener('focusin', release)
+    return () => document.removeEventListener('focusin', release)
+  }, [])
 
   const handleBoardKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -5569,6 +5647,7 @@ function App() {
     sampleLoadSeqRef.current += 1
     abortSampleFetch()
     setSampleLoadingId(null)
+    setSampleLoadError(null)
   }, [abortSampleFetch])
 
   const requestBoardReveal = useCallback((target: 'stage' | 'board' = 'stage') => {
@@ -6259,7 +6338,10 @@ function App() {
         const result = handlePgnImport(pgnText, { analyzeAfterLoad: true, fromSample: true })
         if (!result.ok) {
           setSampleLoadError(result.error ?? 'Failed to load sample game.')
+          return
         }
+        // Offered in the Library, so the game is what the reader came for.
+        closeLibraryDialog()
       } catch (error) {
         if (requestId !== sampleLoadSeqRef.current) return
         setSampleLoadError(error instanceof Error ? error.message : 'Failed to load sample game.')
@@ -6270,8 +6352,13 @@ function App() {
         }
       }
     },
-    [abortSampleFetch, handlePgnImport, readCachedSamplePgn, writeCachedSamplePgn],
+    [abortSampleFetch, closeLibraryDialog, handlePgnImport, readCachedSamplePgn, writeCachedSamplePgn],
   )
+  // A game still on its way when the Library closes is no longer wanted: it
+  // would replace the board after the reader had moved on.
+  useEffect(() => {
+    if (!showLibraryDialog) cancelSampleLoad()
+  }, [cancelSampleLoad, showLibraryDialog])
 
   const handleNewGameStart = useCallback(
     ({ mode, playerColor: color, sideChoice: chosenSide, difficulty, timeControlId: chosenTimeControlId }: {
@@ -6965,11 +7052,61 @@ function App() {
   const exitReviewPractice = useCallback(() => {
     const active = reviewPractice
     setReviewPractice(null)
+    setPracticeRun(null)
     if (active?.status !== 'correct') return
     const tree = gameTreeRef.current
     if (!tree.getNode(active.beforeNodeId)) return
     navigateAndPonder(tree.navigateTo(active.beforeNodeId))
   }, [navigateAndPonder, reviewPractice])
+
+  /** Ask a reviewed move as a practice question, alone or as one step of a run. */
+  const practiceReviewRow = useCallback((row: ReviewRow, run: { plies: number[]; at: number } | null) => {
+    const beforeNode = reviewLineNodesRef.current[row.ply - 1]
+    if (!beforeNode || !row.bestMove) return
+    const prefix = row.sideToMove === 'w' ? `${row.moveNumber}.` : `${row.moveNumber}...`
+    setPracticeRun(run)
+    startReviewPractice(beforeNode, row.bestMove, row.bestMoveSan ?? row.bestMove, `${prefix} ${row.san}`,
+      currentReviewReport?.settings.depth ?? searchDepth)
+  }, [currentReviewReport?.settings.depth, searchDepth, startReviewPractice])
+
+  const startPracticeRun = useCallback(() => {
+    const [first] = reviewKeyMoments.practicable
+    if (!first) return
+    practiceReviewRow(first, { plies: reviewKeyMoments.practicable.map(row => row.ply), at: 0 })
+  }, [practiceReviewRow, reviewKeyMoments.practicable])
+
+  /** The run's step the board is on, if the practice question showing is one. */
+  const practiceRunStep = practiceRun && reviewPractice
+    && reviewLineNodes[(practiceRun.plies[practiceRun.at] ?? 0) - 1]?.id === reviewPractice.beforeNodeId
+    ? practiceRun : null
+
+  const advancePracticeRun = useCallback(() => {
+    if (!practiceRun) return
+    const at = practiceRun.at + 1
+    const row = reviewRows.find(candidate => candidate.ply === practiceRun.plies[at])
+    if (!row) {
+      setPracticeRun(null)
+      return
+    }
+    practiceReviewRow(row, { plies: practiceRun.plies, at })
+  }, [practiceReviewRow, practiceRun, reviewRows])
+
+  /**
+   * To the position a key moment was played from. A step ends any practice
+   * question, as stepping through costly moves always has; a row of the list
+   * leaves it be, as Critical Moments did.
+   */
+  const goToKeyMoment = useCallback((row: ReviewRow, step: boolean) => {
+    const beforeNode = reviewLineNodesRef.current[row.ply - 1]
+    if (!beforeNode) return
+    if (step) {
+      setReviewPractice(null)
+      setPracticeRun(null)
+    }
+    navigateAndPonder(gameTreeRef.current.navigateTo(beforeNode.id))
+    // The position is above the panel it was pressed in, on a phone.
+    if (!pinnedReviewBoardShownRef.current) requestBoardReveal()
+  }, [navigateAndPonder, requestBoardReveal])
 
   const tryReviewBestMove = useCallback((beforeNode: GameNode, bestMove?: string) => {
     setReviewPractice(null)
@@ -7000,6 +7137,17 @@ function App() {
     gameTreeRef.current.addMove(move, chess.fen())
     navigateAndPonder(chess)
   }, [clearImportSweep, navigateAndPonder])
+
+  /** A key moment's own action: Coach practises the position, Pro plays the engine's move. */
+  const keyMomentAction = useCallback((row: ReviewRow) => {
+    const beforeNode = reviewLineNodesRef.current[row.ply - 1]
+    if (!beforeNode) return
+    if (analysisExperience === 'beginner') {
+      practiceReviewRow(row, null)
+      return
+    }
+    tryReviewBestMove(beforeNode, row.bestMove)
+  }, [analysisExperience, practiceReviewRow, tryReviewBestMove])
 
   // ── Step: advance one AI move ─────────────────────────
   const handleStep = useCallback(() => {
@@ -7412,6 +7560,24 @@ function App() {
    * Chosen here rather than with `order` in the stylesheet, which would leave
    * the focus order out of step with what is on screen.
    */
+  const reviewGameButtonRow = (
+    <div className={`inline-actions ${reviewFinished ? 'review-rerun-row' : ''}`}>
+      <button
+        type="button"
+        className={`batch-review-btn ${isBatchReviewing ? 'btn-primary pulsing' : ''} ${reviewFinished ? 'quiet' : ''}`}
+        onClick={isBatchReviewing ? stopBatchReview : () => startBatchReview()}
+        disabled={Boolean(reviewGameDisabledReason)}
+        title={reviewGameDisabledReason ?? (reviewFinished
+          ? 'Search again anything missing, at the current depth and engine; readings this review already has are kept.'
+          : undefined)}
+        aria-label={reviewGameButtonLabel}
+        onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault() }}
+      >
+        {isBatchReviewing ? <IconStop /> : <IconSearch />} {reviewGameButtonText}
+      </button>
+    </div>
+  )
+
   const drillRow = (
     <div className="inline-actions drill-row">
       <span className="drill-row-label">Drill this line</span>
@@ -7471,7 +7637,8 @@ function App() {
     ? `${activeProfile.name} ·`
     : playEngineActive
       ? `${gameModeLabel} · ${aiDifficultyLabel} AI`
-      : `${gameModeLabel} · Engine`
+      // Beside the Start card nothing has been chosen, so it names no mode.
+      : startCardShown ? 'Engine' : `${gameModeLabel} · Engine`
   const bottomStatusText = engineEnabled
     ? analysisStatusText
     : playEngineActive && playEngineStatus !== 'disabled'
@@ -7781,28 +7948,33 @@ function App() {
                 ))}
               </div>
 
-              {/* Game mode switcher */}
-              <span className="toolbar-divider desktop-only" />
-              <div className="top-mode-pills" data-mode-group="game" role="group" aria-label="Game mode">
-                {([
-                  { id: 'human-vs-human', label: 'Human vs Human', title: 'Local board for two players', icon: <IconUsers /> },
-                  { id: 'human-vs-ai', label: 'Human vs AI', title: 'Play against the engine', icon: <IconBot /> },
-                  { id: 'ai-vs-ai', label: 'AI vs AI', title: 'Watch two engines play', icon: <IconZap /> },
-                ] as const).map(({ id, label, title, icon }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`gc-pill ${gameModeChosen && gameMode === id ? 'gc-pill-active' : ''}`}
-                    aria-pressed={gameModeChosen && gameMode === id}
-                    aria-haspopup="dialog"
-                    title={title}
-                    onClick={event => openNewGameDialogForMode(id, event)}
-                  >
-                    <span className="gc-pill-icon">{icon}</span>
-                    {label}
-                  </button>
-                ))}
-              </div>
+              {/* Game mode switcher: Play's own choice, so only in Play. In
+                  Analysis it named a mode nobody was in ("Human vs Human"
+                  beside a review) and opened a new game from a pill that
+                  looked like a filter. Start new game is still there. */}
+              {workspaceMode === 'play' && (<>
+                <span className="toolbar-divider desktop-only" />
+                <div className="top-mode-pills" data-mode-group="game" role="group" aria-label="Game mode">
+                  {([
+                    { id: 'human-vs-human', label: 'Human vs Human', title: 'Local board for two players', icon: <IconUsers /> },
+                    { id: 'human-vs-ai', label: 'Human vs AI', title: 'Play against the engine', icon: <IconBot /> },
+                    { id: 'ai-vs-ai', label: 'AI vs AI', title: 'Watch two engines play', icon: <IconZap /> },
+                  ] as const).map(({ id, label, title, icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`gc-pill ${gameModeChosen && gameMode === id ? 'gc-pill-active' : ''}`}
+                      aria-pressed={gameModeChosen && gameMode === id}
+                      aria-haspopup="dialog"
+                      title={title}
+                      onClick={event => openNewGameDialogForMode(id, event)}
+                    >
+                      <span className="gc-pill-icon">{icon}</span>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </>)}
             </div>
 
             <details
@@ -8446,6 +8618,11 @@ function App() {
                 )}
               </section>
               </>)}
+              {!showEvaluationGraphs && moveTimePoints.length === 0 && (
+                <p className="panel-copy small graphs-empty">
+                  The engine is off, so there are no evaluations to graph. Turn it on to see how the game went.
+                </p>
+              )}
               {moveTimePoints.length > 0 && (
                 <section className="analytics-card">
                   <header className="section-heading">
@@ -8468,67 +8645,24 @@ function App() {
                   </div>
                 </section>
               )}
-              <section className="sample-library-card">
-                <header className="sample-library-head">
-                  <h2><span className="section-icon"><IconKing /></span> Historical Library</h2>
-                  <span>{filteredSampleGames.length} games</span>
-                </header>
-                <div className="sample-filter-row" role="group" aria-label="Historical game filter">
-                  {([
-                    { id: 'all', label: 'All' },
-                    { id: 'classical', label: 'Classical' },
-                    { id: 'rapid-blitz', label: 'Rapid/Blitz' },
-                  ] as const).map(filter => (
-                    <button
-                      key={filter.id}
-                      type="button"
-                      className={`mode-pill ${sampleFilter === filter.id ? 'active' : ''}`}
-                      aria-pressed={sampleFilter === filter.id}
-                      onClick={() => setSampleFilter(filter.id)}
-                    >
-                      {filter.label}
-                    </button>
-                  ))}
-                </div>
-                {sampleLoadError && <p className="panel-copy small error-copy">{sampleLoadError}</p>}
-                {isImportSweepActive && (
-                  <p className="panel-copy small sample-sweep-copy">
-                    Background graph sampling: {importSweepProgress.done}/{importSweepProgress.total}
-                    {importSweepProgress.sampledFrom
-                      ? ` sampled from ${importSweepProgress.sampledFrom} positions`
-                      : ''}
-                  </p>
-                )}
-                <div className="sample-game-list">
-                  {filteredSampleGames.map(sample => {
-                    const isLoading = sampleLoadingId === sample.id
-                    return (
-                      <article key={sample.id} className="sample-game-row">
-                        <header>
-                          <strong>{sample.white} vs {sample.black}</strong>
-                          <span>{sample.year}</span>
-                        </header>
-                        <p>{sample.event}</p>
-                        <p className="sample-game-opening">{sample.eco} · {sample.opening}</p>
-                        <div className="sample-game-actions">
-                          <p className="panel-copy small">
-                            {sample.format === 'classical' ? 'Classical' : 'Rapid/Blitz'} · {resultLabel(sample.result)}
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => void loadHistoricalSample(sample)}
-                            disabled={isLoading}
-                            aria-label={`${isLoading ? 'Loading' : 'Load'} ${sample.white} vs ${sample.black}, ${sample.event}`}
-                            title={`${sample.white} vs ${sample.black}, ${sample.event}`}
-                          >
-                            {isLoading ? 'Loading…' : 'Load'}
-                          </button>
-                        </div>
-                      </article>
-                    )
-                  })}
-                </div>
-              </section>
+              {/* The graphs filling in behind an imported game, under them
+                  rather than under the historical games it used to share a
+                  card with. Under, not over: the line goes when the sampling
+                  ends, and at the top of the column its going took the page
+                  with it -- at 844x390 with 200% text, where the whole
+                  workspace scrolls, Chrome dropped that scroll from 160px to
+                  0 in the frame the line was removed, and a move pressed in
+                  the list on the right moved 160px out from under the
+                  pointer before it was released. Measured in the browser
+                  suite's pointer check; at the bottom nothing moves. */}
+              {isImportSweepActive && (
+                <p className="panel-copy small sample-sweep-copy">
+                  Background graph sampling: {importSweepProgress.done}/{importSweepProgress.total}
+                  {importSweepProgress.sampledFrom
+                    ? ` sampled from ${importSweepProgress.sampledFrom} positions`
+                    : ''}
+                </p>
+              )}
             </div>
           </div>
         </section>
@@ -8583,6 +8717,11 @@ function App() {
                   className={`board-meta-practice ${reviewPractice.status}`}
                   data-review-practice
                 >
+                  {practiceRunStep && (
+                    <span className="practice-run-count" aria-label={`Moment ${practiceRunStep.at + 1} of ${practiceRunStep.plies.length}`}>
+                      {practiceRunStep.at + 1}/{practiceRunStep.plies.length}
+                    </span>
+                  )}
                   <span
                     role="status"
                     aria-live="polite"
@@ -8619,6 +8758,15 @@ function App() {
                   {reviewPracticeAwaitingAnswer && !reviewPracticeChecking && (
                     <button type="button" onClick={revealPracticeMove}>
                       Show move
+                    </button>
+                  )}
+                  {/* A run of the review's moments: on to the next once this
+                      one is answered, solved or shown. */}
+                  {practiceRunStep && !reviewPracticeAwaitingAnswer && !reviewPracticeChecking
+                    && practiceRunStep.at < practiceRunStep.plies.length - 1 && (
+                    <button type="button" className="practice-run-next" onClick={advancePracticeRun}
+                      aria-label={`Next moment, ${practiceRunStep.at + 2} of ${practiceRunStep.plies.length}`}>
+                      Next moment · {practiceRunStep.at + 2}/{practiceRunStep.plies.length}
                     </button>
                   )}
                   <button type="button" onClick={exitReviewPractice}>
@@ -8667,7 +8815,11 @@ function App() {
               {clock && workspaceMode === 'play' && (
                 <ChessClock state={clock} paused={paused} orientation={orientation} />
               )}
-              <span className="board-meta-status">{workspaceMode === 'analysis' ? analysisStatusText : gameModeLabel}</span>
+              {/* Not on the first screen: nothing has been chosen there, and
+                  it read "Human vs Human" beside a card offering Stockfish. */}
+              {(workspaceMode === 'analysis' || !startCardShown) && (
+                <span className="board-meta-status">{workspaceMode === 'analysis' ? analysisStatusText : gameModeLabel}</span>
+              )}
               {/* An empty board with nothing saying why is a bug report. This
                   is the one thing standing between "a training mode" and
                   "the pieces have gone". */}
@@ -8939,6 +9091,7 @@ function App() {
               onExportPgn={library.exportPgn}
               onImportBackup={library.importBackup}
               storageIsDurable={libraryStorageIsDurable()}
+              historical={{ loadingId: sampleLoadingId, error: sampleLoadError, onLoad: sample => void loadHistoricalSample(sample) }}
             />
           )}
         </Suspense>
@@ -9281,7 +9434,8 @@ function App() {
                       one after a setting changed, takes the engine over from a
                       search typed into the console, or wakes a released
                       engine. Stop joins it while there is a search to stop,
-                      including one waiting for that engine to load. It is the
+                      including one waiting for that engine to load, though
+                      not the import sweep's background ones. It is the
                       primary action only when it is the next thing to do: not
                       beside a review on offer, and not once this position
                       already has its reading or a search running for it. */}
@@ -9290,7 +9444,7 @@ function App() {
                       aria-label="Analyze position" onClick={() => runAnalyze()}>
                       <IconPlay /> Analyze position
                     </button>
-                    {(status === 'analyzing' || status === 'loading') && (
+                    {searchToStop && (
                       <button type="button" className="analysis-stop" aria-label="Stop analysis" onClick={stop}>
                         <IconStop /> Stop
                       </button>
@@ -9831,19 +9985,26 @@ function App() {
                       nextQuality={pinnedNextFault?.quality ?? null}
                     />
                   )}
-                  <div className="inline-actions">
-                    <button
-                      type="button"
-                      className={`batch-review-btn ${isBatchReviewing ? 'btn-primary pulsing' : ''}`}
-                      onClick={isBatchReviewing ? stopBatchReview : () => startBatchReview()}
-                      disabled={Boolean(reviewGameDisabledReason)}
-                      title={reviewGameDisabledReason ?? undefined}
-                      aria-label={reviewGameButtonLabel}
-                      onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault() }}
-                    >
-                      {isBatchReviewing ? <IconStop /> : <IconSearch />} {reviewGameButtonText}
-                    </button>
-                  </div>
+                  {!reviewFinished && reviewGameButtonRow}
+                  {/* The review's summary and the way back into it, first once
+                      it has run: the moments are what a review is for. */}
+                  {currentReviewReport && !isBatchReviewing && (
+                    <KeyMoments
+                      moments={reviewKeyMoments}
+                      boardNodeIndex={boardNodeIndex}
+                      reachable={row => Boolean(reviewLineNodes[row.ply - 1])}
+                      experience={analysisExperience}
+                      notes={reviewCoachNotes}
+                      hideAnswers={(analysisExperience === 'beginner' && !reviewPractice) || reviewPracticeAwaitingAnswer}
+                      emptyCopy={criticalMomentsEmptyCopy}
+                      onGoTo={row => goToKeyMoment(row, false)}
+                      onStep={row => goToKeyMoment(row, true)}
+                      onRowAction={keyMomentAction}
+                      onPractice={startPracticeRun}
+                      ref={keyMomentsRef}
+                    />
+                  )}
+                  {reviewFinished && reviewGameButtonRow}
                   {!isMobileLayout && playFromHereRow}
                   {!isMobileLayout && drillRow}
                   {drillCard}
@@ -10006,55 +10167,6 @@ function App() {
                       </p>
                     )}
                     <GradingMethod />
-                    {/* The counts above say how many faults there are; this is
-                        how a reader visits them. Critical Moments ranks the
-                        five costliest, and everything past the fifth used to
-                        be reachable only by scrolling the move list for a
-                        coloured dot. Reads the filtered rows, so narrowing to
-                        Black's middlegame steps Black's middlegame mistakes. */}
-                    {reviewFaultCount > 0 && (
-                      /* "Costly move" and not "mistake": this counts the
-                         inaccuracies, the mistakes *and* the blunders
-                         (`reviewFaultCount`), and it sits directly under a
-                         chip reading "Mistake 2". */
-                      <div className="review-jump-row" role="group" aria-label="Step through the costly moves">
-                        <span className="review-jump-count">
-                          {reviewFaultAt
-                            ? `Costly move ${reviewFaultAt.index} of ${reviewFaultAt.total}`
-                            : countLabel(reviewFaultCount, 'costly move')}
-                        </span>
-                        <div className="review-jump-actions">
-                        <button
-                          type="button"
-                          className="review-jump-btn"
-                          onClick={() => goToReviewFault(-1)}
-                          disabled={!previousReviewFaultRow}
-                          title={previousReviewFaultRow
-                            ? `Go to ${previousReviewFaultRow.moveNumber}${previousReviewFaultRow.sideToMove === 'w' ? '.' : '...'} ${previousReviewFaultRow.san}`
-                            : 'No mistake before this position'}
-                          aria-label={previousReviewFaultRow
-                            ? `Go to the previous mistake, ${previousReviewFaultRow.san}`
-                            : 'Previous mistake unavailable. No mistake before this position.'}
-                        >
-                          <IconChevronLeft aria-hidden="true" /> Previous
-                        </button>
-                        <button
-                          type="button"
-                          className="review-jump-btn"
-                          onClick={() => goToReviewFault(1)}
-                          disabled={!nextReviewFaultRow}
-                          title={nextReviewFaultRow
-                            ? `Go to ${nextReviewFaultRow.moveNumber}${nextReviewFaultRow.sideToMove === 'w' ? '.' : '...'} ${nextReviewFaultRow.san}`
-                            : 'No mistake after this position'}
-                          aria-label={nextReviewFaultRow
-                            ? `Go to the next mistake, ${nextReviewFaultRow.san}`
-                            : 'Next mistake unavailable. No mistake after this position.'}
-                        >
-                          Next <IconChevronRight aria-hidden="true" />
-                        </button>
-                        </div>
-                      </div>
-                    )}
                     {gameNarrativeTags.length > 0 && (
                       <div className="review-chips" role="group" aria-label="Game summary">
                         {gameNarrativeTags.map(tag => (
@@ -10096,91 +10208,6 @@ function App() {
                   </div>
                   {isMobileLayout && playFromHereRow}
                   {isMobileLayout && drillRow}
-                  <div className="critical-moments-card">
-                    <h3><span className="section-icon"><IconAlert /></span> Critical Moments</h3>
-                    {criticalReviewRows.length > 0 ? (
-                      <div className="critical-moment-list">
-                        {criticalReviewRows.map(row => {
-                          const beforeNode = reviewLineNodes[row.ply - 1]
-                          const movePrefix = row.sideToMove === 'w' ? `${row.moveNumber}.` : `${row.moveNumber}...`
-                          const bestMoveHint =
-                            row.bestMove && row.bestMove !== row.uci ? `Best ${row.bestMoveSan ?? row.bestMove}` : null
-                          const bestMoveLabel = row.bestMoveSan ?? row.bestMove
-                          const practiceHidesAnswer = analysisExperience === 'beginner'
-                            && (!reviewPractice || reviewPracticeAwaitingAnswer)
-                          return (
-                            <div
-                              key={`${row.ply}-${row.uci}`}
-                              className={`critical-moment-row quality-${row.quality}`}
-                              role="group"
-                              aria-label={`Critical moment before ${movePrefix} ${row.san}`}
-                            >
-                              <button
-                                type="button"
-                                className="critical-moment-main"
-                                disabled={!beforeNode}
-                                aria-label={`Review position before ${movePrefix} ${row.san}`}
-                                title={practiceHidesAnswer ? undefined : bestMoveHint ?? undefined}
-                                onClick={() => {
-                                  if (!beforeNode) return
-                                  navigateAndPonder(gameTree.navigateTo(beforeNode.id))
-                                  // Same list, same layout, same reason as the
-                                  // review list above: the position it moves to
-                                  // is above the panel it was pressed in.
-                                  if (!pinnedReviewBoardPinned) requestBoardReveal()
-                                }}
-                              >
-                                <span className="critical-moment-move">
-                                  <strong>{movePrefix} {row.san}</strong>
-                                  <span>{REVIEW_LABELS[row.quality]}</span>
-                                </span>
-                                <span className="critical-moment-impact">
-                                  {reviewImpactLabel(row.deltaCp)}
-                                </span>
-                                {bestMoveHint && !practiceHidesAnswer && (
-                                  <span className="critical-moment-best">
-                                    {bestMoveHint}
-                                  </span>
-                                )}
-                              </button>
-                              {bestMoveHint && beforeNode && (
-                                <button
-                                  type="button"
-                                  className="critical-moment-best-action"
-                                  aria-label={analysisExperience === 'beginner'
-                                    ? `Practice the position before ${movePrefix} ${row.san}`
-                                    : `Try best move ${bestMoveLabel} before ${movePrefix} ${row.san}`}
-                                  title={analysisExperience === 'beginner'
-                                    ? 'Hide the answer and retry this position'
-                                    : `Try ${bestMoveLabel}`}
-                                  onClick={() => {
-                                    if (analysisExperience === 'beginner') {
-                                      startReviewPractice(
-                                        beforeNode,
-                                        row.bestMove!,
-                                        bestMoveLabel!,
-                                        `${movePrefix} ${row.san}`,
-                                        currentReviewReport?.settings.depth ?? searchDepth,
-                                      )
-                                      return
-                                    }
-                                    tryReviewBestMove(beforeNode, row.bestMove)
-                                  }}
-                                >
-                                  <IconPlay aria-hidden="true" />
-                                  {analysisExperience === 'beginner' ? 'Practice' : 'Try best'}
-                                </button>
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
-                    ) : (
-                      <p className="panel-copy small">
-                        {criticalMomentsEmptyCopy}
-                      </p>
-                    )}
-                  </div>
                   {/* Pro only, like Opening Intel and Cloud Eval on the Analyze
                       tab, and for the same reason: it is a Lichess explorer
                       panel that needs a personal API token, and Coach mode

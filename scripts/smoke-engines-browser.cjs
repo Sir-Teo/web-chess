@@ -8,6 +8,8 @@ const STOCKFISH_VERSION = require('../src/engine/localStockfishBuild.json').vers
 const base = process.env.SMOKE_URL || 'http://127.0.0.1:4324/web-chess/'
 const output = process.env.SMOKE_OUTPUT || '/tmp/web-chess-engine-smoke'
 const browsers = { chromium, firefox, webkit }
+// "Review Game" until the game's review is complete, then "Re-run review".
+const REVIEW_GAME = /^(Review Game|Re-run review)$/
 const widths = (process.env.SMOKE_WIDTHS || '1280,375').split(',').map(Number)
 
 async function checkNativeConsoleLimits(page) {
@@ -326,8 +328,8 @@ async function main() {
 
           stage = 'game review and export'
           await page.getByRole('button', { name: 'Review', exact: true }).click()
-          await page.getByRole('button', { name: 'Review Game', exact: true }).click()
-          await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+          await page.getByRole('button', { name: REVIEW_GAME }).click()
+          await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
           assert.match(await page.getByTestId('review-run-summary').innerText(), /Completed review/)
           await page.getByRole('button', { name: 'Open settings', exact: true }).click()
           const depth = page.getByRole('slider', { name: 'Search depth', exact: true })
@@ -336,7 +338,7 @@ async function main() {
           assert.equal(await depth.inputValue(), '6')
           await page.keyboard.press('Escape')
           await page.getByRole('button', { name: 'Fresh review', exact: true }).click()
-          await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+          await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
           assert.match(await page.getByTestId('review-run-summary').innerText(), /Completed review.*Target depth 6.*0 positions reused/)
           const download = page.waitForEvent('download')
           await page.getByRole('button', { name: 'Export review', exact: true }).click()
@@ -379,7 +381,7 @@ async function main() {
           assert.deepEqual(restoredBackup.reviews, backup.reviews)
           stage = 'deepen a shallow report'
           await page.getByRole('button', { name: 'Deepen review', exact: true }).click()
-          await page.getByRole('button', { name: 'Review Game', exact: true }).waitFor()
+          await page.getByRole('button', { name: REVIEW_GAME }).waitFor()
           assert.match(await page.getByTestId('review-run-summary').innerText(), /Completed review.*Target depth 10/)
           assert.equal(await page.getByTestId('review-depth-guidance').count(), 0)
           stage = 'graph explanation'
@@ -424,8 +426,8 @@ async function main() {
             assert(visible.top >= visible.mainTop && visible.bottom <= visible.mainBottom + 1 && visible.hit,
               `enlarged board square ${square} cannot be reached: ${JSON.stringify(visible)}`)
           }
-          await page.getByRole('button', { name: 'Review Game', exact: true }).focus()
-          const focusFits = await page.getByRole('button', { name: 'Review Game', exact: true }).evaluate(el => {
+          await page.getByRole('button', { name: REVIEW_GAME }).focus()
+          const focusFits = await page.getByRole('button', { name: REVIEW_GAME }).evaluate(el => {
             const rect = el.getBoundingClientRect(), main = document.querySelector('.main-container').getBoundingClientRect()
             const header = document.querySelector('.analysis-header')
             return rect.top >= main.top && rect.bottom <= main.bottom + 1 && getComputedStyle(header).position !== 'sticky'
@@ -459,7 +461,7 @@ async function main() {
           assert.equal(repetitionRun.evaluations.length, 8)
           assert.equal(repetitionRun.settings.depth, 10)
           const rerunBefore = await depthTenSearches()
-          await page.getByRole('button', { name: 'Review Game', exact: true }).click()
+          await page.getByRole('button', { name: REVIEW_GAME }).click()
           await page.getByTestId('review-run-summary').filter({ hasText: '8 positions reused' }).waitFor()
           assert.equal(await depthTenSearches(), rerunBefore, 'reopening lost reusable real-engine readings')
           assert.deepEqual(errors, [])
@@ -471,7 +473,7 @@ async function main() {
             bestmoves: window.__smokeBestmoves,
             review: document.querySelector('[data-testid="review-run-summary"]')?.textContent,
             reviewControls: [...document.querySelectorAll('button')]
-              .filter(button => /^(Fresh review|Review Game|Stop review)/.test(button.textContent.trim()))
+              .filter(button => /^(Fresh review|Review Game|Re-run review|Stop review)/.test(button.textContent.trim()))
               .map(button => ({ text: button.textContent.trim(), disabled: button.disabled })),
             notices: [...document.querySelectorAll('[role="alert"], [role="status"]')]
               .map(node => node.textContent.trim().slice(0, 250)).filter(Boolean).slice(-8),

@@ -16,6 +16,8 @@ import {
     sortLibraryGames,
 } from '../engine/gameLibrary'
 import type { LibraryWriteResult } from '../hooks/useGameLibrary'
+import type { HistoricalSampleGame } from '../assets/historicalSamples'
+import { HistoricalGames } from './HistoricalGames'
 import { IconClipboard, IconDownload, IconUpload, IconPlay, IconPencil, IconClose } from './icons'
 import './NewGameDialog.css'
 import './LibraryDialog.css'
@@ -54,6 +56,12 @@ type Props = {
      * The dialog then says so instead of claiming the games are saved.
      */
     storageIsDurable: boolean
+    /** The historical games: offered here, after the reader's own. */
+    historical?: {
+        loadingId: string | null
+        error: string | null
+        onLoad: (sample: HistoricalSampleGame) => void
+    }
 }
 
 /**
@@ -108,6 +116,7 @@ export function LibraryDialog({
     onExportPgn,
     onImportBackup,
     storageIsDurable,
+    historical,
 }: Props) {
     const [name, setName] = useState('')
     const [query, setQuery] = useState('')
@@ -733,6 +742,17 @@ export function LibraryDialog({
                             </button>
                         )}
                     </div>
+
+                    {historical && (
+                        <div className="dialog-section">
+                            <HistoricalGames
+                                loadingId={historical.loadingId}
+                                error={historical.error}
+                                onLoad={historical.onLoad}
+                                openByDefault={loaded && games.length === 0}
+                            />
+                        </div>
+                    )}
 
                     {!storageIsDurable && (
                         <p className="dialog-note library-not-durable" role="status">

@@ -1,0 +1,86 @@
+.historical-games > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-height: 44px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+.historical-games-count {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 400;
+}
+
+.historical-games-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin: 0.2rem 0 0.5rem;
+}
+
+.historical-games-filter .mode-pill {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 0.75rem;
+}
+
+.historical-games-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.historical-game {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.5rem 0.6rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+}
+
+.historical-game-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.historical-game-text strong {
+    font-size: 0.82rem;
+    color: var(--text-primary);
+}
+
+.historical-game-text span {
+    font-size: 0.7rem;
+    color: var(--text-tertiary);
+    overflow-wrap: anywhere;
+}
+
+.historical-game-text .historical-game-opening {
+    color: var(--text-muted);
+}
+
+.historical-game > .btn-cancel {
+    flex: none;
+    min-height: 44px;
+    padding: 0.3rem 0.75rem;
+    font-size: 0.75rem;
+}
+
+@container (max-width: 380px) {
+    .historical-game {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}

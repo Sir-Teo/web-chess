@@ -31,6 +31,13 @@ export function isThemePreference(value: unknown): value is ThemePreference {
   return typeof value === 'string' && THEME_PREFERENCE_IDS.includes(value as ThemePreference)
 }
 
+/**
+ * The browser's own colour for each theme: the title bar and task switcher
+ * on a phone. index.html sets it before the first paint as well, from the
+ * same values (`themeBootstrap.test.ts`).
+ */
+export const THEME_COLORS: Record<ResolvedTheme, string> = { dark: '#0d1117', light: '#f3f4f6' }
+
 /** The theme to draw, given the preference and what the OS asked for. */
 export function resolveTheme(preference: ThemePreference, systemPrefersLight: boolean): ResolvedTheme {
   if (preference === 'system') return systemPrefersLight ? 'light' : 'dark'
@@ -157,7 +164,9 @@ export const DEFAULT_PERSISTED_SETTINGS: PersistedAppSettings = {
   autoFlipBoard: false,
   timeControlId: 'unlimited',
   boardThemeId: 'classic',
-  theme: 'dark',
+  // What the reader's device already asked for. Dark was the default, which
+  // put a dark app in front of everyone whose system is light.
+  theme: 'system',
   lastDifficulty: 4,
   lastSideChoice: 'white',
   leftPanelWidth: 320,
