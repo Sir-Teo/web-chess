@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import {
   LICHESS_OAUTH_CHANNEL, LichessLoginError, exchangeLichessCode, lichessAuthorizeUrl, lichessRedirectUri,
-  pkceChallenge, randomUrlSafe, readCallbackMessage, revokeLichessToken,
+  isCancelledLogin, pkceChallenge, randomUrlSafe, readCallbackMessage, revokeLichessToken,
 } from '../engine/lichessOAuth'
 
 export type LichessLoginState = { status: 'idle' | 'waiting'; error: string | null }
@@ -16,9 +16,14 @@ export type LichessLoginState = { status: 'idle' | 'waiting'; error: string | nu
  *
  * The PKCE verifier stays in a ref and never leaves this page's memory; the
  * token goes to `onToken`, which is the explorer's session-only token field.
+ *
+ * Lichess issues a token for a year, and this page keeps it only in memory,
+ * so every login would leave one more live token behind. A token this page
+ * obtained is therefore revoked whenever the page lets go of it: Log out,
+ * `forget` (Reset saved workspace) and leaving the page.
  */
 export function useLichessLogin({ onToken, announce }: {
-  onToken: (token: string) => void
+  onToken: Dispatch<SetStateAction<string>>
   announce: (text: string) => void
 }) {
   const [login, setLogin] = useState<LichessLoginState>({ status: 'idle', error: null })
@@ -53,13 +58,44 @@ export function useLichessLogin({ onToken, announce }: {
     setLogin({ status: 'idle', error: null })
   }, [])
 
-  const logOut = useCallback(() => {
-    if (oauthToken) void revokeLichessToken(oauthToken)
-    setOauthToken(null)
-    onToken('')
+  /** Revoke the login's token and drop it, leaving any pasted token alone. */
+  const forget = useCallback(() => {
+    pendingRef.current = null
     setLogin({ status: 'idle', error: null })
+    if (!oauthToken) return
+    void revokeLichessToken(oauthToken)
+    setOauthToken(null)
+    onToken(current => current === oauthToken ? '' : current)
+  }, [oauthToken, onToken])
+
+  const logOut = useCallback(() => {
+    forget()
     announce('Logged out of Lichess')
-  }, [announce, oauthToken, onToken])
+  }, [announce, forget])
+
+  // Leaving the page revokes the token: nothing else would, for a year. If
+  // the page comes back from the back/forward cache it holds a revoked
+  // token, so it drops it and says why.
+  useEffect(() => {
+    if (!oauthToken) return
+    let revoked = false
+    const onPageHide = () => {
+      revoked = true
+      void revokeLichessToken(oauthToken, fetch, { keepalive: true })
+    }
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted || !revoked) return
+      setOauthToken(null)
+      onToken(current => current === oauthToken ? '' : current)
+      setLogin({ status: 'idle', error: 'You were logged out of Lichess when you left this page. Log in again to use the explorer.' })
+    }
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
+    return () => {
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
+    }
+  }, [oauthToken, onToken])
 
   useEffect(() => {
     if (login.status !== 'waiting' || typeof BroadcastChannel === 'undefined') return
@@ -71,7 +107,7 @@ export function useLichessLogin({ onToken, announce }: {
       if (!message || !pending || message.state !== pending.state) return
       pendingRef.current = null
       if ('error' in message) {
-        setLogin({ status: 'idle', error: message.error === 'access_denied' ? 'Lichess login cancelled.' : 'The Lichess login did not complete. Try again, or paste an API token below.' })
+        setLogin({ status: 'idle', error: isCancelledLogin(message) ? 'Lichess login cancelled.' : 'The Lichess login did not complete. Try again, or paste an API token below.' })
         return
       }
       exchangeLichessCode({ code: message.code, verifier: pending.verifier, redirectUri: pending.redirectUri })
@@ -89,5 +125,5 @@ export function useLichessLogin({ onToken, announce }: {
     return () => channel.close()
   }, [announce, login.status, onToken])
 
-  return { login, oauthToken, start, cancel, logOut }
+  return { login, oauthToken, start, cancel, logOut, forget }
 }

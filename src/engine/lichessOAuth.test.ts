@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  LichessLoginError, exchangeLichessCode, lichessAuthorizeUrl, lichessRedirectUri, pkceChallenge,
+  LichessLoginError, exchangeLichessCode, isCancelledLogin, lichessAuthorizeUrl, lichessRedirectUri, pkceChallenge,
   randomUrlSafe, readCallbackMessage, revokeLichessToken,
 } from './lichessOAuth'
 
@@ -33,10 +33,32 @@ describe('authorize URL', () => {
 describe('readCallbackMessage', () => {
   it('reads a code or an error and ignores anything else', () => {
     expect(readCallbackMessage({ type: 'lichess-oauth', code: 'c', state: 's' })).toEqual({ type: 'lichess-oauth', code: 'c', state: 's' })
-    expect(readCallbackMessage({ type: 'lichess-oauth', error: 'access_denied', state: 's' })).toEqual({ type: 'lichess-oauth', error: 'access_denied', state: 's' })
+    expect(readCallbackMessage({ type: 'lichess-oauth', error: 'access_denied', description: 'user cancelled authorization', state: 's' }))
+      .toEqual({ type: 'lichess-oauth', error: 'access_denied', description: 'user cancelled authorization', state: 's' })
+    expect(readCallbackMessage({ type: 'lichess-oauth', error: 'access_denied', state: 's' }))
+      .toEqual({ type: 'lichess-oauth', error: 'access_denied', description: '', state: 's' })
     expect(readCallbackMessage({ type: 'lichess-oauth', code: 'c' })).toBeNull()
     expect(readCallbackMessage({ type: 'other', code: 'c', state: 's' })).toBeNull()
     expect(readCallbackMessage('lichess-oauth')).toBeNull()
+  })
+})
+
+describe('isCancelledLogin', () => {
+  it('reads Cancel on the consent page from the error code, not from the wording', () => {
+    expect(isCancelledLogin({ error: 'access_denied', description: 'user cancelled authorization' })).toBe(true)
+    expect(isCancelledLogin({ error: 'access_denied', description: 'Der Nutzer hat abgebrochen' })).toBe(true)
+    expect(isCancelledLogin({ error: 'access_denied' })).toBe(true)
+    // The callback page's own fallback when Lichess sends nothing.
+    expect(isCancelledLogin({ error: 'cancelled', description: '' })).toBe(true)
+  })
+
+  it('still reads a cancel relayed by an older callback page, which sent the description as the error', () => {
+    expect(isCancelledLogin({ error: 'user cancelled authorization' })).toBe(true)
+  })
+
+  it('treats any other failure as a failure', () => {
+    expect(isCancelledLogin({ error: 'invalid_request', description: 'redirect_uri mismatch' })).toBe(false)
+    expect(isCancelledLogin({ error: 'server_error', description: '' })).toBe(false)
   })
 })
 
@@ -71,5 +93,11 @@ describe('revokeLichessToken', () => {
     await revokeLichessToken('lio_abc', fetcher)
     expect(fetcher).toHaveBeenCalledWith('https://lichess.org/api/token', { method: 'DELETE', headers: { Authorization: 'Bearer lio_abc' } })
     await expect(revokeLichessToken('lio_abc', vi.fn(async () => { throw new Error('offline') }))).resolves.toBeUndefined()
+  })
+
+  it('asks for keepalive when the revoke has to outlive the page', async () => {
+    const fetcher = vi.fn(async () => new Response(null, { status: 204 }))
+    await revokeLichessToken('lio_abc', fetcher, { keepalive: true })
+    expect(fetcher).toHaveBeenCalledWith('https://lichess.org/api/token', { method: 'DELETE', headers: { Authorization: 'Bearer lio_abc' }, keepalive: true })
   })
 })

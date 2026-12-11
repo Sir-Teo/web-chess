@@ -19,9 +19,12 @@
       var params = new URLSearchParams(location.search)
       var state = params.get('state')
       var code = params.get('code')
+      // The error code (RFC 6749 §4.1.2.1, such as access_denied when the
+      // user presses Cancel) is what the app acts on; the description is
+      // Lichess's own wording and goes along only as a detail.
       var message = code
         ? { type: 'lichess-oauth', code: code, state: state }
-        : { type: 'lichess-oauth', error: params.get('error_description') || params.get('error') || 'cancelled', state: state }
+        : { type: 'lichess-oauth', error: params.get('error') || 'cancelled', description: params.get('error_description') || '', state: state }
       var text = document.getElementById('message')
       try {
         var channel = new BroadcastChannel('webchess-lichess-oauth')

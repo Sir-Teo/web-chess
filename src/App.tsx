@@ -1020,6 +1020,10 @@ function App() {
   useEffect(() => () => {
     if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
   }, [])
+  const {
+    login: lichessLogin, oauthToken: lichessOAuthToken, start: startLichessLogin, cancel: cancelLichessLogin,
+    logOut: logOutOfLichess, forget: forgetLichessLogin,
+  } = useLichessLogin({ onToken: setOpeningAuthToken, announce })
   const [autoSaveRecovery, setAutoSaveRecovery] = useState<AutoSavedGame | null>(null)
   const [autoSaveRestoreError, setAutoSaveRestoreError] = useState<string | null>(null)
   const [autoSaveCopyState, setAutoSaveCopyState] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle')
@@ -2817,6 +2821,8 @@ function App() {
     setOpeningSource(DEFAULT_PERSISTED_SETTINGS.openingSource)
     setOpeningSpeeds(DEFAULT_PERSISTED_SETTINGS.openingSpeeds)
     setOpeningRatingPreset(DEFAULT_PERSISTED_SETTINGS.openingRatingPreset)
+    // A login's token is revoked as well as cleared, not left live on Lichess.
+    forgetLichessLogin()
     setOpeningAuthToken('')
     setReviewBookError(null)
     setReviewBookTerminalPly(null)
@@ -2844,7 +2850,7 @@ function App() {
     setLastLabRun(null)
     setPendingPromotion(null)
     clearBatchReview()
-  }, [cancelLabConsolePublication, clearBatchReview])
+  }, [cancelLabConsolePublication, clearBatchReview, forgetLichessLogin])
 
   const applyPreset = useCallback((presetId: AnalyzePresetId) => {
     setActivePreset(presetId)
@@ -3204,8 +3210,6 @@ function App() {
     }
   }, [engineLabOutputLines])
 
-  const { login: lichessLogin, oauthToken: lichessOAuthToken, start: startLichessLogin, cancel: cancelLichessLogin, logOut: logOutOfLichess } =
-    useLichessLogin({ onToken: setOpeningAuthToken, announce })
 
 
   const copyDiagnostics = useCallback(async () => {

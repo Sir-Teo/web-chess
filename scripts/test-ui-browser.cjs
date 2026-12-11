@@ -5357,6 +5357,12 @@ async function checkImportAndReviewIsOnePress(browser) {
  * verifier sent to the token endpoint must hash to the challenge the consent
  * page was given, the explorer must be asked with the new token, and Log out
  * must revoke it and leave no token behind.
+ *
+ * Lichess's token lasts a year, so every way the page lets go of one revokes
+ * it: Log out, Reset saved workspace, and leaving the page, whose revoke has
+ * to reach Lichess while the page unloads. Cancel on the consent page comes
+ * back as `error=access_denied` with Lichess's own description beside it,
+ * and must read as cancelled, not as a failure.
  */
 async function checkLichessLogin(browser) {
   const { createHash } = require('node:crypto')
@@ -5365,14 +5371,30 @@ async function checkLichessLogin(browser) {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   let authorize = null
+  let consentAnswer = 'code'
   await context.route('https://lichess.org/oauth?**', route => {
     authorize = new URL(route.request().url())
     const back = new URL(authorize.searchParams.get('redirect_uri'))
-    back.searchParams.set('code', 'fixture-code')
+    if (consentAnswer === 'cancel') {
+      back.searchParams.set('error', 'access_denied')
+      back.searchParams.set('error_description', 'user cancelled authorization')
+    } else {
+      back.searchParams.set('code', 'fixture-code')
+    }
     back.searchParams.set('state', authorize.searchParams.get('state'))
     return route.fulfill({ contentType: 'text/html', body: `<!doctype html><script>location.replace(${JSON.stringify(back.toString())})</script>` })
   })
+  // Revokes reach the network, so one sent as the page unloads is seen here.
+  const revoked = []
+  await context.route('https://lichess.org/api/token', route => {
+    const request = route.request()
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, DELETE', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' }
+    if (request.method() === 'DELETE') revoked.push(request.headers().authorization)
+    return route.fulfill({ status: 204, headers: cors })
+  })
   try {
+    // Kept before the fake engine's fetch, which answers all of lichess.org.
+    await page.addInitScript(() => { window.__networkFetch = window.fetch.bind(window) })
     await page.addInitScript(fakeEngineScript())
     await page.addInitScript(() => {
       window.__oauthLog = []
@@ -5381,9 +5403,9 @@ async function checkLichessLogin(browser) {
         const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href)
         const headers = new Headers(init.headers || {})
         if (url.hostname === 'lichess.org' && url.pathname === '/api/token') {
-          window.__oauthLog.push({ method: init.method, body: String(init.body || ''), auth: headers.get('Authorization') })
+          window.__oauthLog.push({ method: init.method, body: String(init.body || ''), auth: headers.get('Authorization'), keepalive: Boolean(init.keepalive) })
           return init.method === 'DELETE'
-            ? new Response(null, { status: 204 })
+            ? window.__networkFetch(input, init)
             : new Response(JSON.stringify({ token_type: 'Bearer', access_token: 'lio_fixture', expires_in: 31536000 }), { headers: { 'Content-Type': 'application/json' } })
         }
         if (url.hostname === 'explorer.lichess.org') {
@@ -5399,16 +5421,28 @@ async function checkLichessLogin(browser) {
         workspaceMode: 'analysis', analysisExperience: 'pro', analysisTab: 'analyze', engineProfile: 'lite-single-local', openingSource: 'lichess',
       }))
     })
-    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-    const startFresh = page.getByRole('button', { name: /start fresh/i })
-    if (await startFresh.count()) await startFresh.first().click()
     const card = page.locator('.opening-intel-card')
-    const [popup] = await Promise.all([
-      context.waitForEvent('page'),
-      card.getByRole('button', { name: 'Log in with Lichess', exact: true }).click(),
-    ])
+    const open = async () => {
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const startFresh = page.getByRole('button', { name: /start fresh/i })
+      if (await startFresh.count()) await startFresh.first().click()
+    }
+    const logIn = async () => {
+      const [popup] = await Promise.all([
+        context.waitForEvent('page'),
+        card.getByRole('button', { name: 'Log in with Lichess', exact: true }).click(),
+      ])
+      await popup.waitForEvent('close', { timeout: 5000 }).catch(() => {})
+    }
+    const waitForRevokes = async (count, why) => {
+      const deadline = Date.now() + 10000
+      while (revoked.length < count && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
+      assert(revoked.length === count && revoked.every(auth => auth === 'Bearer lio_fixture'),
+        `${why} did not revoke the login's token on Lichess: ${JSON.stringify(revoked)}`)
+    }
+    await open()
+    await logIn()
     await card.getByTestId('lichess-login-status').waitFor({ timeout: 15000 })
-    await popup.waitForEvent('close', { timeout: 5000 }).catch(() => {})
     assert(authorize, 'the popup never reached the Lichess consent page')
     const params = Object.fromEntries(authorize.searchParams)
     assert(params.response_type === 'code' && params.code_challenge_method === 'S256' && params.client_id && !params.scope
@@ -5426,10 +5460,34 @@ async function checkLichessLogin(browser) {
 
     await card.getByRole('button', { name: 'Log out', exact: true }).click()
     await page.waitForFunction(() => window.__oauthLog.some(entry => entry.method === 'DELETE' && entry.auth === 'Bearer lio_fixture'))
+    await waitForRevokes(1, 'Log out')
     assert(await card.getByLabel('Lichess API token', { exact: true }).inputValue() === '', 'Log out left the token in place')
     assert(await card.getByRole('button', { name: 'Log in with Lichess', exact: true }).count() === 1, 'Log out did not offer the login again')
+
+    // Cancel on Lichess's consent page reads as cancelled.
+    consentAnswer = 'cancel'
+    await logIn()
+    await card.getByRole('alert').filter({ hasText: 'Lichess login cancelled.' }).waitFor({ timeout: 10000 })
+    assert(await card.getByRole('button', { name: 'Log in with Lichess', exact: true }).count() === 1, 'a cancelled login did not offer the login again')
+    consentAnswer = 'code'
+
+    // Reset saved workspace clears the token field, and revokes a login's token.
+    await logIn()
+    await card.getByTestId('lichess-login-status').waitFor({ timeout: 15000 })
+    await page.getByRole('button', { name: /Open settings/ }).click()
+    await page.locator('.settings-body').waitFor({ timeout: 10000 })
+    await page.locator('.advanced-settings summary:has-text("Advanced engine options")').click()
+    await page.getByRole('button', { name: 'Reset saved workspace', exact: true }).click()
+    await waitForRevokes(2, 'Reset saved workspace')
+
+    // Leaving the page revokes it too, on the way out.
+    await open()
+    await logIn()
+    await card.getByTestId('lichess-login-status').waitFor({ timeout: 15000 })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitForRevokes(3, 'Leaving the page')
     assert(errors.length === 0, `Lichess login errors: ${errors.join('; ')}`)
-    console.log('  lichess login: scopeless PKCE popup, verifier matches the challenge, explorer asked with the token, nothing stored, Log out revokes')
+    console.log('  lichess login: scopeless PKCE popup, verifier matches the challenge, explorer asked with the token, nothing stored; Cancel reads as cancelled; Log out, Reset saved workspace and leaving the page each revoke it')
   } finally {
     await context.close()
   }

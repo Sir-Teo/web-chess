@@ -23,7 +23,7 @@ export const LICHESS_CLIENT_ID = 'web-chess'
 
 export type OAuthCallbackMessage =
   | { type: 'lichess-oauth'; code: string; state: string }
-  | { type: 'lichess-oauth'; error: string; state: string | null }
+  | { type: 'lichess-oauth'; error: string; description: string; state: string | null }
 
 function base64Url(bytes: Uint8Array): string {
   let binary = ''
@@ -68,8 +68,23 @@ export function readCallbackMessage(data: unknown): OAuthCallbackMessage | null 
   if (message.type !== 'lichess-oauth') return null
   const state = typeof message.state === 'string' ? message.state : null
   if (typeof message.code === 'string' && message.code && state) return { type: 'lichess-oauth', code: message.code, state }
-  if (typeof message.error === 'string') return { type: 'lichess-oauth', error: message.error, state }
+  if (typeof message.error === 'string') {
+    const description = typeof message.description === 'string' ? message.description : ''
+    return { type: 'lichess-oauth', error: message.error, description, state }
+  }
   return null
+}
+
+/**
+ * Whether a login that came back without a code was the user's own choice.
+ * Cancel on Lichess's consent page answers `access_denied`; a callback page
+ * from before the code and description were sent apart relayed only the
+ * description, which says "cancelled", and the page itself falls back to
+ * "cancelled" when Lichess sends nothing.
+ */
+export function isCancelledLogin(message: { error: string; description?: string }): boolean {
+  if (message.error === 'access_denied') return true
+  return /\bcancel/i.test(message.error) || /\bcancel/i.test(message.description ?? '')
 }
 
 export class LichessLoginError extends Error {}
@@ -108,10 +123,22 @@ export async function exchangeLichessCode(
   return token
 }
 
-/** Ask Lichess to forget a token this page obtained. Best effort: forgetting it here is what matters. */
-export async function revokeLichessToken(token: string, fetcher: typeof fetch = fetch): Promise<void> {
+/**
+ * Ask Lichess to forget a token this page obtained. Best effort: forgetting
+ * it here is what matters. `keepalive` lets the request outlive the page, for
+ * the revoke sent as the page is left.
+ */
+export async function revokeLichessToken(
+  token: string,
+  fetcher: typeof fetch = fetch,
+  options: { keepalive?: boolean } = {},
+): Promise<void> {
   try {
-    await fetcher(`${LICHESS_HOST}/api/token`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
+    await fetcher(`${LICHESS_HOST}/api/token`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+      ...(options.keepalive ? { keepalive: true } : {}),
+    })
   } catch {
     // Offline or blocked: the token is dropped from memory either way.
   }
