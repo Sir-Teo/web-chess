@@ -2,7 +2,8 @@
 
 *Proposed 2026-12-06 at `528a2c5`. Builds on the
 [2026-12-05 competitor review](competitor-and-ux-review-2026-12-05.md); this
-document covers only what changed since then and what to do next.*
+document covers only what changed since then and what to do next. Where each
+item stands: [Status on 2026-12-11](#status-on-2026-12-11).*
 
 ## Summary
 
@@ -162,3 +163,66 @@ with no account and nothing leaving the device except the game download.
 - A username import goes from 20 games to a populated "Due today" queue with no account.
 - Entry chunk ≤ 120 KB gzip; `App.tsx` < 8,000 lines; the browser suite takes under 10 minutes.
 - axe finds 0 violations on every main screen and dialog, on desktop and phone.
+
+## Status on 2026-12-11
+
+All of this is on the branch `claude/brave-sagan-30jb5c`. None of it is on
+`main` or live yet. Figures were measured on a 4-vCPU container unless
+marked otherwise.
+
+**Part 1, bugs and operations.** B1–B14 are fixed, each with a test. O3
+(deploys gated on `npm run verify`) and O4 (a live-site check after each
+deploy and daily) are done. Two items need the owner:
+
+- **O1:** merge and deploy.
+- **O2:** turn on Enforce HTTPS.
+
+Until then the live site is still the October build. On 2026-12-11 its
+engine files, `build-files.json` and the Lichess callback still answered
+404, which is what the live-site check reports.
+
+**Part 2, a review you can trust.** R1–R5 are done. R1 is not quite what
+was planned:
+
+- **Fixed regime, not a node budget.** Every review search runs on one
+  thread, with a 16 MB table cleared before each position, to the review
+  depth or for 10 seconds. A game then gets byte-identical readings on 1, 2
+  or 4 engines and on either build.
+  `tests/engine/reviewReproducible.test.ts` checks this on the shipped
+  builds as part of `npm test`.
+- **Not done:** the two-pass recheck, and the benchmark on 4-, 8- and
+  16-core machines and a real phone.
+- **What can still differ** is listed in `docs/grading.md`. The main case
+  is a device slow enough to reach the 10-second limit.
+
+**Part 3, your games on your device.** F1–F5 are done; the stretch items
+are not. To measure F1's responsiveness, the board was flipped every 150 ms
+while 20 pasted games were reviewed (Chromium, 1280 px). Each INP figure is
+a 98th percentile:
+
+| CPU | INP with no review | INP during review | p75 during | Worst during | 20 games took |
+|---|---|---|---|---|---|
+| Unthrottled | 32 ms | 40 ms | 24 ms | 64 ms | 291 s |
+| 4× throttled | 128 ms | 184 ms | 88 ms | 432 ms | 330 s |
+
+Both runs are under the 200 ms target. The throttled run is close to it,
+and throttling only emulates a slow device; it is not a real phone.
+
+**Part 4, foundation.**
+
+| # | State |
+|---|---|
+| A1 | Three steps: the Review tab, Engine Lab and the graphs load on demand; then the startup code goes into one chunk; then the Analyze tab and the Settings controls load on demand. From before A1 to now, with F1–F5 added in between: app JS at startup 141.6 → **126.4 KB** gzip; critical path 259.7 → 243.5 KB; `App.tsx` 10,685 → **9,922** lines. **Not met:** the 120 KB and 8,000-line targets. What remains in `App.tsx` is mostly logic, not markup, so the next step is the review store rather than more lazy components. |
+| A2 | Done: every check runs and every failure is reported; CI runs 4 shards; the real-engine smoke runs in Chromium and WebKit. Regression tests cover B1, B2, B3 and B6. axe runs on the main screens and dialogs at desktop and phone sizes, and finds nothing. **Not done:** Playwright Test, a fixed font in CI, and the 10-minute target. Here, the 287 checks in two shards take 22–27 minutes per shard on a shared 4-vCPU container. The four CI shards have not run on this branch yet, since that needs a pull request or a dispatch. |
+| A3 | Done: Vite 8, Vitest 5, ESLint 10, React 19.2.9, react-chessboard 5.12.4. **Waiting:** TypeScript 7, since typescript-eslint 8.75 accepts TypeScript below 6.1 only; React 19.3, which adds 8.7 KB gzip to the critical path for features the app does not use. **Not done:** Playwright 1.66, which needs its own browser build. |
+
+Against the milestone's own checklist:
+
+| Done when | Now |
+|---|---|
+| Live over HTTPS; deploys gated; `main` green for two weeks | Deploys are gated. The rest waits on O1 and O2; the two weeks start then. |
+| Identical grades with any worker count and either build, in CI | Yes, in `npm test` |
+| Every screen and dialog works offline after one visit, in CI | Yes, for every part that loads on demand. The worker stores every file of the build after one visit. The offline checks then open each such dialog, the Settings controls and the three Analysis tabs offline, on a host with the isolation headers and on one without. |
+| A username import reaches a populated "Due today" queue with no account | Yes: the background-review check imports by username with the archive mocked, and the reader's costly moves reach the deck |
+| Entry ≤ 120 KB gzip; `App.tsx` < 8,000 lines; suite < 10 minutes | Not yet: 126.4 KB, 9,922 lines, and the suite time in A2 above |
+| axe finds 0 violations on every main screen and dialog, desktop and phone | Yes, for the screens the check visits: Play, six dialogs, the palette, Settings, the three Analysis tabs and a finished review |

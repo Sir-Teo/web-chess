@@ -56,7 +56,7 @@ on two changed the reading of 56 of its 117 positions, enough to move grades.
 Clearing the table costs nothing measurable, because a position's own search
 fills it far faster than its neighbours' leftovers help.
 
-Two things can still make a review differ:
+Three things can still make a review differ:
 
 - A reading reused from an earlier review at a greater depth. A review reuses
   a reading only if a review made it, the same way; **Fresh review** searches
