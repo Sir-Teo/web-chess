@@ -30,6 +30,11 @@ Live at <https://teozeng.dev/web-chess/>.
   Coach view adds Brilliant, Great and Miss; Pro view shows the depths, nodes
   and network each review reached.
 - Saved reviews you can reopen, compare and export.
+- Your recent games, reviewed in the background: give a Lichess or Chess.com
+  username (or paste a PGN database) and up to 50 games are reviewed one
+  after another while you play, saved as reviews, with your costly moves
+  added to the mistake deck. The list carries on after the tab is closed and
+  opened again, and only one tab works on it at a time.
 
 **Practice**
 - Drill a line from memory, and replay your own critical moments. Any move

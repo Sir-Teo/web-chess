@@ -26,6 +26,10 @@ const os = require('node:os')
 const PORT = Number(process.env.UI_TEST_PORT || 4319)
 // The self-hosted Stockfish build; profiles.ts derives every engine path from it.
 const STOCKFISH_VERSION = require('../src/engine/localStockfishBuild.json').version
+/** How many saved reviews the store holds, read from the app so the capacity checks follow it. */
+const SAVED_REVIEWS_CAPACITY = Number(fs.readFileSync(path.join(__dirname, '../src/engine/savedReviews.ts'), 'utf8')
+  .match(/export const MAX_SAVED_REVIEWS = (\d+)/)?.[1])
+if (!Number.isInteger(SAVED_REVIEWS_CAPACITY)) throw new Error('MAX_SAVED_REVIEWS was not found in src/engine/savedReviews.ts')
 const STOCKFISH_MAJOR = STOCKFISH_VERSION.split('.')[0]
 // A second server that sends no COOP/COEP, the way GitHub Pages does.
 const BARE_PORT = PORT + 1
@@ -3742,7 +3746,8 @@ IDBObjectStore.prototype.add = function(value, ...args) {
           assert(/cancelled|could not finish/.test(abortedNotice), `an aborted transaction reported success: ${abortedNotice}`)
           assert(JSON.stringify(await records(target)) === JSON.stringify(imported), 'aborting after insert success left a partial backup in storage')
           await targetContext.unroute(workerRoute)
-          const almostFull = [...imported, ...Array.from({ length: 46 }, (_, i) => ({ ...original, id: 'capacity-' + i }))]
+          // One slot left.
+          const almostFull = [...imported, ...Array.from({ length: SAVED_REVIEWS_CAPACITY - 1 - imported.length }, (_, i) => ({ ...original, id: 'capacity-' + i }))]
           await replaceRecords(target, almostFull)
           const beforeCapacity = JSON.stringify(await records(target))
           await upload(target, { ...backup, reviews: [{ ...original, id: 'new-a', title: 'New A' }, { ...original, id: 'new-b', title: 'New B' }] })
@@ -3759,7 +3764,7 @@ IDBObjectStore.prototype.add = function(value, ...args) {
           const notices = await Promise.all([target, other].map(tab => tab.locator('.saved-review-notice').innerText()))
           assert(notices.filter(text => text.startsWith('Imported 1 review')).length === 1 && notices.filter(text => text.includes('only 0 remain')).length === 1,
             `two-tab imports did not serialize capacity: ${JSON.stringify(notices)}`)
-          assert((await records(target)).length === 50, 'two-tab import overfilled or evicted a review')
+          assert((await records(target)).length === SAVED_REVIEWS_CAPACITY, 'two-tab import overfilled or evicted a review')
         } else {
           await target.waitForFunction(() => Boolean(navigator.serviceWorker?.controller))
           if (BROWSER_NAME === 'webkit') {
@@ -3862,15 +3867,15 @@ async function checkSavedReviewStorage(browser) {
     await page.getByText('This saved review is missing or unreadable.', { exact: false }).waitFor()
     assert(await page.getByTestId('review-engine-source').innerText() === originalSource, 'corrupt saved data replaced the open report')
     // Prepare one free slot. The two pages save through the actual UI writer.
-    await page.evaluate(() => new Promise(resolve => {
+    await page.evaluate(capacity => new Promise(resolve => {
       const request = indexedDB.open('web-chess-reviews', 1)
       request.onsuccess = () => {
         const db = request.result, tx = db.transaction('runs', 'readwrite'), store = tx.objectStore('runs')
         store.put(window.__originalSavedReview)
-        for (let i = 0; i < 48; i++) store.add({ ...window.__originalSavedReview, id: 'capacity-' + i })
+        for (let i = 0; i < capacity - 2; i++) store.add({ ...window.__originalSavedReview, id: 'capacity-' + i })
         tx.oncomplete = () => { db.close(); resolve() }
       }
-    }))
+    }), SAVED_REVIEWS_CAPACITY)
     await page.getByRole('button', { name: 'Use saved review', exact: true }).click()
     await page.getByText('Saved review opened.', { exact: false }).waitFor()
     const other = await context.newPage()
@@ -3897,7 +3902,7 @@ async function checkSavedReviewStorage(browser) {
         tx.oncomplete = () => db.close()
       }
     }))
-    assert(count === 50, `two-tab save evicted or overfilled the store: ${count}`)
+    assert(count === SAVED_REVIEWS_CAPACITY, `two-tab save evicted or overfilled the store: ${count}`)
     console.log('  saved review storage: quota failure is explicit and retryable; corrupt readings preserve the board; two tabs fill one free slot without eviction')
   } finally { await context.close() }
 }
@@ -11550,10 +11555,10 @@ async function checkADatabaseIsAddedOnce(browser) {
     const area = page.locator('.dialog-panel textarea').first()
     await area.waitFor({ timeout: 10000 })
     await area.fill(file)
-    await page.locator('.dialog-database-offer button').waitFor({ timeout: 15000 })
+    await page.locator('.dialog-database-offer .btn-start').waitFor({ timeout: 15000 })
 
     const pressed = await page.evaluate(() => {
-      const button = document.querySelector('.dialog-database-offer button')
+      const button = document.querySelector('.dialog-database-offer .btn-start')
       if (!button || button.disabled) return false
       button.click(); button.click(); button.click()
       return true
@@ -13963,7 +13968,7 @@ async function checkAnArchiveFetchBringsBackTheGames(browser) {
         const hint = panel?.querySelector('.pgn-database-hint')
         return {
           error: (panel?.querySelector('.dialog-error')?.textContent || '').trim(),
-          offer: (panel?.querySelector('.dialog-database-offer button')?.textContent || '').replace(/\s+/g, ' ').trim(),
+          offer: (panel?.querySelector('.dialog-database-offer .btn-start')?.textContent || '').replace(/\s+/g, ' ').trim(),
           events: (area.match(/\[Event "[^"]*"\]/g) || []).map(tag => tag.slice(8, -2)),
           mentionsCount: /\b\d+ games\b/.test(text),
           invalid: input?.getAttribute('aria-invalid'),
@@ -14417,6 +14422,238 @@ async function checkTheMistakeDeck(browser) {
       await library.getByRole('status').filter({ hasText: 'Exported your mistake deck of 1 card.' }).waitFor()
       assert(errors.length === 0, `mistake deck (phone) errors: ${errors.join('; ')}`)
       console.log('  mistake deck (390px): a known name added without asking; the Start card offered "2 due today"; the card fit; a removed card stayed removed through another review; the backup carried the deck')
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
+ * Reviewing your games in the background (F1).
+ *
+ * Desktop: a Lichess username fetches three games (the request is stood in
+ * for); two are reviewed one after the other and saved, the third is too
+ * short; the reader's own costly moves go to the deck; a finished game opens
+ * on the board from its saved review without asking about the deck again; a
+ * second fetch skips what was already reviewed; and a list left by a closed
+ * tab carries on after a reload with nobody pressing anything.
+ *
+ * Phone: a paused list shows on the Start card and resumes from the dialog,
+ * which fits the screen; a review that is gone says so; and pasted games ask
+ * once which player is the reader, then remember the name.
+ */
+async function checkBackgroundReview(browser) {
+  const readings = operaGameReadings()
+  const me = 'DukeKarl'
+  const tagged = (white, black, site, date, result, moves) =>
+    `[Event "Rated blitz game"]\n[Site "https://lichess.org/${site}"]\n[Date "${date}"]\n[White "${white}"]\n[Black "${black}"]\n[Result "${result}"]\n\n${moves}`
+  const opera = tagged('Morphy', me, 'opera001', '2026.12.03', '1-0', OPERA_GAME)
+  const scholar = tagged(me, 'Rival', 'mate0002', '2026.12.02', '1-0', '1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0')
+  const stub = tagged(me, 'Quitter', 'stub0003', '2026.12.01', '*', '1. e4 *')
+  const archive = [opera, scholar, stub].join('\n\n')
+  const settings = extra => ({ workspaceMode: 'analysis', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1, ...extra })
+  const PENDING = 'webchess:bulk-review:pending:v1'
+  /** A store's records, or [] before the app has made the database: opening one here would make it without its stores. */
+  const readStore = (page, db, store) => page.evaluate(async ({ db, store }) => {
+    if (!(await indexedDB.databases()).some(found => found.name === db)) return []
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(db)
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        if (![...open.result.objectStoreNames].includes(store)) { open.result.close(); resolve([]); return }
+        const tx = open.result.transaction(store, 'readonly')
+        const all = tx.objectStore(store).getAll()
+        tx.oncomplete = () => { open.result.close(); resolve(all.result) }
+      }
+    })
+  }, { db, store })
+  const readQueue = async page => (await readStore(page, 'web-chess-bulk-review', 'queue'))[0] ?? null
+  const writeQueue = (page, queue) => page.evaluate(({ queue, key }) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('web-chess-bulk-review', 1)
+    open.onupgradeneeded = () => { open.result.createObjectStore('queue') }
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const tx = open.result.transaction('queue', 'readwrite')
+      tx.objectStore('queue').put(queue, 'current')
+      tx.oncomplete = () => { open.result.close(); localStorage.setItem(key, '1'); resolve() }
+      tx.onerror = () => reject(tx.error)
+    }
+  }), { queue, key: PENDING })
+  const until = async (what, test, timeout = 90000) => {
+    const end = Date.now() + timeout
+    for (;;) {
+      if (await test()) return
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`)
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+  }
+  const rowsOf = dialog => dialog.locator('.bulk-game').evaluateAll(items => items.map(item =>
+    `${item.querySelector('.bulk-game-title').textContent} | ${item.querySelector('.bulk-game-state').textContent}`))
+  const standIn = async (page, extra) => {
+    await page.addInitScript(fakeEngineScript('practice-ownership'))
+    await page.addInitScript(({ readings, settings, archive }) => {
+      window.__practiceReadings = readings
+      window.__archiveRequests = []
+      const prior = window.fetch
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href)
+        if (url.hostname === 'lichess.org' && url.pathname.startsWith('/api/games/user/')) {
+          window.__archiveRequests.push(url.pathname + url.search)
+          return Promise.resolve(new Response(archive, { headers: { 'Content-Type': 'application/x-chess-pgn' } }))
+        }
+        return prior(input, init)
+      }
+      if (sessionStorage.getItem('bulk-seeded')) return
+      sessionStorage.setItem('bulk-seeded', '1')
+      localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify(settings))
+    }, { readings, settings: settings(extra), archive })
+  }
+
+  // ── Desktop: fetch, review, open, skip, and carry on after a reload ──
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await standIn(page, {})
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const openFromPalette = async () => {
+        await page.getByTestId('command-palette-btn').click()
+        await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Review your recent games')
+        await page.locator('[data-command-id="review-my-games"] button').click()
+      }
+      await openFromPalette()
+      const dialog = page.getByRole('dialog', { name: 'Review your games' })
+      await dialog.getByRole('button', { name: 'Lichess', exact: true }).click()
+      await dialog.getByLabel('Your Lichess username').fill(me)
+      await dialog.getByLabel('Games', { exact: true }).fill('3')
+      await dialog.getByRole('button', { name: 'Fetch and review', exact: true }).click()
+      await dialog.locator('.bulk-message').filter({ hasText: '2 games to review.' }).waitFor({ timeout: 15000 })
+      await dialog.locator('.bulk-state').filter({ hasText: 'Reviewed 2 games.' }).waitFor({ timeout: 90000 })
+      const requests = await page.evaluate(() => window.__archiveRequests)
+      assert(requests.length === 1 && requests[0].startsWith(`/api/games/user/${me}?max=3`), `the archive was asked for ${JSON.stringify(requests)}`)
+      const rows = await rowsOf(dialog)
+      assert(rows[0] === `Morphy vs ${me} · 2026.12.03 | Reviewed · 2 costly moves` && rows[1].startsWith(`${me} vs Rival · 2026.12.02 | Reviewed`)
+        && rows[2] === `${me} vs Quitter · 2026.12.01 | Too short to review` && rows.length === 3, `the list reads ${JSON.stringify(rows)}`)
+
+      const runs = await readStore(page, 'web-chess-reviews', 'runs')
+      assert(runs.length === 2 && runs.every(run => run.complete && run.evaluated === run.total)
+        && runs.map(run => run.title).sort().join(',') === `${me} – Rival,Morphy – ${me}`, `saved reviews hold ${JSON.stringify(runs.map(run => [run.title, run.complete]))}`)
+      const cards = await readStore(page, 'web-chess-deck', 'cards')
+      const opera = cards.filter(card => card.title.startsWith(`Morphy vs ${me}`)).map(card => `${card.moveLabel} ${card.label}`).sort()
+      assert(JSON.stringify(opera) === JSON.stringify(['10... cxb5 blunder', '12... Rd8 mistake']) && cards.every(card => card.games.length === 1),
+        `the deck holds ${JSON.stringify(cards.map(card => [card.title, card.moveLabel]))}`)
+      let queue = await readQueue(page)
+      assert(queue && queue.items.map(item => item.state).join() === 'done,done,skipped' && queue.items.every(item => item.pgn === ''),
+        `the stored list is ${JSON.stringify(queue?.items.map(item => [item.state, item.pgn.length]))}`)
+      assert(await page.evaluate(key => localStorage.getItem(key), PENDING) === null, 'a finished list still says it has games waiting')
+      await page.waitForFunction(name => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}').playerNames?.includes(name), me)
+
+      // A finished game opens on the board from its saved review, and the deck is not asked about again.
+      await dialog.getByRole('button', { name: `Open the review of Morphy vs ${me} · 2026.12.03`, exact: true }).click()
+      await dialog.waitFor({ state: 'detached' })
+      await page.getByTestId('key-moments').filter({ hasText: 'cxb5' }).waitFor({ timeout: 15000 })
+      assert(await page.locator('.deck-review-note').count() === 0, 'opening a saved review offered the deck again')
+
+      // The same games again: nothing new to review.
+      await openFromPalette()
+      await dialog.getByRole('button', { name: 'Review more games', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Fetch and review', exact: true }).click()
+      await dialog.locator('.bulk-message').filter({ hasText: 'Nothing new to review. 2 games were already reviewed.' }).waitFor({ timeout: 15000 })
+      await dialog.locator('.bulk-state').filter({ hasText: 'Nothing in this list needed reviewing.' }).waitFor()
+      assert((await readStore(page, 'web-chess-reviews', 'runs')).length === 2, 'a game already reviewed was reviewed again')
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+
+      // A list a closed tab left behind carries on after a reload, untouched.
+      const depth = queue.depth
+      await writeQueue(page, {
+        version: 1, id: 'left-behind', source: 'lichess', username: me, depth, createdAt: Date.now(), paused: false,
+        items: [
+          { id: 'done-before', pgn: '', title: 'An earlier game', sides: ['w'], state: 'done', reviewId: 'gone-1', found: 0, added: 0 },
+          { id: 'waiting-1', pgn: tagged(me, 'Second', 'queen004', '2026.11.30', '*', '1. d4 d5 2. c4 e6 3. Nc3 Nf6 *'), title: `${me} vs Second · 2026.11.30`, sides: ['w'], state: 'waiting' },
+        ],
+      })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until('the list left behind to finish', async () => (await readQueue(page))?.items?.[1]?.state === 'done')
+      queue = await readQueue(page)
+      assert(queue.items[1].reviewId && (await readStore(page, 'web-chess-reviews', 'runs')).length === 3, 'the resumed game was not saved')
+      await until('the pending mark to clear', async () => await page.evaluate(key => localStorage.getItem(key), PENDING) === null, 5000)
+      assert(errors.length === 0, `background review errors: ${errors.join('; ')}`)
+      console.log('  background review (1280px): a username fetched 3 games; 2 reviewed and saved in turn, 1 too short; the reader\'s 2 costly moves went to the deck; a finished game opened from its saved review; a second fetch skipped both; a list left by a closed tab finished after a reload untouched')
+    } finally {
+      await context.close()
+    }
+  }
+
+  // ── Phone: a paused list on the Start card, a missing review, and pasted games ──
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', hasTouch: true, isMobile: true })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await standIn(page, { workspaceMode: 'play' })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByTestId('start-card').waitFor({ timeout: 20000 })
+      const fresh = (await page.getByTestId('bulk-review').innerText()).replace(/\s+/g, ' ').trim()
+      assert(fresh === 'Review your recent games From Lichess or Chess.com, in the background', `the Start card offers "${fresh}"`)
+      await writeQueue(page, {
+        version: 1, id: 'paused', source: 'lichess', username: me, depth: 12, createdAt: Date.now(), paused: true,
+        items: [
+          { id: 'gone', pgn: '', title: 'A game reviewed before', sides: ['b'], state: 'done', reviewId: 'gone-2', found: 0, added: 0 },
+          { id: 'opera', pgn: opera, title: `Morphy vs ${me} · 2026.12.03`, sides: ['b'], state: 'waiting' },
+        ],
+      })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      const row = page.getByTestId('bulk-review')
+      await row.filter({ hasText: '1 of 2 reviewed · paused' }).waitFor({ timeout: 15000 })
+      assert((await row.innerText()).replace(/\s+/g, ' ').trim() === 'Reviewing your games 1 of 2 reviewed · paused', `the Start card says "${await row.innerText()}"`)
+      await row.click()
+      const dialog = page.getByRole('dialog', { name: 'Review your games' })
+      await dialog.locator('.bulk-state').filter({ hasText: 'Paused.' }).waitFor()
+      const fit = await page.evaluate(() => {
+        const panel = document.querySelector('.bulk-dialog').getBoundingClientRect()
+        const buttons = [...document.querySelectorAll('.bulk-actions button, .bulk-open')].map(button => button.getBoundingClientRect())
+        return {
+          overflow: document.documentElement.scrollWidth > innerWidth,
+          panelInside: panel.left >= 0 && panel.right <= innerWidth + 0.5,
+          buttonsTall: buttons.every(box => box.height >= 40),
+          buttonsInside: buttons.every(box => box.left >= 0 && box.right <= innerWidth + 0.5),
+        }
+      })
+      assert(!fit.overflow && fit.panelInside && fit.buttonsTall && fit.buttonsInside, `the list does not fit a phone: ${JSON.stringify(fit)}`)
+
+      // A saved review that has since been deleted says so, and the list stays open.
+      await dialog.getByRole('button', { name: 'Open the review of A game reviewed before', exact: true }).click()
+      await dialog.getByRole('alert').filter({ hasText: 'This saved review is missing or unreadable.' }).waitFor()
+      await dialog.getByRole('button', { name: 'Resume', exact: true }).click()
+      await dialog.locator('.bulk-state').filter({ hasText: 'Reviewed 2 games. 2 new cards in your mistake deck.' }).waitFor({ timeout: 90000 })
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'bulk-review', null, { timeout: 3000 })
+        .catch(async () => assert(false, `closing the list did not return focus to the Start card, but to ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`))
+      await row.filter({ hasText: 'Review your recent games' }).waitFor()
+
+      // Pasted games ask once which player is the reader, and remember the answer.
+      await page.getByTestId('start-card').getByRole('button', { name: 'Analyze a game' }).click()
+      const pasted = [
+        '[White "Ann"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 *',
+        '[White "Bob"]\n[Black "Carol"]\n[Result "*"]\n\n1. c4 e5 2. Nc3 Nf6 3. g3 d5 *',
+      ].join('\n\n')
+      await page.locator('.pgn-dialog textarea').fill(pasted)
+      await page.getByRole('button', { name: 'Review all 2 games', exact: true }).click()
+      await dialog.getByRole('group', { name: 'Which player is you?' }).waitFor()
+      const choices = await dialog.locator('.bulk-player').evaluateAll(labels => labels.map(label => label.textContent.replace(/\s+/g, ' ').trim()))
+      assert(JSON.stringify(choices) === JSON.stringify(['Bob2 games', 'Ann1 game', 'Carol1 game', 'None of them']), `the choices are ${JSON.stringify(choices)}`)
+      assert(await dialog.getByRole('radio', { name: /^Bob/ }).isChecked(), 'the player in most games was not offered first')
+      await dialog.getByRole('button', { name: 'Review 2 games', exact: true }).click()
+      await dialog.locator('.bulk-state').filter({ hasText: /^Reviewed 2 games\./ }).waitFor({ timeout: 90000 })
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}').playerNames?.includes('Bob'))
+      const queue = await readQueue(page)
+      assert(queue.source === 'pasted' && queue.items.every(item => item.state === 'done') && JSON.stringify(queue.items.map(item => item.sides)) === '[["b"],["w"]]',
+        `the pasted list is ${JSON.stringify(queue.items.map(item => [item.state, item.sides]))}`)
+      assert(errors.length === 0, `background review (phone) errors: ${errors.join('; ')}`)
+      console.log('  background review (390px): a paused list showed on the Start card and resumed; the dialog fit; a deleted review said so; focus came back; pasted games asked which player once and remembered Bob')
     } finally {
       await context.close()
     }
@@ -20319,10 +20556,13 @@ async function checkAFullLibraryStopsReadingTheFile(browser) {
       name: 'capacity.pgn', mimeType: 'application/x-chess-pgn', buffer: Buffer.from(database),
     })
 
-    const offer = page.locator('.dialog-database-offer button')
+    const offer = page.locator('.dialog-database-offer .btn-start')
     await offer.waitFor({ timeout: 15000 })
     const offered = (await offer.textContent()).trim()
     assert(/560/.test(offered), `the offer reads "${offered}", so the file did not split into 560 games`)
+    // The background review takes only the first games of a file this long, and says so.
+    const reviewOffer = (await page.locator('.dialog-database-offer .btn-cancel').textContent()).trim()
+    assert(reviewOffer === 'Review the first 50 games', `the review offer for 560 games reads "${reviewOffer}"`)
 
     // Every frame the browser actually gets to draw, and the label it drew. The
     // work is 3.1s on the thread that paints, so unless the press yields a frame
@@ -20330,7 +20570,7 @@ async function checkAFullLibraryStopsReadingTheFile(browser) {
     await page.evaluate(() => {
       window.__frames = []
       const tick = () => {
-        const b = document.querySelector('.dialog-database-offer button')
+        const b = document.querySelector('.dialog-database-offer .btn-start')
         if (b) window.__frames.push(b.textContent.trim())
         requestAnimationFrame(tick)
       }
@@ -20411,7 +20651,7 @@ async function checkABigFileIsDescribedNotShown(browser) {
         boxChars: document.querySelector('textarea.input-textarea')?.value.length ?? -1,
         summary: document.querySelector('.dialog-file-summary p')?.textContent?.trim() || null,
         chip: document.querySelector('.dialog-file-name')?.textContent?.trim() || null,
-        offer: document.querySelector('.dialog-database-offer button')?.textContent?.trim() || null,
+        offer: document.querySelector('.dialog-database-offer .btn-start')?.textContent?.trim() || null,
       }))
     }
 
@@ -21714,8 +21954,8 @@ async function checkTheLibrarySurvivesABackup(browser) {
     await page.locator('input[type=file].dialog-file-input').setInputFiles({
       name: 'seed.pgn', mimeType: 'application/x-chess-pgn', buffer: Buffer.from(database, 'utf8'),
     })
-    await page.locator('.dialog-database-offer button').waitFor({ timeout: 30000 })
-    await page.evaluate(() => setTimeout(() => document.querySelector('.dialog-database-offer button').click(), 0))
+    await page.locator('.dialog-database-offer .btn-start').waitFor({ timeout: 30000 })
+    await page.evaluate(() => setTimeout(() => document.querySelector('.dialog-database-offer .btn-start').click(), 0))
     await page.waitForFunction(() => /Added/.test(document.querySelector('.pgn-import-status')?.textContent || ''),
       null, { timeout: 120000 })
     await page.keyboard.press('Escape')
@@ -26408,6 +26648,7 @@ async function main() {
       'share-target': checkTheAppOpensWhatIsSharedWithIt,
       'piece-sets': checkPieceSetsAndCapturedPieces,
       'mistake-deck': checkTheMistakeDeck,
+      'background-review': checkBackgroundReview,
       'lookup-failures': checkAFailedLookupSaysSoPlainly,
       'graph-guide': checkGraphEstimateGuide,
       'board-canvas': checkBoardCanvas,
@@ -27420,6 +27661,7 @@ async function main() {
       checkTheAppOpensWhatIsSharedWithIt,
       checkPieceSetsAndCapturedPieces,
       checkTheMistakeDeck,
+      checkBackgroundReview,
       checkAFailedLookupSaysSoPlainly,
       checkTheLibrarySurvivesABackup,
       checkLibraryBackupLimits,

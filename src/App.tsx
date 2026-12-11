@@ -260,6 +260,8 @@ import type { DeckOffer } from './components/DeckReviewNote'
 import { decideDeckSides, deckGameTitle, withPlayerName, type DeckSide, type PlayedHere } from './engine/deckSides'
 import type { ReviewToAdd } from './engine/deckActions'
 import { useMistakeDeck } from './hooks/useMistakeDeck'
+import { useBulkReview } from './hooks/useBulkReview'
+import type { BulkHandover } from './components/BulkReviewDialog'
 import './App.css'
 
 const NewGameDialog = lazy(() =>
@@ -307,6 +309,9 @@ const LibraryDialog = lazy(() =>
   import('./components/LibraryDialog').then(module => ({ default: module.LibraryDialog })),
 )
 /** The mistake deck's practice: its own board, the scheduler and a judge, none of it needed until opened. */
+const BulkReviewDialog = lazy(() =>
+  import('./components/BulkReviewDialog').then(module => ({ default: module.BulkReviewDialog })),
+)
 const DeckDialog = lazy(() =>
   import('./components/DeckDialog').then(module => ({ default: module.DeckDialog })),
 )
@@ -1064,6 +1069,9 @@ function App() {
   const [settingsAreKept, setSettingsAreKept] = useState(true)
   const [showLibraryDialog, setShowLibraryDialog] = useState(false)
   const [showDeckDialog, setShowDeckDialog] = useState(false)
+  const [showBulkDialog, setShowBulkDialog] = useState(false)
+  /** Games the PGN dialog handed over to review in the background. */
+  const [bulkHandover, setBulkHandover] = useState<BulkHandover | null>(null)
   const mistakeDeck = useMistakeDeck()
   const [showCommandPalette, setShowCommandPalette] = useState(false)
   /**
@@ -1393,7 +1401,7 @@ function App() {
   const isBookPosition = useOpeningBook(engineEnabled && gameTree.root.children.length > 0)
   const canGoBack = currentPathNodes.length > 1
   const canGoForward = gameTree.current.children.length > 0
-  const appModalOpen = showNewGameDialog || showPgnDialog || showLibraryDialog || showDeckDialog || showCommandPalette
+  const appModalOpen = showNewGameDialog || showPgnDialog || showLibraryDialog || showDeckDialog || showBulkDialog || showCommandPalette
     || autoSaveRecovery !== null
   const promotionDialogOpen = pendingPromotion !== null
   const topChromeHidden = appModalOpen || promotionDialogOpen
@@ -1402,7 +1410,8 @@ function App() {
     ? 'Loading new game…'
     : showLibraryDialog
       ? 'Loading library…'
-      : showDeckDialog ? 'Loading your mistakes…' : 'Loading import tools…'
+      : showDeckDialog ? 'Loading your mistakes…'
+        : showBulkDialog ? 'Loading your games…' : 'Loading import tools…'
   const shortcutsSuspended =
     appModalOpen || settingsOpen || promotionDialogOpen
 
@@ -1742,6 +1751,17 @@ function App() {
 
   // ── Batch Review ─────────────────────────────────────
   const [isBatchReviewing, setIsBatchReviewing] = useState(false)
+  /**
+   * Reviewing a list of games in the background. It waits while the review
+   * on screen runs, so the two never compete for the device.
+   */
+  const bulkReview = useBulkReview({
+    environment: {
+      profile: activeProfile, showWdl, capabilities, threadBudget: reviewThreadBudget, maxWorkers: reviewMaxWorkers,
+    },
+    hold: isBatchReviewing,
+    addToDeck: mistakeDeck.addReview,
+  })
   /**
    * The evaluations a finished review was scored from, and the line it scored.
    *
@@ -3914,6 +3934,20 @@ function App() {
     ? deckOffer.offer
     : null
   const deckDue = mistakeDeck.summary?.due ?? 0
+  /** A name picked from pasted games in the background review is remembered as the reader's. */
+  const rememberPlayerName = useCallback((name: string) => setPlayerNames(names => withPlayerName(names, name)), [])
+  /** One line on the background list while it has games left: "7 of 20 reviewed · paused". */
+  const bulkStatus = bulkReview.status
+  const bulkActivity = useMemo(() => {
+    const items = bulkStatus?.queue?.items
+    const waiting = items?.filter(item => item.state === 'waiting').length ?? 0
+    if (!items || !waiting) return null
+    const counted = `${items.length - waiting} of ${items.length} reviewed`
+    if (bulkStatus?.elsewhere) return `${counted} · in another tab`
+    if (bulkStatus?.queue?.paused) return `${counted} · paused`
+    if (bulkStatus?.held) return `${counted} · waiting for this review`
+    return counted
+  }, [bulkStatus])
   const reviewGameButtonText = isBatchReviewing
     ? `Stop review (${batchReviewPercent}%)`
     : reviewFinished ? 'Re-run review' : 'Review Game'
@@ -5635,6 +5669,7 @@ function App() {
     setShowPgnDialog(false)
     setShowLibraryDialog(false)
     setShowDeckDialog(false)
+    setShowBulkDialog(false)
     setShowNewGameDialog(true)
   }, [rememberModalTrigger])
   const openNewGameDialog = useCallback((event?: SyntheticEvent<HTMLElement>) => {
@@ -5650,6 +5685,7 @@ function App() {
     setShowNewGameDialog(false)
     setShowLibraryDialog(false)
     setShowDeckDialog(false)
+    setShowBulkDialog(false)
     setShowPgnDialog(true)
   }, [rememberModalTrigger])
   const reloadMistakeDeck = mistakeDeck.reload
@@ -5659,6 +5695,7 @@ function App() {
     setShowNewGameDialog(false)
     setShowPgnDialog(false)
     setShowDeckDialog(false)
+    setShowBulkDialog(false)
     setShowLibraryDialog(true)
     // Read again, so a backup made now carries the deck as it is, not as it was at startup.
     reloadMistakeDeck().catch(() => {})
@@ -5670,8 +5707,26 @@ function App() {
     setShowPgnDialog(false)
     setShowLibraryDialog(false)
     setShowCommandPalette(false)
+    setShowBulkDialog(false)
     setShowDeckDialog(true)
   }, [rememberModalTrigger])
+  const openBulkDialog = useCallback((event?: SyntheticEvent<HTMLElement>) => {
+    rememberModalTrigger(event)
+    setSettingsOpen(false)
+    setShowNewGameDialog(false)
+    setShowPgnDialog(false)
+    setShowLibraryDialog(false)
+    setShowCommandPalette(false)
+    setShowDeckDialog(false)
+    setShowBulkDialog(true)
+  }, [rememberModalTrigger])
+  /** "Review all": the PGN dialog's games go to the background list, and its opener gets focus back after. */
+  const reviewManyGames = useCallback((handover: BulkHandover) => {
+    setBulkHandover(handover)
+    setShowPgnDialog(false)
+    setShowBulkDialog(true)
+  }, [])
+  const takeBulkHandover = useCallback(() => setBulkHandover(null), [])
 
   // ── A PGN dragged onto the window ────────────────────
   /**
@@ -5753,6 +5808,11 @@ function App() {
     setShowDeckDialog(false)
     restoreModalTriggerFocus()
   }, [restoreModalTriggerFocus])
+  const closeBulkDialog = useCallback(() => {
+    setShowBulkDialog(false)
+    setBulkHandover(null)
+    restoreModalTriggerFocus()
+  }, [restoreModalTriggerFocus])
 
   // ── Back closes what is open ─────────────────────────
   /**
@@ -5769,13 +5829,14 @@ function App() {
    * The auto-save prompt is deliberately not in this set. It is a question
    * asked before the reader has done anything, not a sheet they opened.
    */
-  const overlayIsOpen = showNewGameDialog || showPgnDialog || showLibraryDialog || showDeckDialog ||
+  const overlayIsOpen = showNewGameDialog || showPgnDialog || showLibraryDialog || showDeckDialog || showBulkDialog ||
     showCommandPalette || settingsOpen
   const closeEveryOverlay = useCallback(() => {
     setShowNewGameDialog(false)
     setShowPgnDialog(false)
     setShowLibraryDialog(false)
     setShowDeckDialog(false)
+    setShowBulkDialog(false)
     setShowCommandPalette(false)
     setSettingsOpen(false)
     restoreModalTriggerFocus()
@@ -5823,6 +5884,7 @@ function App() {
     setShowPgnDialog(false)
     setShowLibraryDialog(false)
     setShowDeckDialog(false)
+    setShowBulkDialog(false)
   }
 
   const abortSampleFetch = useCallback(() => {
@@ -6103,6 +6165,14 @@ function App() {
     setAnalysisTab('review')
   }, [gameTree, handlePgnImport])
 
+  /** A game the background list reviewed, opened on the board from its saved review. */
+  const openBulkReview = useCallback(async (id: string) => {
+    const { loadSavedReview } = await import('./engine/savedReviewStorage')
+    openSavedReview(await loadSavedReview(id))
+    setShowBulkDialog(false)
+    setBulkHandover(null)
+  }, [openSavedReview])
+
   const handleAnalysisPgnImport = useCallback(
     (pgnText: string, options?: { review?: boolean }) => {
       if (!options?.review) return handlePgnImport(pgnText, { analyzeAfterLoad: true })
@@ -6277,6 +6347,7 @@ function App() {
     setShowNewGameDialog(false)
     setShowLibraryDialog(false)
     setShowDeckDialog(false)
+    setShowBulkDialog(false)
     setSettingsOpen(false)
     setPgnDialogInitialTab('import')
     setPgnDialogArchiveLink(pendingArchiveLink)
@@ -6427,6 +6498,7 @@ function App() {
     setShowNewGameDialog(false)
     setShowLibraryDialog(false)
     setShowDeckDialog(false)
+    setShowBulkDialog(false)
     setSettingsOpen(false)
     setWorkspaceMode('analysis')
 
@@ -6496,6 +6568,7 @@ function App() {
       setShowNewGameDialog(false)
       setShowLibraryDialog(false)
       setShowDeckDialog(false)
+      setShowBulkDialog(false)
       setSettingsOpen(false)
       if (handleFenLoad(sharedFen, { forceAnalysis: true }).ok) {
         dismissAutoSaveRecovery()
@@ -6541,6 +6614,7 @@ function App() {
           setShowNewGameDialog(false)
           setShowLibraryDialog(false)
           setShowDeckDialog(false)
+          setShowBulkDialog(false)
           setSettingsOpen(false)
         },
         openImport: () => openPgnDialog(),
@@ -7080,6 +7154,13 @@ function App() {
       },
     },
     {
+      id: 'review-my-games',
+      label: 'Review your recent games',
+      hint: bulkActivity ?? 'Fetch your games from Lichess or Chess.com and review them in the background',
+      keywords: ['bulk', 'batch', 'all games', 'lichess', 'chess.com', 'archive', 'import', 'username', 'background'],
+      run: openBulkDialog,
+    },
+    {
       id: 'practise-mistakes',
       label: 'Practise your mistakes',
       hint: deckDue > 0 ? `${deckDue} due today` : 'Positions from your reviewed games, asked again on a schedule',
@@ -7290,7 +7371,7 @@ function App() {
     },
     { id: 'settings', label: 'Settings', keywords: ['preferences', 'engine', 'options'],
       run: () => { rememberModalTrigger(); setSettingsOpen(true) } },
-  ], [analysisExperience, atVariationFork, deckDue, openDeckDialog, autoFlipBoard, autoplay, autoplayReason, bottomPanelOpen, continuousAnalysis, copyFen, copyGameLink, copyPgn, copyPositionLink, currentReviewReport, handOverPositionImage, isBatchReviewing, shareReview, shareSheetAvailable, drill, reviewFinishedGame, reviewFromPlay, drillBlackReason, drillWhiteReason, endDrill, isMobileLayout, startDrill, topPanelOpen,
+  ], [analysisExperience, atVariationFork, bulkActivity, deckDue, openBulkDialog, openDeckDialog, autoFlipBoard, autoplay, autoplayReason, bottomPanelOpen, continuousAnalysis, copyFen, copyGameLink, copyPgn, copyPositionLink, currentReviewReport, handOverPositionImage, isBatchReviewing, shareReview, shareSheetAvailable, drill, reviewFinishedGame, reviewFromPlay, drillBlackReason, drillWhiteReason, endDrill, isMobileLayout, startDrill, topPanelOpen,
     goToReviewFault, handleAnalysisTabChange, handleWorkspaceModeChange, goFirst, goLast, moveEntryCommandReason, requestMoveEntry,
       goSiblingVariation, hintReason, isProbingThreat, isPositionStudy, mainLineNodes.length, nextReviewFaultRow, openInChessCom, openInLichess,
       previousReviewFaultRow, requestHint, openLibraryDialog, toggleAutoplay, drillRevealReason, revealDrillMove, drillReturnReason, returnToDrill, practiceRevealReason, revealPracticeMove,
@@ -9360,14 +9441,15 @@ function App() {
         </section>
 
         <LazyDialogBoundary
-          key={`${showNewGameDialog}:${showPgnDialog}:${showLibraryDialog}:${showDeckDialog}:${autoSaveRecovery !== null}`}
+          key={`${showNewGameDialog}:${showPgnDialog}:${showLibraryDialog}:${showDeckDialog}:${showBulkDialog}:${autoSaveRecovery !== null}`}
           onError={handleDialogLoadError}
         >
         <Suspense fallback={<DialogLoadingFallback label={dialogLoadingLabel}
           onClose={showNewGameDialog ? closeNewGameDialog
             : showPgnDialog ? closePgnDialog
               : showLibraryDialog ? closeLibraryDialog
-                : showDeckDialog ? closeDeckDialog : dismissAutoSaveRecovery} />}>
+                : showDeckDialog ? closeDeckDialog
+                  : showBulkDialog ? closeBulkDialog : dismissAutoSaveRecovery} />}>
           {showNewGameDialog && (
             <NewGameDialog
               key={`${newGameMode}-${sideChoice}-${aiDifficulty}-${timeControlId}`}
@@ -9397,6 +9479,7 @@ function App() {
               pgnHeaders={pgnHeaders}
               openingName={gameOpening?.name}
               onImportManyToLibrary={library.importGames}
+              onReviewMany={reviewManyGames}
               droppedFile={droppedPgnFile}
               onDroppedFileTaken={clearDroppedPgnFile}
             />
@@ -9453,6 +9536,21 @@ function App() {
               theme={boardTheme}
               pieces={pieceArt?.board}
               onChanged={mistakeDeck.changed}
+            />
+          )}
+
+          {showBulkDialog && (
+            <BulkReviewDialog
+              open
+              onClose={closeBulkDialog}
+              bulk={bulkReview}
+              depth={searchDepth}
+              playerNames={playerNames}
+              handover={bulkHandover}
+              onHandoverTaken={takeBulkHandover}
+              onRememberName={rememberPlayerName}
+              onOpenReview={openBulkReview}
+              onPractise={openDeckDialog}
             />
           )}
         </Suspense>
@@ -9651,6 +9749,10 @@ function App() {
                           </span>
                         </button>
                       )}
+                      <button type="button" className="start-card-deck" onClick={openBulkDialog} data-testid="bulk-review">
+                        <IconBarChart /> {bulkActivity ? 'Reviewing your games' : 'Review your recent games'}
+                        <span className="start-card-summary">{bulkActivity ?? 'From Lichess or Chess.com, in the background'}</span>
+                      </button>
                       <div className="inline-actions start-card-row">
                         <button type="button" onClick={openNewGameDialog} title="Choose the level, side and clock">
                           <IconSettings /> Choose settings

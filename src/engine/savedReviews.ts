@@ -10,7 +10,11 @@ import { extractLibraryMetadata, libraryPlayers } from './gameLibrary'
 import { withoutAppPlaceholder } from './pgnPlaceholders'
 import { matchesSearchTerms, toSearchTerms } from './searchTerms'
 
-export const MAX_SAVED_REVIEWS = 50
+/**
+ * Room for a background review of a few dozen games (`bulkReview.ts`) on
+ * top of the reviews saved by hand. A run is typically 20-40 KB.
+ */
+export const MAX_SAVED_REVIEWS = 200
 export const MAX_SAVED_REVIEW_BYTES = 512 * 1024
 export const MAX_SAVED_REVIEW_TITLE_LENGTH = 200
 const MAX_POSITIONS = 2049

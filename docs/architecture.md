@@ -42,6 +42,11 @@ it under budget):
   dialog (`components/DeckDialog.tsx`) brings the scheduler, ts-fsrs, with it.
   Only deciding whose moves a review hands over (`engine/deckSides.ts`) is in
   the entry.
+- The background review of your games. The entry keeps only a flag
+  (`hooks/useBulkReview.ts`): when a list is waiting, the controller
+  (`engine/bulkReviewBrowser.ts`) is fetched in idle time and carries on;
+  otherwise nothing loads until the dialog (`components/BulkReviewDialog.tsx`)
+  opens.
 - The piece sets other than the board's own (`assets/pieces/<set>/`), one
   chunk each, through `components/pieceArt.tsx`. A reader who chose one gets
   it before the first render (`main.tsx` waits up to 1.5 s for it), so the
@@ -117,6 +122,17 @@ a removed card stays removed. When to ask again is FSRS in whole days
 found after a wrong try is Hard, shown is Again, and a shown card is asked
 once more at the end of the session.
 
+The background review (`engine/bulkReview*.ts`) works through a stored list
+of games, one at a time, with the same pool, depth and grading as the Review
+tab (`engine/bulkReviewRunner.ts`); a game counts only when every position
+was read at that depth. Each finished game becomes a saved review and hands
+its costly moves to the deck; a game already saved as a review is skipped.
+The list waits while a review on screen runs, uses at most two engines, and
+pauses on its own after two games in a row fail or when saved reviews are
+full. One tab at a time works on it, through a Web Lock
+(`web-chess-bulk-review`); another tab shows its progress and takes over if
+that tab closes.
+
 ## Storage and services
 
 | What | Where | Module |
@@ -125,7 +141,8 @@ once more at the end of the session.
 | Game in progress | localStorage, one slot | `engine/autoSave.ts` |
 | Settings | localStorage | `engine/appSettings.ts` |
 | Cloud eval, tablebase, opening caches | localStorage, bounded | `engine/storageCache.ts` |
-| Saved reviews | IndexedDB | `engine/savedReviewStorage.ts` |
+| Saved reviews (up to 200) | IndexedDB | `engine/savedReviewStorage.ts` |
+| Background review list | IndexedDB, one transaction per change; a localStorage flag says one is waiting | `engine/bulkReviewStorage.ts` |
 | Mistake deck: cards, practice days, removed cards | IndexedDB, one transaction per change | `engine/deckStorage.ts` |
 
 Every reader normalizes what it gets back and never throws on bad data.

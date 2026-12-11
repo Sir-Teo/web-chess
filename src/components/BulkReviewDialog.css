@@ -1,0 +1,195 @@
+/* ── Review your games ────────────────────────────────
+   A form to fetch the games, a question when pasted games do not say which
+   player is the reader, and the list as it works through them. */
+.bulk-dialog {
+    max-width: 520px;
+}
+
+.bulk-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+}
+
+.bulk-count {
+    margin: 0;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.bulk-dialog .dialog-body {
+    padding: 0.9rem 1.4rem 0.2rem;
+}
+
+.bulk-lede,
+.bulk-message,
+.bulk-state {
+    margin: 0 0 0.8rem;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--text-primary);
+}
+
+.bulk-message {
+    color: var(--text-secondary);
+}
+
+.bulk-form .archive-source-row {
+    margin-bottom: 0.5rem;
+}
+
+.bulk-ask fieldset {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+}
+
+.bulk-ask legend {
+    padding: 0;
+    margin-bottom: 0.35rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.bulk-player {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: 44px;
+    padding: 0.3rem 0.6rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    margin-bottom: 0.35rem;
+    font-size: 0.85rem;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.bulk-player:has(input:checked) {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.bulk-player input {
+    accent-color: var(--accent);
+    margin: 0;
+}
+
+.bulk-player-games {
+    margin-left: auto;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.bulk-bar {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--bg-elevated);
+    overflow: hidden;
+    margin-bottom: 0.8rem;
+}
+
+.bulk-bar span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.3s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .bulk-bar span {
+        transition: none;
+    }
+}
+
+/* Scrolls on its own, so the actions stay in reach with fifty games listed. */
+.bulk-games {
+    list-style: none;
+    margin: 0 0 0.8rem;
+    padding: 0;
+    max-height: min(46vh, 22rem);
+    overflow-y: auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+}
+
+.bulk-game {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    column-gap: 0.6rem;
+    padding: 0.45rem 0.7rem;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.bulk-game:last-child {
+    border-bottom: 0;
+}
+
+.bulk-game-title {
+    grid-column: 1;
+    font-size: 0.82rem;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+.bulk-game-state {
+    grid-column: 1;
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+}
+
+.bulk-game-current .bulk-game-state {
+    color: var(--accent-ink);
+    font-weight: 600;
+}
+
+.bulk-game-failed .bulk-game-state {
+    color: var(--danger);
+}
+
+.bulk-open {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    /* A finger's worth, as the footer's buttons are; a two-line row is taller anyway. */
+    min-height: 40px;
+}
+
+.bulk-actions {
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.bulk-actions-spacer {
+    flex: 1 1 0;
+}
+
+.bulk-actions button {
+    min-height: 40px;
+}
+
+.bulk-clear {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    padding-inline: 0.4rem;
+}
+
+.bulk-clear:hover:not(:disabled) {
+    color: var(--danger);
+}
+
+@media (max-width: 420px) {
+    .bulk-dialog .dialog-body {
+        padding-inline: 1rem;
+    }
+
+    .bulk-clear {
+        flex-basis: 100%;
+        text-align: left;
+    }
+}
