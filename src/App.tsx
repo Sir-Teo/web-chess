@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import type { PieceDropHandlerArgs } from 'react-chessboard'
 import { BoardCanvas } from './components/BoardCanvas'
 import { PinnedReviewBoard } from './components/PinnedReviewBoard'
+import type { PlayOutRequest } from './engine/playOut'
 import { formatDiagnostics, serviceWorkerState, storageState } from './engine/diagnostics'
 import { coachNotes as readCoachNotes, countCoachNotes, type CoachNote } from './engine/coachNotes'
 import { useLichessLogin } from './hooks/useLichessLogin'
@@ -322,6 +323,9 @@ const InsightsDialog = lazy(() =>
   import('./components/InsightsDialog').then(module => ({ default: module.InsightsDialog })),
 )
 /** The mistake deck's practice: its own board, the scheduler and a judge, none of it needed until opened. */
+const PlayOutDialog = lazy(() =>
+  import('./components/PlayOutDialog').then(module => ({ default: module.PlayOutDialog })),
+)
 const DeckDialog = lazy(() =>
   import('./components/DeckDialog').then(module => ({ default: module.DeckDialog })),
 )
@@ -1043,7 +1047,8 @@ function App() {
   /** Set when the browser refuses to keep settings. See {@link persistSettings}. */
   const [settingsAreKept, setSettingsAreKept] = useState(true)
   const [showLibraryDialog, setShowLibraryDialog] = useState(false)
-  const [showDeckDialog, setShowDeckDialog] = useState(false)
+  const [deckView, setDeckView] = useState<PlayOutRequest | 'quick' | null>(null)
+  const showDeckDialog = deckView !== null
   const [showBulkDialog, setShowBulkDialog] = useState(false)
   /** Games the PGN dialog handed over to review in the background. */
   const [bulkHandover, setBulkHandover] = useState<BulkHandover | null>(null)
@@ -5673,7 +5678,7 @@ function App() {
     setSettingsOpen(false)
     setShowPgnDialog(false)
     setShowLibraryDialog(false)
-    setShowDeckDialog(false)
+    setDeckView(null)
     setShowBulkDialog(false)
     setShowInsightsDialog(false)
     setShowNewGameDialog(true)
@@ -5690,7 +5695,7 @@ function App() {
     setSettingsOpen(false)
     setShowNewGameDialog(false)
     setShowLibraryDialog(false)
-    setShowDeckDialog(false)
+    setDeckView(null)
     setShowBulkDialog(false)
     setShowInsightsDialog(false)
     setShowPgnDialog(true)
@@ -5701,14 +5706,14 @@ function App() {
     setSettingsOpen(false)
     setShowNewGameDialog(false)
     setShowPgnDialog(false)
-    setShowDeckDialog(false)
+    setDeckView(null)
     setShowBulkDialog(false)
     setShowInsightsDialog(false)
     setShowLibraryDialog(true)
     // Read again, so a backup made now carries the deck as it is, not as it was at startup.
     reloadMistakeDeck().catch(() => {})
   }, [rememberModalTrigger, reloadMistakeDeck])
-  const openDeckDialog = useCallback((event?: SyntheticEvent<HTMLElement>) => {
+  const openDeckDialog = useCallback((event?: SyntheticEvent<HTMLElement>, training?: PlayOutRequest) => {
     rememberModalTrigger(event)
     setSettingsOpen(false)
     setShowNewGameDialog(false)
@@ -5717,8 +5722,11 @@ function App() {
     setShowCommandPalette(false)
     setShowBulkDialog(false)
     setShowInsightsDialog(false)
-    setShowDeckDialog(true)
+    setDeckView(training ?? 'quick')
   }, [rememberModalTrigger])
+  const openPlayOut = useCallback((request: PlayOutRequest = { kind: 'daily' }) => {
+    openDeckDialog(undefined, request)
+  }, [openDeckDialog])
   const openBulkDialog = useCallback((event?: SyntheticEvent<HTMLElement>) => {
     rememberModalTrigger(event)
     setSettingsOpen(false)
@@ -5726,7 +5734,7 @@ function App() {
     setShowPgnDialog(false)
     setShowLibraryDialog(false)
     setShowCommandPalette(false)
-    setShowDeckDialog(false)
+    setDeckView(null)
     setShowInsightsDialog(false)
     setShowBulkDialog(true)
   }, [rememberModalTrigger])
@@ -5737,7 +5745,7 @@ function App() {
     setShowPgnDialog(false)
     setShowLibraryDialog(false)
     setShowCommandPalette(false)
-    setShowDeckDialog(false)
+    setDeckView(null)
     setShowBulkDialog(false)
     setShowInsightsDialog(true)
   }, [rememberModalTrigger])
@@ -5826,7 +5834,7 @@ function App() {
     restoreModalTriggerFocus()
   }, [restoreModalTriggerFocus])
   const closeDeckDialog = useCallback(() => {
-    setShowDeckDialog(false)
+    setDeckView(null)
     restoreModalTriggerFocus()
   }, [restoreModalTriggerFocus])
   const closeBulkDialog = useCallback(() => {
@@ -5860,7 +5868,7 @@ function App() {
     setShowNewGameDialog(false)
     setShowPgnDialog(false)
     setShowLibraryDialog(false)
-    setShowDeckDialog(false)
+    setDeckView(null)
     setShowBulkDialog(false)
     setShowInsightsDialog(false)
     setShowCommandPalette(false)
@@ -5909,7 +5917,7 @@ function App() {
     setShowNewGameDialog(false)
     setShowPgnDialog(false)
     setShowLibraryDialog(false)
-    setShowDeckDialog(false)
+    setDeckView(null)
     setShowBulkDialog(false)
     setShowInsightsDialog(false)
   }
@@ -6366,7 +6374,7 @@ function App() {
     setShowCommandPalette(false)
     setShowNewGameDialog(false)
     setShowLibraryDialog(false)
-    setShowDeckDialog(false)
+    setDeckView(null)
     setShowBulkDialog(false)
     setShowInsightsDialog(false)
     setSettingsOpen(false)
@@ -6518,7 +6526,7 @@ function App() {
     setShowPgnDialog(false)
     setShowNewGameDialog(false)
     setShowLibraryDialog(false)
-    setShowDeckDialog(false)
+    setDeckView(null)
     setShowBulkDialog(false)
     setShowInsightsDialog(false)
     setSettingsOpen(false)
@@ -6589,7 +6597,7 @@ function App() {
       setShowPgnDialog(false)
       setShowNewGameDialog(false)
       setShowLibraryDialog(false)
-      setShowDeckDialog(false)
+      setDeckView(null)
       setShowBulkDialog(false)
       setShowInsightsDialog(false)
       setSettingsOpen(false)
@@ -6636,7 +6644,7 @@ function App() {
           setShowCommandPalette(false)
           setShowNewGameDialog(false)
           setShowLibraryDialog(false)
-          setShowDeckDialog(false)
+          setDeckView(null)
           setShowBulkDialog(false)
           setShowInsightsDialog(false)
           setSettingsOpen(false)
@@ -7192,6 +7200,13 @@ function App() {
       run: openInsightsDialog,
     },
     {
+      id: 'play-it-out',
+      label: 'Play it out',
+      hint: 'Find a better move, face a reply and finish the idea',
+      keywords: ['training', 'session', 'practice', 'continuation'],
+      run: () => openPlayOut(),
+    },
+    {
       id: 'practise-mistakes',
       label: 'Practise your mistakes',
       hint: deckDue > 0 ? `${deckDue} due today` : 'Positions from your reviewed games, asked again on a schedule',
@@ -7402,7 +7417,7 @@ function App() {
     },
     { id: 'settings', label: 'Settings', keywords: ['preferences', 'engine', 'options'],
       run: () => { rememberModalTrigger(); setSettingsOpen(true) } },
-  ], [analysisExperience, atVariationFork, bulkActivity, deckDue, openBulkDialog, openDeckDialog, openInsightsDialog, autoFlipBoard, autoplay, autoplayReason, bottomPanelOpen, continuousAnalysis, copyFen, copyGameLink, copyPgn, copyPositionLink, currentReviewReport, handOverPositionImage, isBatchReviewing, shareReview, shareSheetAvailable, drill, reviewFinishedGame, reviewFromPlay, drillBlackReason, drillWhiteReason, endDrill, isMobileLayout, startDrill, topPanelOpen,
+  ], [analysisExperience, atVariationFork, bulkActivity, deckDue, openBulkDialog, openDeckDialog, openPlayOut, openInsightsDialog, autoFlipBoard, autoplay, autoplayReason, bottomPanelOpen, continuousAnalysis, copyFen, copyGameLink, copyPgn, copyPositionLink, currentReviewReport, handOverPositionImage, isBatchReviewing, shareReview, shareSheetAvailable, drill, reviewFinishedGame, reviewFromPlay, drillBlackReason, drillWhiteReason, endDrill, isMobileLayout, startDrill, topPanelOpen,
     goToReviewFault, handleAnalysisTabChange, handleWorkspaceModeChange, goFirst, goLast, moveEntryCommandReason, requestMoveEntry,
       goSiblingVariation, hintReason, isProbingThreat, isPositionStudy, mainLineNodes.length, nextReviewFaultRow, openInChessCom, openInLichess,
       previousReviewFaultRow, requestHint, openLibraryDialog, toggleAutoplay, drillRevealReason, revealDrillMove, drillReturnReason, returnToDrill, practiceRevealReason, revealPracticeMove,
@@ -7445,15 +7460,16 @@ function App() {
     if (before) navigateReviewNode(before)
     modalTriggerRef.current = null
     reviewFocusPendingRef.current = true
+    setDeckView(null)
     setShowBulkDialog(false)
     setBulkHandover(null)
     setShowInsightsDialog(false)
   }, [gameTree, navigateReviewNode, openSavedReview])
   useEffect(() => {
-    if (!reviewFocusPendingRef.current || showBulkDialog || showInsightsDialog) return
+    if (!reviewFocusPendingRef.current || showDeckDialog || showBulkDialog || showInsightsDialog) return
     reviewFocusPendingRef.current = false
     analysisStatusRef.current?.focus({ preventScroll: true })
-  }, [showBulkDialog, showInsightsDialog, workspaceMode])
+  }, [showDeckDialog, showBulkDialog, showInsightsDialog, workspaceMode])
 
   const startReviewPractice = useCallback((
     beforeNode: GameNode,
@@ -9181,11 +9197,24 @@ function App() {
             />
           )}
 
-          {showDeckDialog && (
+          {deckView && deckView !== 'quick' && (
+            <PlayOutDialog
+              request={deckView}
+              onClose={closeDeckDialog}
+              theme={boardTheme}
+              pieces={pieceArt?.board}
+              onChanged={mistakeDeck.changed}
+              onOpenGame={openReviewFromDialog}
+              onQuick={openDeckDialog}
+              onImport={openBulkDialog}
+            />
+          )}
+          {deckView === 'quick' && (
             <DeckDialog
               open
               onClose={closeDeckDialog}
               profile={activeProfile}
+              onPlayOut={() => openPlayOut({ kind: 'sample' })}
               theme={boardTheme}
               pieces={pieceArt?.board}
               onChanged={mistakeDeck.changed}
@@ -9205,6 +9234,7 @@ function App() {
               onOpenReview={openReviewFromDialog}
               onPractise={openDeckDialog}
               onInsights={openInsightsDialog}
+              onPlayOut={openPlayOut}
             />
           )}
 
@@ -9216,6 +9246,7 @@ function App() {
               onRememberName={rememberPlayerName}
               onOpenGame={openReviewFromDialog}
               onReviewGames={openBulkDialog}
+              onPlayOut={openPlayOut}
               art={pieceArt}
               theme={boardTheme}
             />
@@ -9405,8 +9436,16 @@ function App() {
                         <IconBot /> Play Stockfish{' '}
                         <span className="start-card-summary">{quickStartSummary}</span>
                       </button>
-                      {/* Shown only on a day there is something to practise: a
-                          first visit, or a deck done for today, adds nothing here. */}
+                      {/* A pending second decision can outlive today's quick queue. */}
+                      {(deckDue > 0 || mistakeDeck.summary?.training) && (
+                        <button type="button" className="start-card-deck" onClick={event => openDeckDialog(event, { kind: 'daily' })} data-testid="play-it-out">
+                          <IconPlay /> Play it out
+                          <span className="start-card-summary">
+                            {mistakeDeck.summary?.training === 'resume' ? 'Resume your follow-up'
+                              : deckDue ? 'Up to three positions · about five minutes' : 'Today’s practice'}
+                          </span>
+                        </button>
+                      )}
                       {deckDue > 0 && (
                         <button type="button" className="start-card-deck" onClick={openDeckDialog} data-testid="deck-due">
                           <IconRefresh /> Practise your mistakes
@@ -9682,6 +9721,10 @@ function App() {
                       onStep={row => goToKeyMoment(row, true)}
                       onRowAction={keyMomentAction}
                       onPractice={startPracticeRun}
+                      onPlayOut={currentReviewReport?.complete && currentReviewReport.settings.depth >= MIN_REVIEW_GRADING_DEPTH ? row => openPlayOut({
+                        kind: 'review', row, rows: reviewRows, line: reviewLineNodes,
+                        depth: currentReviewReport.settings.depth, title: deckGameTitle(pgnHeaders, false),
+                      }) : undefined}
                       positions={reviewLineNodes}
                       readings={reviewEvaluations}
                       onWhyPreview={showWhyLinePreview}

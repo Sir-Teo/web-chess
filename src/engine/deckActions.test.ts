@@ -87,3 +87,26 @@ describe('restoring the deck from a backup', () => {
     expect((await loadDeck()).cards).toHaveLength(2)
   })
 })
+
+it('serializes attempts in two tabs, resumes a pending answer and restores the completed backup', async () => {
+  const { scheduleOnce, finishPlayOut } = await import('./deckScheduler')
+  const { deck } = await addReviewToDeck(review({ sides: ['w'] }), NOON)
+  const card = deck.cards[0]!
+  const record = { version: 1 as const, day: localDay(NOON), first: 'first-try' as const, uci: card.bestUci }
+  await Promise.all([NOON, NOON + 1].map(time =>
+    updateDeck(current => scheduleOnce(current, card, record.first, time, record))))
+  const pending = await loadDeck()
+  expect(pending.cards[0]?.schedule?.reps).toBe(1)
+  expect(summarizeDeck(pending, NOON).training).toBe('resume')
+  const token = pending.cards[0]!.schedule!.lastReview!
+  const finished = await updateDeck(current => finishPlayOut(current, card.id, token, 'shown'))
+  expect(summarizeDeck(finished, NOON).training).toBe('done')
+  const backup = JSON.parse(JSON.stringify(deckBackup(finished)))
+  globalThis.indexedDB = new IDBFactory()
+  const { deck: restored } = await restoreDeckBackup(backup)
+  expect(restored.cards[0]?.playOut).toEqual({ ...record, second: 'shown' })
+  expect(restored.cards[0]?.schedule).toEqual(pending.cards[0]?.schedule)
+  await updateDeck(() => ({ remove: [card.id], removed: [card.id] }))
+  await updateDeck(current => finishPlayOut(current, card.id, token, 'first-try'))
+  expect((await loadDeck()).cards).toHaveLength(0)
+})

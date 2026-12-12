@@ -34,7 +34,19 @@ export type DeckSchedule = {
   lastReview: number | null
 }
 
+/** Optional in older backups. A reversible prefix is enough to count repetitions. */
+export type CardContext = { root: string; moves: string[]; ply: number; reply?: string; loss?: number }
+export type PlayOutResult = {
+  version: 1
+  day: string
+  first: DeckOutcome
+  uci: string
+  second?: DeckOutcome | 'skipped'
+}
+
 export type DeckCard = {
+  context?: CardContext
+  playOut?: PlayOutResult
   /** The position (without move counters) and the move played in it. */
   id: string
   /** The position before the move, as a full FEN. */
@@ -120,6 +132,18 @@ export type ReviewForDeck = {
   now: number
 }
 
+export function cardContext(
+  row: ReviewRow, rows: readonly ReviewRow[], fenAt: ReviewForDeck['fenAt'],
+): CardContext | undefined {
+  const end = row.ply - 1
+  let start = end
+  while (start > 0 && fenAt(start)?.split(' ')[4] !== '0') start--
+  const root = fenAt(start)
+  const moves = rows.slice(start, end).map(item => item.uci)
+  if (!root || moves.length !== end - start || moves.length > 150 || rows[end]?.ply !== row.ply) return
+  return { root, moves, ply: row.ply, reply: rows[row.ply]?.uci, loss: row.winPercentLoss }
+}
+
 /**
  * The cards a finished review adds: your mistakes, blunders and misses that
  * have an engine move to find instead. A pending or shallow reading is not
@@ -137,6 +161,7 @@ export function cardsFromReview(review: ReviewForDeck): DeckCard[] {
     if (!fen) continue
     cards.push({
       id: deckCardId(fen, row.uci),
+      context: cardContext(row, review.rows, review.fenAt),
       fen,
       side: row.sideToMove,
       playedUci: row.uci,
@@ -301,6 +326,25 @@ function readSchedule(value: unknown): DeckSchedule | null | undefined {
   }
 }
 
+function readContext(value: unknown): CardContext | undefined {
+  if (!isObject(value) || !isText(value.root, 120) || !Array.isArray(value.moves) || value.moves.length > 150
+    || !value.moves.every(move => isText(move, 5) && UCI.test(move))
+    || !isNumber(value.ply) || !Number.isInteger(value.ply) || value.ply < 1) return
+  return {
+    root: value.root, moves: value.moves, ply: value.ply,
+    reply: isText(value.reply, 5) && UCI.test(value.reply) ? value.reply : undefined,
+    loss: isNumber(value.loss) && value.loss >= 0 && value.loss <= 100 ? value.loss : undefined,
+  }
+}
+
+function readPlayOut(value: unknown): PlayOutResult | undefined {
+  const outcome = (v: unknown): v is DeckOutcome => v === 'first-try' || v === 'after-retry' || v === 'shown'
+  if (!isObject(value) || value.version !== 1 || !isText(value.day, 10) || !DAY.test(value.day)
+    || !isText(value.uci, 5) || !UCI.test(value.uci) || !outcome(value.first)
+    || (value.second !== undefined && value.second !== 'skipped' && !outcome(value.second))) return
+  return { version: 1, day: value.day, first: value.first, uci: value.uci, second: value.second }
+}
+
 /** A card read back from storage or a backup file, or null when it is not one. */
 export function readDeckCard(value: unknown): DeckCard | null {
   if (!isObject(value)) return null
@@ -317,6 +361,7 @@ export function readDeckCard(value: unknown): DeckCard | null {
   if (schedule === undefined) return null
   if (value.introducedOn !== null && !(typeof value.introducedOn === 'string' && DAY.test(value.introducedOn))) return null
   return {
+    context: readContext(value.context), playOut: readPlayOut(value.playOut),
     id: deckCardId(fen, playedUci), fen, side: value.side, playedUci, playedSan: value.playedSan,
     bestUci, bestSan: value.bestSan, label: value.label, depth: value.depth, title: value.title,
     moveLabel: value.moveLabel, games: (value.games as string[]).slice(-MAX_GAMES_PER_CARD), addedAt: value.addedAt,
@@ -368,7 +413,8 @@ export function mergeDeckBackup(current: DeckBackup, value: unknown): DeckBackup
       restored += 1
       continue
     }
-    const newer = (card.schedule?.lastReview ?? -1) > (known.schedule?.lastReview ?? -1) ? card : known
+    const since = (card.schedule?.lastReview ?? -1) - (known.schedule?.lastReview ?? -1)
+    const newer = since > 0 || (since === 0 && card.playOut?.second && !known.playOut?.second) ? card : known
     byId.set(card.id, { ...newer, games: [...new Set([...known.games, ...card.games])].slice(-MAX_GAMES_PER_CARD) })
   }
   const days = [...new Set([...current.days, ...readPracticeDays(value.days)])].sort().slice(-400)

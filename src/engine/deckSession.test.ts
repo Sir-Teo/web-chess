@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { attemptFromSquares, attemptFromText, immediateVerdict, outcomeOf } from './deckSession'
+import { attemptFromText, immediateVerdict, outcomeOf } from './deckSession'
 
 const AFTER_E5 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2'
 const PROMOTE = '8/1P6/8/k7/8/8/8/7K w - - 0 1'
 
 describe('a move tried on a card', () => {
   it('reads a move from the board, with its SAN and the position after', () => {
-    expect(attemptFromSquares({ fen: AFTER_E5, bestUci: 'g1f3' }, 'g1', 'f3')).toEqual({
+    expect(attemptFromText(AFTER_E5, 'g1f3')).toEqual({
       uci: 'g1f3', san: 'Nf3', fenAfter: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2',
     })
-    expect(attemptFromSquares({ fen: AFTER_E5, bestUci: 'g1f3' }, 'g1', 'g4')).toBeNull()
+    expect(attemptFromText(AFTER_E5, 'g1g4')).toBeNull()
   })
 
-  it('promotes to the answer’s piece when it is the answer’s move, and to a queen otherwise', () => {
-    expect(attemptFromSquares({ fen: PROMOTE, bestUci: 'b7b8n' }, 'b7', 'b8')?.uci).toBe('b7b8n')
-    expect(attemptFromSquares({ fen: PROMOTE, bestUci: 'h1g2' }, 'b7', 'b8')?.uci).toBe('b7b8q')
+  it('requires an explicit promotion choice on the board', () => {
+    expect(attemptFromText(PROMOTE, 'b7b8')).toBeNull()
+    for (const piece of 'qrbn') expect(attemptFromText(PROMOTE, 'b7b8' + piece)?.uci).toBe('b7b8' + piece)
   })
 
   it('reads a typed move as SAN or UCI, and castling with zeros', () => {

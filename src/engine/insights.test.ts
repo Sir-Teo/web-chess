@@ -135,3 +135,12 @@ describe('Insights over several games', () => {
     })
   })
 })
+
+it('does not rank two phases displaying the same accuracy', () => {
+  const game: InsightGame = {
+    reviewId: 'tie', title: '', side: 'w', result: null, opening: null, accuracy: 74,
+    moves: 100, costly: [], clock: null, playedOn: '', finishedAt: 1,
+    phases: { middleGame: { accuracy: 74.012, moves: 50, costly: 5 }, endgame: { accuracy: 73.983, moves: 50, costly: 6 } },
+  }
+  expect(summarizeInsights([game]).weakest).toBeNull()
+})

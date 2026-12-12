@@ -3,6 +3,11 @@ import { fetchArchiveGames } from '../engine/archiveFetch'
 import { archivePreferencesAfterFetch, ARCHIVE_PREFERENCES_STORAGE_KEY, readArchivePreferences } from '../engine/archivePreferences'
 import { bulkProgress, playersByGames, MAX_BULK_GAMES, type BulkItem, type BulkSource } from '../engine/bulkReviewBrowser'
 import { ARCHIVE_SOURCES, clampArchiveGameCount, normalizeArchiveUsername, type ArchiveSource } from '../engine/gameArchives'
+import { loadDeck } from '../engine/deckStorage'
+import { listSavedReviews } from '../engine/savedReviewStorage'
+import type { SavedReviewSummary } from '../engine/savedReviews'
+import type { DeckCard } from '../engine/mistakeDeck'
+import { batchMoves, selectExercises, type PlayOutRequest } from '../engine/playOut'
 import { writeStorage } from '../engine/storage'
 import type { BulkReview } from '../hooks/useBulkReview'
 import { useModalFocus } from '../hooks/useModalFocus'
@@ -33,6 +38,7 @@ type Props = {
   /** Open a finished game's saved review on the board. */
   onOpenReview: (id: string) => Promise<void>
   onPractise: () => void
+  onPlayOut: (request: PlayOutRequest) => void
   /** What the reviewed games say together. */
   onInsights?: () => void
 }
@@ -55,7 +61,7 @@ function itemText(item: BulkItem, current: { id: string; done: number; total: nu
  * with the dialog closed, and after the tab is closed and opened again.
  */
 export function BulkReviewDialog({
-  open, onClose, bulk, depth, playerNames, handover, onHandoverTaken, onRememberName, onOpenReview, onPractise, onInsights,
+  open, onClose, bulk, depth, playerNames, handover, onHandoverTaken, onRememberName, onOpenReview, onPractise, onInsights, onPlayOut,
 }: Props) {
   const panelRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
@@ -116,11 +122,26 @@ export function BulkReviewDialog({
       .finally(() => setBusy(null))
   }, [depth, handover, onHandoverTaken, onRememberName, open, playerNames, start])
 
-  if (!open) return null
-
   const status = bulk.status
   const queue = status?.queue ?? null
   const progress = bulkProgress(queue)
+  const [practice, setPractice] = useState<{ cards: DeckCard[]; saved: SavedReviewSummary[]; readAt: number }>({ cards: [], saved: [], readAt: 0 })
+  useEffect(() => {
+    if (!open || !progress.done) return
+    let cancelled = false
+    Promise.all([loadDeck(), listSavedReviews()]).then(([deck, saved]) => {
+      if (!cancelled) setPractice({ cards: deck.cards, saved, readAt: Date.now() })
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [open, progress.done, queue?.id])
+  const session = useMemo(() => {
+    const { cards, saved } = practice
+    const moves = batchMoves(queue?.items ?? [], cards, saved)
+    const count = moves.length ? selectExercises(cards, practice.readAt, moves).length : 0
+    return { count, moves }
+  }, [practice, queue])
+  if (!open) return null
+
   const hasWork = progress.waiting > 0
   const showForm = !asking && (!queue || wantsForm)
   const username = usernames[source] ?? ''
@@ -300,6 +321,14 @@ export function BulkReviewDialog({
           {queue && !showForm && !asking && (
             <>
               <p id={statusId} className="bulk-state" role="status">{state}</p>
+              {session.count > 0 && (
+                <p className="bulk-next">
+                  <button type="button" className="btn-cancel"
+                    onClick={() => onPlayOut({ kind: 'focus', title: 'Recent games', moves: session.moves })}>
+                    Play it out · {plural(session.count, 'position')} from this list
+                  </button>
+                </p>
+              )}
               {!hasWork && progress.done > 0 && onInsights && (
                 <p className="bulk-next">
                   <button type="button" className="btn-cancel" onClick={onInsights}>See what your games say</button>

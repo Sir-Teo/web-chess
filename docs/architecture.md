@@ -132,7 +132,16 @@ move played, so the same mistake in another game counts on the same card, and
 a removed card stays removed. When to ask again is FSRS in whole days
 (`engine/deckScheduler.ts`); nothing is self-graded: found at once is Good,
 found after a wrong try is Hard, shown is Again, and a shown card is asked
-once more at the end of the session.
+once more at the end of the quick session.
+
+[Play it out](play-it-out.md) and the quick deck use the same private
+`PracticeBoard`. The session takes a snapshot of at most three cards on
+open. `engine/playOut.ts` selects positions, joins saved lines, replays
+branches and verifies the facts behind an explanation. `hooks/usePlayOut.ts`
+owns the current decision and cancels the local worker when its question
+unmounts. The first answer writes the schedule and a pending result in one
+transaction. A second write can finish only that same attempt. A retry or a
+preview from Key moments never writes a schedule.
 
 The background review (`engine/bulkReview*.ts`) works through a stored list
 of games, one at a time, with the same pool, depth and grading as the Review
@@ -148,7 +157,10 @@ that tab closes.
 Insights (`engine/insights.ts`) reads every saved review again with the
 Review tab's own rows (`buildReviewRows` over the saved readings), for the
 side that is one of the reader's names; a review where neither or both
-players are is counted and left out. It sums accuracy and costly moves by
+players are is counted and left out. Runs of the same game are grouped by
+the Lichess or Chess.com game ID where available. Otherwise a match needs
+the same line, players and game tags. Insights flags that inference. It
+prefers complete, deeper and then more recent runs. It sums accuracy and costly moves by
 phase, results and accuracy by opening family (the ECO name before its
 colon), mistakes and blunders made from the same position in two or more
 games (`positionKey`, as the deck uses), and costly moves played short of

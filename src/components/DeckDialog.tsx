@@ -1,18 +1,19 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
-import { Chessboard, type PieceRenderObject } from 'react-chessboard'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { PieceRenderObject } from 'react-chessboard'
 import type { BoardTheme } from '../engine/boardThemes'
-import { practiseCard } from '../engine/deckScheduler'
+import { scheduleOnce } from '../engine/deckScheduler'
 import {
-  DECK_LABEL_WORDS, attemptFromSquares, attemptFromText, immediateVerdict, outcomeOf, type DeckAttempt,
+  DECK_LABEL_WORDS, attemptFromText, immediateVerdict, outcomeOf, type DeckAttempt,
 } from '../engine/deckSession'
 import { updateDeck, type DeckChange, type StoredDeck } from '../engine/deckStorage'
 import {
-  NEW_CARDS_PER_DAY, deckQueue, practiceStreak, withPracticeDay, withRemovedCard, type DeckCard,
+  NEW_CARDS_PER_DAY, deckQueue, practiceStreak, withRemovedCard, type DeckCard,
 } from '../engine/mistakeDeck'
 import { createPracticeJudge, type PracticeJudge } from '../engine/practiceJudge'
 import type { EngineProfile } from '../engine/profiles'
 import { useModalFocus } from '../hooks/useModalFocus'
 import { IconRefresh } from './icons'
+import { PracticeBoard } from './PracticeBoard'
 import './NewGameDialog.css'
 import './DeckDialog.css'
 
@@ -25,6 +26,7 @@ type Props = {
   pieces?: PieceRenderObject
   /** Called after every change to the deck, so the first screen's count follows. */
   onChanged: (deck: StoredDeck) => void
+  onPlayOut: () => void
 }
 
 type Answer = {
@@ -65,12 +67,11 @@ function errorText(reason: unknown, fallback: string) {
  * A card whose answer was shown comes back once at the end of the session,
  * which is the moment it is most worth a second look.
  */
-export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged }: Props) {
+export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged, onPlayOut }: Props) {
   const panelRef = useRef<HTMLDivElement>(null)
   const promptRef = useRef<HTMLParagraphElement>(null)
   const doneRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
-  const typedId = useId()
   const statusId = useId()
   const [deck, setDeck] = useState<StoredDeck | null>(null)
   /** When the deck was last read or written: what "today" and the streak are counted from. */
@@ -83,8 +84,6 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged }:
   const [practised, setPractised] = useState(0)
   const [at, setAt] = useState(0)
   const [answer, setAnswer] = useState<Answer>(READY)
-  const [typed, setTyped] = useState('')
-  const [selected, setSelected] = useState<string | null>(null)
   const judgeRef = useRef<PracticeJudge | null>(null)
   const generationRef = useRef(0)
 
@@ -113,8 +112,6 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged }:
     setAt(0)
     setPractised(0)
     setReasked(new Set())
-    setTyped('')
-    setSelected(null)
     updateDeck(() => null).then(loaded => {
       if (generation !== generationRef.current) return
       const now = Date.now()
@@ -177,15 +174,11 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged }:
       setReasked(previous => new Set([...previous, target.id]))
       setSession(ids => [...ids, target.id])
     }
-    await write(current => ({
-      put: [practiseCard(current.cards.find(found => found.id === target.id) ?? target, outcome, now)],
-      days: withPracticeDay(current.days, now),
-    }))
+    await write(current => scheduleOnce(current, target, outcome, now))
   }, [reasked, write])
 
   const attempt = useCallback(async (move: DeckAttempt | null) => {
     if (!card || resolved || answer.status === 'checking') return
-    setSelected(null)
     if (!move) {
       setAnswer(previous => ({ ...previous, message: 'That move is not legal here.' }))
       return
@@ -227,7 +220,6 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged }:
   const showAnswer = useCallback(async () => {
     if (!card || resolved || answer.status === 'checking') return
     const move = attemptFromText(card.fen, card.bestUci)
-    setSelected(null)
     setAnswer(previous => ({ ...previous, status: 'shown', shown: move, message: `The move was ${card.bestSan}.` }))
     await resolve(card, false, answer.wrongTries)
   }, [answer.status, answer.wrongTries, card, resolve, resolved])
@@ -235,8 +227,6 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged }:
   const next = useCallback(() => {
     setAt(index => index + 1)
     setAnswer(READY)
-    setTyped('')
-    setSelected(null)
   }, [])
 
   /** "Do not ask me this again": the card goes, stays gone, and the next one takes its place. */
@@ -247,16 +237,7 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged }:
     if (!removed) return
     setSession(ids => [...ids.slice(0, at).filter(known => known !== id), ...ids.slice(at).filter(known => known !== id)])
     setAnswer(READY)
-    setTyped('')
-    setSelected(null)
   }, [answer.status, at, card, write])
-
-  const submitTyped = (event: FormEvent) => {
-    event.preventDefault()
-    if (!card) return
-    void attempt(attemptFromText(card.fen, typed))
-    setTyped('')
-  }
 
   if (!open) return null
 
@@ -266,10 +247,6 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged }:
   const total = deck?.cards.length ?? 0
   const waiting = deck ? deckQueue(deck.cards, readAt).waiting : 0
   const highlighted = answer.shown ? [answer.shown.uci.slice(0, 2), answer.shown.uci.slice(2, 4)] : []
-  const squareStyles: Record<string, CSSProperties> = {}
-  for (const square of highlighted) squareStyles[square] = { background: 'var(--deck-move-highlight)' }
-  if (selected) squareStyles[selected] = { ...squareStyles[selected], boxShadow: 'inset 0 0 0 3px var(--accent)' }
-
   return (
     <div className="dialog-backdrop" onClick={onClose}>
       <div
@@ -315,6 +292,7 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged }:
                   </p>
                 </>
               )}
+              <button type="button" className="btn-start" onClick={onPlayOut}>Try example</button>{' '}
               <button type="button" className="btn-cancel" onClick={onClose}>Close</button>
             </div>
           )}
@@ -325,50 +303,8 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged }:
                 In {card.title || 'a reviewed game'}, {card.moveLabel} was {DECK_LABEL_WORDS[card.label]}
                 {card.games.length > 1 ? `, played in ${card.games.length} games` : ''}. Find a better move.
               </p>
-              <div className="deck-board" data-testid="deck-board">
-                <Chessboard options={{
-                  id: 'deck-board',
-                  position,
-                  boardOrientation: card.side === 'w' ? 'white' : 'black',
-                  allowDragging: canMove,
-                  allowDrawingArrows: false,
-                  animationDurationInMs: 150,
-                  ...(pieces ? { pieces } : {}),
-                  darkSquareStyle: { backgroundColor: theme.dark },
-                  lightSquareStyle: { backgroundColor: theme.light },
-                  squareStyles,
-                  onPieceDrop: ({ sourceSquare, targetSquare }) => {
-                    if (!canMove || !targetSquare) return false
-                    void attempt(attemptFromSquares(card, sourceSquare, targetSquare))
-                    return false
-                  },
-                  onSquareClick: ({ square }) => {
-                    if (!canMove) return
-                    if (selected && selected !== square) {
-                      const move = attemptFromSquares(card, selected, square)
-                      if (move) {
-                        void attempt(move)
-                        return
-                      }
-                    }
-                    setSelected(previous => previous === square ? null : square)
-                  },
-                }} />
-              </div>
-              <form className="deck-typed" onSubmit={submitTyped}>
-                <label htmlFor={typedId}>Or type it</label>
-                <input
-                  id={typedId}
-                  value={typed}
-                  onChange={event => setTyped(event.target.value)}
-                  placeholder="Nf3"
-                  autoComplete="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  disabled={!canMove}
-                />
-                <button type="submit" className="btn-cancel deck-try" disabled={!canMove || !typed.trim()}>Try</button>
-              </form>
+              <PracticeBoard key={at} position={position} side={card.side} theme={theme} pieces={pieces}
+                enabled={canMove} highlighted={highlighted} onMove={attempt} />
               <p id={statusId} className={`deck-status deck-status-${answer.status}`} role="status" aria-live="polite">
                 {answer.message}
               </p>

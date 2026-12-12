@@ -19,7 +19,7 @@ import { buildReviewRows, summarizeAccuracy, summarizeAccuracyByPhase, type Revi
 import { bulkGameTitle } from './bulkReview'
 import { realPlayerName } from './deckSides'
 import { GAME_PHASES, type GamePhase } from './gamePhase'
-import { positionKey } from './mistakeDeck'
+import { deckCardId, positionKey } from './mistakeDeck'
 import { openingAlong, openingKey, type OpeningInfo } from './openingTable'
 import { parsePgnMoveTree } from './pgn'
 import { mainLineNodes } from './reviewedGame'
@@ -35,6 +35,7 @@ export type InsightMove = {
   /** The position before the move. */
   fen: string
   label: CostlyLabel
+  cardId?: string
   /** "14... Rd8" */
   moveLabel: string
   bestSan?: string
@@ -147,6 +148,7 @@ export function readInsightGameAs(
       ply: row.ply,
       fen: line[row.ply - 1]!.fen,
       label: row.quality as CostlyLabel,
+      cardId: deckCardId(line[row.ply - 1]!.fen, row.uci),
       moveLabel: `${row.moveNumber}${row.sideToMove === 'w' ? '.' : '...'} ${row.san}`,
       ...(row.bestMoveSan ? { bestSan: row.bestMoveSan } : {}),
       phase: row.phase,
@@ -271,9 +273,10 @@ export function summarizeInsights(games: readonly InsightGame[], notYours = 0): 
     }
   }).filter(phase => phase.games > 0)
   const comparable = phases.filter(phase => phase.accuracy !== null)
-  const weakest = comparable.length >= 2
-    ? comparable.reduce((low, phase) => phase.accuracy! < low.accuracy! ? phase : low).phase
-    : null
+  // Match the precision on the screen. A tie cannot support a unique winner.
+  comparable.sort((a, b) => a.accuracy! - b.accuracy!)
+  const weakest = comparable.length > 1 && comparable[0]!.accuracy!.toFixed(1) !== comparable[1]!.accuracy!.toFixed(1)
+    ? comparable[0]!.phase : null
 
   const byFamily = new Map<string, InsightGame[]>()
   for (const game of newestFirst) {

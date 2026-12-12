@@ -20,7 +20,7 @@ describe('what Insights says', () => {
         { phase: 'endgame', games: 2, moves: 20, accuracy: 62.06, costly: 5, examples: [] },
       ],
     }
-    expect(weakestText(insights)).toBe('Your endgames cost you the most: accuracy 62.1, against 91.2 in your openings.')
+    expect(weakestText(insights)).toBe('Your lowest accuracy was in your endgames (62.1), compared with 91.2 in your openings.')
     expect(weakestText({ ...insights, weakest: null })).toBeNull()
   })
 

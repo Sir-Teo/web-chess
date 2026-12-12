@@ -97,3 +97,30 @@ describe('Insights read from the saved reviews on this device', () => {
     }
   })
 })
+
+it('counts a game once, chooses a complete deep run and preserves actual rematches', async () => {
+  const first = await savedReviewOf(game('Ann', 'Bob', '0-1', 'https://lichess.org/OpEra001'), 'first')
+  const second = await savedReviewOf(game('Ann', 'Bob', '0-1', 'https://lichess.org/OpEra002'), 'second')
+  const partial = { ...first, complete: false, id: 'partial', finishedAt: 9000 }
+  const shallow = { ...first, settings: { ...first.settings, depth: 10 }, id: 'shallow' }
+  const source = { reviews: [partial, first, shallow], table: null, unreadable: 0 }
+  const one = await insightsFor(source, ['Ann'])
+  expect(one.duplicates).toBe(2)
+  expect(one.games.map(game => game.reviewId)).toEqual(['first'])
+  expect(one.insights.repeats).toEqual([])
+  const rematch = await insightsFor({ ...source, reviews: [first, second] }, ['Ann'])
+  expect(rematch.insights.games).toBe(2)
+  expect(rematch.insights.repeats[0]?.games).toBe(2)
+})
+
+it('separates ambiguous matches from platform IDs and also deduplicates player counts', async () => {
+  const first = await savedReviewOf(game('Ann', 'Bob', '0-1', 'Paris'), 'game-a')
+  const source = { reviews: [first, { ...first, id: 'game-b' }], table: null, unreadable: 0 }
+  expect((await insightsFor(source, ['Ann'])).inferredDuplicates).toBe(1)
+  expect(playersOf(source).map(player => player.games)).toEqual([1, 1])
+  const chessCom = await savedReviewOf(game('Ann', 'Bob', '0-1', 'https://www.chess.com/game/live/1234'), 'game-c')
+  const duplicate = { ...chessCom, id: 'game-d', pgn: chessCom.pgn.replace('/1234', '/1234?view=analysis') }
+  const result = await insightsFor({ ...source, reviews: [duplicate, chessCom] }, ['Ann'])
+  expect(result.duplicates).toBe(1)
+  expect(result.inferredDuplicates).toBe(0)
+})

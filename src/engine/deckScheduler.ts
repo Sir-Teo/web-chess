@@ -1,5 +1,6 @@
 import { createEmptyCard, fsrs, generatorParameters, type Card, type Grade } from 'ts-fsrs'
-import { localDay, ratingForOutcome, type DeckCard, type DeckOutcome, type DeckSchedule } from './mistakeDeck'
+import type { StoredDeck, DeckChange } from './deckStorage'
+import { NEW_CARDS_PER_DAY, withPracticeDay, endOfLocalDay, type PlayOutResult, localDay, ratingForOutcome, type DeckCard, type DeckOutcome, type DeckSchedule } from './mistakeDeck'
 
 /**
  * When to ask a card again: FSRS (ts-fsrs, MIT), with its published default
@@ -49,4 +50,28 @@ export function practiseCard(card: DeckCard, outcome: DeckOutcome, now: number):
   const current = card.schedule ? toCard(card.schedule) : createEmptyCard(new Date(now))
   const { card: next } = scheduler.next(current, new Date(now), ratingForOutcome(outcome) as Grade)
   return { ...card, schedule: fromCard(next), introducedOn: card.introducedOn ?? localDay(now) }
+}
+
+/** Test the current record inside updateDeck's transaction. Another tab may
+ * already have answered, removed the card or spent the last new-card slot. */
+export function scheduleOnce(
+  current: StoredDeck, target: DeckCard, outcome: DeckOutcome, now: number, playOut?: PlayOutResult,
+): DeckChange | null {
+  const card = current.cards.find(item => item.id === target.id)
+  if (!card || current.removed.includes(target.id) || card.schedule?.lastReview !== target.schedule?.lastReview) return null
+  if (card.schedule && card.schedule.due >= endOfLocalDay(now)) return null
+  if (!card.schedule && current.cards.filter(item => item.introducedOn === localDay(now)).length >= NEW_CARDS_PER_DAY) return null
+  const next = practiseCard(card, outcome, now)
+  if (playOut) next.playOut = playOut
+  return { put: [next], days: withPracticeDay(current.days, now) }
+}
+
+/** Only the matching pending attempt can acquire a follow-up. It never
+ * touches FSRS and cannot put a deleted card back. */
+export function finishPlayOut(
+  current: StoredDeck, id: string, started: number, second: NonNullable<PlayOutResult['second']>,
+): DeckChange | null {
+  const card = current.cards.find(item => item.id === id)
+  if (!card?.playOut || current.removed.includes(id) || card.playOut.second || card.schedule?.lastReview !== started) return null
+  return { put: [{ ...card, playOut: { ...card.playOut, second } }] }
 }

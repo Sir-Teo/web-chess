@@ -133,3 +133,18 @@ describe('createPracticeJudge', () => {
     expect(created).toBe(0)
   })
 })
+
+it('uses the actual move history and rejects incomplete or bounded continuation searches', async () => {
+  const log: string[] = []
+  const replies = [info(16, 1, 'cp 1', 'e7e5'), info(8, 1, 'cp 1', 'e7e5'), info(16, 1, 'cp 3 lowerbound', 'e7e5')]
+  const judge = createPracticeJudge(profileById('lite-single-local'), {
+    create: () => fakeProcess(() => [replies.shift()!, 'bestmove e7e5'], log),
+  })
+  const input = { rootFen: 'root', fen: 'next', historyMoves: ['e2e4'], depth: 16 }
+  expect(await judge.best(input)).toBe('e7e5')
+  expect(log).toContain('position fen root moves e2e4')
+  expect(log).toContain('go depth 16 movetime 3000')
+  expect(await judge.best(input)).toBeNull()
+  expect(await judge.best(input)).toBeNull()
+  judge.dispose()
+})

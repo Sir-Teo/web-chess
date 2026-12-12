@@ -21,7 +21,7 @@ export function recordText({ win, draw, loss }: { win: number; draw: number; los
   return [plural(win, 'win'), plural(draw, 'draw'), plural(loss, 'loss', 'losses')].join(', ')
 }
 
-/** "Your endgames cost you the most: accuracy 67.5, against 80.0 in your openings." */
+/** "Your lowest accuracy was in your endgames (67.5), compared with 80.0 in your openings." */
 export function weakestText(insights: Insights): string | null {
   const weakest = insights.phases.find(phase => phase.phase === insights.weakest)
   if (!weakest || weakest.accuracy === null) return null
@@ -29,7 +29,7 @@ export function weakestText(insights: Insights): string | null {
     .filter(phase => phase.accuracy !== null && phase.phase !== weakest.phase)
     .reduce<(typeof insights.phases)[number] | null>((top, phase) => !top || phase.accuracy! > top.accuracy! ? phase : top, null)
   if (!best) return null
-  return `Your ${PHASE_PLURAL[weakest.phase]} cost you the most: accuracy ${formatAccuracyValue(weakest.accuracy)}, against ${formatAccuracyValue(best.accuracy)} in your ${PHASE_PLURAL[best.phase]}.`
+  return `Your lowest accuracy was in your ${PHASE_PLURAL[weakest.phase]} (${formatAccuracyValue(weakest.accuracy)}), compared with ${formatAccuracyValue(best.accuracy)} in your ${PHASE_PLURAL[best.phase]}.`
 }
 
 /** "1 win, 1 draw, 1 loss" over the games of one opening. */

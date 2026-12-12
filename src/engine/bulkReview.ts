@@ -26,7 +26,7 @@ export type BulkSource = 'lichess' | 'chesscom' | 'pasted'
 export type BulkItemState = 'waiting' | 'done' | 'failed' | 'skipped'
 
 export type BulkItem = {
-  /** The game's key: the same hash the deck files its cards under. */
+  /** Queue identity includes game tags to distinguish rematches. */
   id: string
   pgn: string
   title: string

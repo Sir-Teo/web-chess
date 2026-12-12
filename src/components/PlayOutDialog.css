@@ -1,0 +1,51 @@
+.play-out-dialog {
+    overflow-wrap: anywhere;
+}
+.play-out-dialog .deck-board {
+    width: min(100%, 22rem, max(12rem, 44dvh));
+}
+.play-out-dialog .deck-card {
+    gap: .55rem;
+}
+.play-out-lines {
+    display: grid;
+    gap: .25rem;
+}
+.play-out-lines > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .3rem;
+    font-size: .8rem;
+}
+.play-out-lines strong {
+    min-width: min(4.2rem, 100%);
+}
+.play-out-lines button {
+    font-size: inherit;
+    padding: .3rem .5rem;
+    min-height: 36px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-default);
+    color: var(--text-primary);
+    background: var(--bg-elevated);
+}
+.play-out-lines button[aria-pressed="true"] {
+    background: var(--accent-subtle);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+}
+.play-out-results {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    gap: .5rem;
+    margin-bottom: 1rem;
+}
+.play-out-results > div {
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    padding: .65rem;
+}
+.play-out-results p {
+    margin: .35rem 0 0;
+}

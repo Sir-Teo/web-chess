@@ -1,6 +1,6 @@
 import { loadDeck, updateDeck, type StoredDeck } from './deckStorage'
 import {
-  cardsFromReview, deckQueue, dueTodayCount, gameKeyOf, mergeDeckBackup, mergeIntoDeck, practiceStreak,
+  localDay, cardsFromReview, deckQueue, dueTodayCount, gameKeyOf, mergeDeckBackup, mergeIntoDeck, practiceStreak,
   type DeckBackup, type ReviewForDeck,
 } from './mistakeDeck'
 
@@ -14,6 +14,7 @@ export type DeckSummary = {
   /** Cards to practise today: those due, and today's share of new ones. */
   due: number
   total: number
+  training?: 'resume' | 'done'
   /** Days in a row with some practice. */
   streak: number
 }
@@ -21,7 +22,10 @@ export type DeckSummary = {
 export type { StoredDeck }
 
 export function summarizeDeck(deck: StoredDeck, now: number): DeckSummary {
+  const day = localDay(now)
+  const played = deck.cards.filter(card => card.playOut?.day === day)
   return {
+    training: played.length ? (played.some(card => !card.playOut?.second) ? 'resume' : 'done') : undefined,
     due: dueTodayCount(deckQueue(deck.cards, now)),
     total: deck.cards.length,
     streak: practiceStreak(deck.days, now),

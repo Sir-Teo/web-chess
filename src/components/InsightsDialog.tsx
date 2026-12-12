@@ -1,6 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { BoardTheme } from '../engine/boardThemes'
 import { piecesFromFen } from '../engine/fenPieces'
+import { loadDeck } from '../engine/deckStorage'
+import type { DeckCard } from '../engine/mistakeDeck'
+import { selectExercises, focusMoves, type PlayOutRequest } from '../engine/playOut'
 import { getPhaseLabel } from '../engine/gamePhase'
 import type { InsightMoveRef } from '../engine/insights'
 import { insightsFor, loadInsightsSource, playersOf, type InsightsResult, type InsightsSource } from '../engine/insightsBrowser'
@@ -25,6 +28,7 @@ type Props = {
   onOpenGame: (reviewId: string, ply?: number) => Promise<void>
   /** No saved reviews yet: go and make some. */
   onReviewGames: () => void
+  onPlayOut: (request: PlayOutRequest) => void
   art: PieceArt | null
   theme: BoardTheme
 }
@@ -59,12 +63,12 @@ function PositionThumbnail({ fen, art, theme }: { fen: string; art: PieceArt | n
 
 /**
  * Insights: what your reviewed games say about your play, taken together.
- * Read from the saved reviews on this device: which phase costs you most,
+ * Read from saved reviews on this device, including accuracy by phase,
  * how your openings go, the positions you have gone wrong in more than once,
  * and whether the clock is behind your costly moves. Every line opens the
  * game it is about, at the position it is about.
  */
-export function InsightsDialog({ open, onClose, playerNames, onRememberName, onOpenGame, onReviewGames, art, theme }: Props) {
+export function InsightsDialog({ open, onClose, playerNames, onRememberName, onOpenGame, onReviewGames, onPlayOut, art, theme }: Props) {
   const panelRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
   const askId = useId()
@@ -72,6 +76,8 @@ export function InsightsDialog({ open, onClose, playerNames, onRememberName, onO
   const openingsId = useId()
   const repeatsId = useId()
   const clockId = useId()
+  const [{ cards, readAt }, setDeck] = useState<{ cards: DeckCard[]; readAt: number }>({ cards: [], readAt: 0 })
+  const ids = useMemo(() => new Set(cards.map(card => card.id)), [cards])
   const [source, setSource] = useState<InsightsSource | null>(null)
   const [read, setRead] = useState<{ names: readonly string[]; result: InsightsResult } | null>(null)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
@@ -87,6 +93,9 @@ export function InsightsDialog({ open, onClose, playerNames, onRememberName, onO
   useEffect(() => {
     if (!open) return
     const controller = new AbortController()
+    loadDeck().then(deck => {
+      if (!controller.signal.aborted) setDeck({ cards: deck.cards, readAt: Date.now() })
+    }).catch(() => {})
     loadInsightsSource({ signal: controller.signal })
       .then(setSource, reason => {
         if (!controller.signal.aborted) setError(errorText(reason, 'Your saved reviews could not be read.'))
@@ -123,6 +132,15 @@ export function InsightsDialog({ open, onClose, playerNames, onRememberName, onO
   // Asked for the first time, the player in the most games is most likely the reader, as the background list assumes.
   const picked = chosen || (!playerNames.length && !adding ? choices[0]?.name ?? '' : '')
   const chosenValid = choices.some(player => player.name === picked)
+
+  const practise = (title: string, include: Parameters<typeof focusMoves>[2]) => {
+    const moves = focusMoves(result?.games ?? [], ids, include)
+    const count = moves.length ? selectExercises(cards, readAt, moves).length : 0
+    return count ? <button type="button" className="btn-cancel insights-train"
+      onClick={() => onPlayOut({ kind: 'focus', title, moves })}>
+      Play it out · {title} · {plural(count, 'position')}
+    </button> : null
+  }
 
   const openGame = (reviewId: string, ply?: number) => {
     setError(null)
@@ -233,6 +251,7 @@ export function InsightsDialog({ open, onClose, playerNames, onRememberName, onO
                         <span className="insights-phase-accuracy">accuracy {formatAccuracyValue(phase.accuracy)}</span>
                         <span className="insights-phase-costly">{plural(phase.costly, 'costly move')} in {plural(phase.moves, 'move')}</span>
                       </div>
+                      {practise(getPhaseLabel(phase.phase), move => move.phase === phase.phase)}
                       {phase.phase === insights.weakest && phase.examples.length > 0 && (
                         <ul className="insights-moves" aria-label={`Your costliest ${getPhaseLabel(phase.phase).toLowerCase()} moves`}>
                           {phase.examples.map(move => <li key={`${move.reviewId}:${move.ply}`}>{moveButton(move)}</li>)}
@@ -261,6 +280,7 @@ export function InsightsDialog({ open, onClose, playerNames, onRememberName, onO
                                 {entry.accuracy !== null && <> · accuracy {formatAccuracyValue(entry.accuracy)}</>}
                               </span>
                             </button>
+                            {expanded && practise(entry.family, (_move, game) => game.opening?.family === entry.family)}
                             {expanded && (
                               <ul className="insights-opening-games">
                                 {entry.list.map(game => (
@@ -312,6 +332,7 @@ export function InsightsDialog({ open, onClose, playerNames, onRememberName, onO
                   : (
                     <>
                       {clock.verdict && <p className="insights-lead">{clock.verdict}</p>}
+                      {practise('Short of time', move => move.lowClock === true)}
                       <dl className="insights-clock">
                         {clock.low && <><dt>Short of time</dt><dd>{clock.low}</dd></>}
                         {clock.spare && <><dt>With time to spare</dt><dd>{clock.spare}</dd></>}
@@ -324,6 +345,10 @@ export function InsightsDialog({ open, onClose, playerNames, onRememberName, onO
                   )}
               </section>
 
+              {!!result?.duplicates && <p className="bulk-message">
+                Counted each game once. Left out {plural(result.duplicates, 'additional review')}.
+                {result.inferredDuplicates > 0 && ' Without a game link, identical moves and matching game details can also describe a rematch.'}
+              </p>}
               {leftOut.map(line => <p key={line} className="bulk-message">{line}</p>)}
             </>
           )}

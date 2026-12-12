@@ -23,6 +23,8 @@ export type InsightsSource = {
 export type InsightsResult = {
   insights: Insights
   games: InsightGame[]
+  duplicates: number
+  inferredDuplicates: number
   /** Reviews that could not be read for Insights, on top of the source's. */
   unreadable: number
 }
@@ -67,7 +69,9 @@ export async function loadInsightsSource({ signal }: Options = {}): Promise<Insi
 
 /** The players across the saved reviews, most games first: who to ask "which one is you" about. */
 export function playersOf(source: InsightsSource): Array<{ name: string; games: number }> {
-  return playersByGames(source.reviews.map(review => review.pgn), Infinity)
+  const games = new Map<string, string>()
+  for (const review of source.reviews) games.set(identity(review, headersOf(review)), review.pgn)
+  return playersByGames([...games.values()], Infinity)
 }
 
 function headersOf(review: SavedReview): Record<string, string> {
@@ -79,8 +83,29 @@ function headersOf(review: SavedReview): Record<string, string> {
   return headers
 }
 
+/** A review is a run, not a game. Prefer stable platform IDs over mutable
+ * PGN annotations, then require matching players, metadata and full line.
+ * Retain all runs in storage for comparison. */
+function identity(review: SavedReview, headers: Record<string, string>) {
+  for (const link of [headers.Link, headers.Site]) {
+    const lichess = link?.match(/^https?:\/\/(?:www\.)?lichess\.org\/(?:game\/)?([A-Za-z0-9]{8})(?:[A-Za-z0-9]{4})?(?:[/?#]|$)/i)
+    if (lichess) return 'lichess/' + lichess[1]
+    const chessCom = link?.match(/^https?:\/\/(?:www\.)?chess\.com\/game\/(live|daily)\/(\d+)(?:[/?#]|$)/i)
+    if (chessCom) return chessCom[1] + '/' + chessCom[2]
+  }
+  return 'inferred/' + JSON.stringify([review.lineKey, headers.White, headers.Black, headers.Site,
+    headers.UTCDate ?? headers.Date, headers.UTCTime, headers.Round, headers.Event, headers.Link])
+}
+
+function preferred(a: SavedReview, b: SavedReview) {
+  if (a.complete !== b.complete) return a.complete
+  return a.settings.depth !== b.settings.depth ? a.settings.depth > b.settings.depth : a.finishedAt > b.finishedAt
+}
+
 export async function insightsFor(source: InsightsSource, names: readonly string[], { signal, onProgress }: Options = {}): Promise<InsightsResult> {
-  const games: InsightGame[] = []
+  const distinct = new Map<string, { review: SavedReview; game: InsightGame }>()
+  let duplicates = 0
+  let inferredDuplicates = 0
   let notYours = 0
   let unreadable = 0
   let sliceStart = performance.now()
@@ -100,12 +125,19 @@ export async function insightsFor(source: InsightsSource, names: readonly string
         game = readInsightGameAs(review, whose.side, source.table)
         readings.set(key, game)
       }
-      games.push(game)
+      const keyOfGame = identity(review, headersOf(review))
+      const prior = distinct.get(keyOfGame)
+      if (prior) {
+        duplicates++
+        if (keyOfGame.startsWith('inferred/')) inferredDuplicates++
+      }
+      if (!prior || preferred(review, prior.review)) distinct.set(keyOfGame, { review, game })
     } catch {
       // A review whose game no longer parses (it was saved by an older build) is left out, and said so.
       unreadable += 1
     }
   }
   onProgress?.(source.reviews.length, source.reviews.length)
-  return { insights: summarizeInsights(games, notYours), games, unreadable }
+  const games = Array.from(distinct.values(), entry => entry.game)
+  return { insights: summarizeInsights(games, notYours), games, unreadable, duplicates, inferredDuplicates }
 }

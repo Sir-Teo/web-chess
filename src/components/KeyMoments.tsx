@@ -50,6 +50,7 @@ type Props = {
     /** The row's own action: practice the position (Coach) or try the engine's move (Pro). */
     onRowAction: (row: ReviewRow) => void
     onPractice: () => void
+    onPlayOut?: (row: ReviewRow) => void
     /**
      * The reviewed line's positions, from its root, and the report's readings
      * by position: what a why-line is read off (`whyLines.ts`).
@@ -76,7 +77,7 @@ const movePrefix = (row: ReviewRow) => (row.sideToMove === 'w' ? `${row.moveNumb
 const moveName = (row: ReviewRow) => `${movePrefix(row)} ${row.san}`
 
 export function KeyMoments({
-    moments, boardNodeIndex, reachable, experience, notes, hideAnswers, emptyCopy, onGoTo, onStep, onRowAction, onPractice,
+    moments, boardNodeIndex, reachable, experience, notes, hideAnswers, emptyCopy, onGoTo, onStep, onRowAction, onPractice, onPlayOut,
     positions, readings, onWhyPreview, onWhyPreviewEnd, onWhyPlay, onShare, ref,
 }: Props) {
     const headingId = useId()
@@ -85,6 +86,8 @@ export function KeyMoments({
     const previous = previousKeyMoment(moments.all, boardNodeIndex)
     const position = keyMomentPosition(moments.all, boardNodeIndex)
     const practicable = moments.practicable.length
+    const chosen = moments.practicable.find(m => m.ply - 1 === boardNodeIndex)
+        ?? moments.practicable.find(m => m.ply === boardNodeIndex) ?? moments.practicable[0]
     // The faults the board stands at, before the move or just after it: the
     // one Next lands on, and the one a row of the move list goes to. Both,
     // where one fault answers another. Only these are explained.
@@ -223,6 +226,11 @@ export function KeyMoments({
             {practicable > 0 && (
                 <button type="button" className="key-moments-practice" onClick={onPractice}>
                     <IconPlay aria-hidden="true" /> Practice {practicable === 1 ? 'this moment' : `these ${practicable} moments`}
+                </button>
+            )}
+            {onPlayOut && chosen && (
+                <button type="button" className="key-moments-practice" onClick={() => onPlayOut(chosen)}>
+                    Play it out · before {moveName(chosen)}
                 </button>
             )}
             {(['costly', 'missed', 'good'] as const).filter(group => moments[group].length > 0).map(group => (

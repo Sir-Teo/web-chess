@@ -43,7 +43,7 @@ export type PracticeVerdict =
  * move. Each move is read at the deepest depth that scored both, because a
  * search stopped by its time cap can leave one line a depth ahead.
  */
-export function judgePracticeLines(lines: string[], expectedUci: string, attemptUci: string): PracticeVerdict {
+export function judgePracticeLines(lines: string[], expectedUci: string, attemptUci: string, minDepth = 0): PracticeVerdict {
   const expected = expectedUci.trim().toLowerCase()
   const attempt = attemptUci.trim().toLowerCase()
   const scores = new Map<string, Map<number, number>>()
@@ -63,7 +63,7 @@ export function judgePracticeLines(lines: string[], expectedUci: string, attempt
   const attemptScores = scores.get(attempt)
   if (!expectedScores || !attemptScores) return { kind: 'unknown' }
   const depth = Math.max(-1, ...[...attemptScores.keys()].filter(key => expectedScores.has(key)))
-  if (depth < 0) return { kind: 'unknown' }
+  if (depth < minDepth) return { kind: 'unknown' }
 
   const expectedScore = expectedScores.get(depth)!
   const attemptScore = attemptScores.get(depth)!
@@ -74,11 +74,16 @@ export function judgePracticeLines(lines: string[], expectedUci: string, attempt
   return quality === 'excellent' ? { kind: 'accepted' } : { kind: 'rejected', quality }
 }
 
+export type PracticePosition = { fen: string; rootFen?: string; historyMoves?: string[]; depth: number }
+type Comparison = PracticePosition & { expectedUci: string; attemptUci: string }
+
 export type PracticeJudge = {
+  /** Unrestricted search for the reply or the next question. Never grade a partial result. */
+  best: (input: PracticePosition) => Promise<string | null>
   /** Boot the engine now, so the first judgement does not wait for it. */
   warm: () => void
   /** Judge one attempt. Never rejects: anything that goes wrong is `unknown`. */
-  judge: (input: { fen: string; expectedUci: string; attemptUci: string; depth: number }) => Promise<PracticeVerdict>
+  judge: (input: Comparison) => Promise<PracticeVerdict>
   /** Stop the engine. A judgement still in flight answers `unknown`. */
   dispose: () => void
 }
@@ -107,8 +112,8 @@ export function createPracticeJudge(
   }
 
   const boot = (): Promise<EngineProcess> => {
-    if (engine) return Promise.resolve(engine)
     if (booting) return booting
+    if (engine) return Promise.resolve(engine)
     booting = (async () => {
       const process = create(profile)
       engine = process
@@ -127,31 +132,60 @@ export function createPracticeJudge(
     return booting
   }
 
-  const run = async (input: { fen: string; expectedUci: string; attemptUci: string; depth: number }): Promise<PracticeVerdict> => {
+  const run = async (input: Comparison): Promise<PracticeVerdict> => {
     if (disposed) return { kind: 'unknown' }
     try {
       const process = await boot()
       if (disposed) return { kind: 'unknown' }
       process.lines.length = 0
-      process.send(buildPositionCommand(input.fen))
+      process.send('setoption name MultiPV value 2')
+      process.send(buildPositionCommand(input.fen, input.historyMoves, input.rootFen))
       process.send(buildGoCommand('custom', { depth: input.depth, movetime: capMs }, [input.expectedUci, input.attemptUci]))
       await process.await(line => line.startsWith('bestmove '), capMs + graceMs, 'bestmove')
-      return judgePracticeLines(process.lines, input.expectedUci, input.attemptUci)
+      return judgePracticeLines(process.lines, input.expectedUci, input.attemptUci, input.historyMoves ? input.depth : 0)
     } catch {
       discard()
       return { kind: 'unknown' }
     }
   }
 
+  const best = async (input: PracticePosition): Promise<string | null> => {
+    if (disposed) return null
+    try {
+      const process = await boot()
+      if (disposed) return null
+      process.lines.length = 0
+      process.send('setoption name MultiPV value 1')
+      process.send('setoption name Clear Hash')
+      process.send('isready')
+      await process.await(line => line === 'readyok', capMs, 'readyok')
+      process.lines.length = 0
+      process.send(buildPositionCommand(input.fen, input.historyMoves, input.rootFen))
+      process.send(buildGoCommand('custom', { depth: input.depth, movetime: capMs }))
+      await process.await(line => line.startsWith('bestmove '), capMs + graceMs, 'bestmove')
+      const move = process.lines.find(line => line.startsWith('bestmove '))?.split(' ')[1]
+      if (!move) return null
+      for (const line of process.lines) {
+        const info = parseInfoLine(line)
+        if (info && info.depth >= input.depth && !info.scoreBound && info.multipv === 1
+          && info.pv[0] === move && typeof scoreToCp(info.cp, info.mate) === 'number') return move
+      }
+    } catch { discard() }
+    return null
+  }
+
+  const enqueue = <T>(work: () => Promise<T>) => {
+    const next = queue.then(work)
+    queue = next.catch(() => undefined)
+    return next
+  }
+
   return {
     warm: () => {
       if (!disposed) boot().catch(() => undefined)
     },
-    judge: input => {
-      const next = queue.then(() => run(input))
-      queue = next.catch(() => undefined)
-      return next
-    },
+    judge: input => enqueue(() => run(input)),
+    best: input => enqueue(() => best(input)),
     dispose: () => {
       disposed = true
       discard()

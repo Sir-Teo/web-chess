@@ -34,7 +34,8 @@ export function syncRenderedBoardAccessibility(
   selectedSquare: Square | null,
   legalTargets: Square[],
   blindfold = false,
-  { keyboardHelpId, premove = false, queuedPremove = null }: {
+  { keyboardHelpId, premove = false, queuedPremove = null, boardId = 'chessboard' }: {
+    boardId?: string
     keyboardHelpId?: string
     premove?: boolean
     queuedPremove?: { from: Square; to: Square } | null
@@ -44,7 +45,7 @@ export function syncRenderedBoardAccessibility(
   let foundBoard = false
 
   for (const square of BOARD_SQUARES) {
-    const squareEl = document.getElementById(`chessboard-square-${square}`)
+    const squareEl = document.getElementById(`${boardId}-square-${square}`)
     if (!squareEl) continue
     foundBoard = true
 

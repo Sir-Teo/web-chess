@@ -273,3 +273,13 @@
         grid-column: 1 / -1;
     }
 }
+
+.insights-dialog .insights-train {
+    margin-block: .4rem;
+    min-height: 40px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: .8rem;
+    color: var(--accent-ink);
+}

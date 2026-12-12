@@ -1,4 +1,4 @@
-import { Chess, type Square } from 'chess.js'
+import { Chess } from 'chess.js'
 import type { DeckCard, DeckOutcome } from './mistakeDeck'
 
 /** A move tried on a card: what it is, and the position it leads to. */
@@ -12,19 +12,6 @@ function tryMove(fen: string, move: string | { from: string; to: string; promoti
   } catch {
     return null
   }
-}
-
-/**
- * A move dragged or clicked on the board. A pawn reaching the last rank
- * becomes the piece the answer promotes to when it is the answer's move, and
- * a queen otherwise: the deck asks for the idea, not for a promotion dialog.
- */
-export function attemptFromSquares(card: Pick<DeckCard, 'fen' | 'bestUci'>, from: string, to: string): DeckAttempt | null {
-  const promotion = card.bestUci.slice(0, 4) === `${from}${to}` && card.bestUci.length === 5 ? card.bestUci[4] : 'q'
-  const chess = new Chess(card.fen)
-  const piece = chess.get(from as Square)
-  const promotes = piece?.type === 'p' && (to[1] === '8' || to[1] === '1')
-  return tryMove(card.fen, { from, to, ...(promotes ? { promotion } : {}) })
 }
 
 /** A move typed as SAN ("Nf3", "exd5", "O-O") or as UCI ("g1f3"). */

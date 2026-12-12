@@ -35,12 +35,15 @@ Live at <https://teozeng.dev/web-chess/>.
   after another while you play, saved as reviews, with your costly moves
   added to the mistake deck. The list carries on after the tab is closed and
   opened again, and only one tab works on it at a time.
-- Insights from your games: across your saved reviews, which phase costs
-  you most, how each opening goes for you, the positions you have gone wrong
-  in more than once (pictured), and whether running short of time is behind
-  your costly moves. Every line opens that game at that position.
+- Insights counts each game once across saved reviews. Compare accuracy by
+  phase, results by opening, repeated mistakes and moves played short of
+  time. Open the game at the position or practise a selection.
 
 **Practice**
+- [Play it out](docs/play-it-out.md) offers up to three positions from your
+  games. Find a better move, face a local Stockfish reply and find the
+  follow-up. Compare your line with the game, one move at a time. Try the
+  example from the empty mistake deck or search Commands for **Play it out**.
 - Drill a line from memory, and replay your own critical moments. Any move
   the review would grade Excellent counts, not only the engine's.
 - A mistake deck: every review adds your own mistakes, blunders and missed
