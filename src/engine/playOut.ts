@@ -1,4 +1,4 @@
-import { Chess, type Square } from 'chess.js'
+import { Chess } from 'chess.js'
 import { MIN_REVIEW_GRADING_DEPTH, pvLineMoves, type ReviewRow } from './analysis'
 import type { BulkItem } from './bulkReview'
 import type { InsightGame } from './insights'
@@ -214,27 +214,4 @@ async function findBranch(
     if (!expected || !legal.some(move => move.lan === expected)) return skipped
     return { next: { reply, expected, position } }
   } catch { return skipped }
-}
-
-const names = { p: 'pawn', r: 'rook', n: 'knight', b: 'bishop', q: 'queen', k: 'king' }
-
-/** All claims are about what happened on this line, never about all defenses. */
-export function explainLine(fen: string, moves: string[]) {
-  const board = new Chess(fen)
-  const first = board.move(moves[0]!)
-  const king = board.findPiece({ type: 'k', color: board.turn() })[0]
-  const thirdTarget = moves[2]?.slice(2, 4) as Square | undefined
-  const fork = king && thirdTarget && first.piece === 'n' && board.isCheck()
-    && board.attackers(king, first.color).includes(first.to)
-    && board.attackers(thirdTarget, first.color).includes(first.to)
-    && board.get(thirdTarget)?.color === board.turn()
-  const reply = moves[1] ? board.move(moves[1]) : null
-  const last = moves[2] ? board.move(moves[2]) : first
-  if (board.isCheckmate()) return { text: `${last === first && reply ? reply.san : last.san} is checkmate.`, squares: [] }
-  if (fork && last.captured && last.from === first.to && reply?.piece === 'k' && reply.to !== thirdTarget) {
-    return { text: `The knight on ${first.to} checks the king on ${king} and attacks the ${names[last.captured]} on ${last.to}. After ${reply.san}, the knight takes it.`, squares: [first.to, king, last.to] }
-  }
-  if (last.isEnPassant()) return { text: `${last.san} takes the pawn en passant.`, squares: [last.to] }
-  if (last.captured) return { text: `${last.san} takes the ${names[last.captured]} on ${last.to}.`, squares: [last.to] }
-  return { text: 'Compare the two lines on the board, one move at a time.', squares: [] }
 }

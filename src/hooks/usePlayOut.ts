@@ -96,7 +96,7 @@ export function usePlayOut(exercise: Exercise, onChanged: (deck: StoredDeck) => 
     if (move.uci !== expected) {
       setBusy('Checking your move…')
       const verdict = step.kind === 'first' && move.uci === card.playedUci
-        ? { kind: 'played' } : await judge.judge({ ...position, expectedUci: expected, attemptUci: move.uci })
+        ? { kind: 'played' } : await judge.judge({ ...position, expectedUci: expected, attemptUci: move.uci, confirmClose: true })
       if (active.current !== judge) return
       if (verdict.kind !== 'accepted') {
         setBusy('')

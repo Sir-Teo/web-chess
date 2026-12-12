@@ -105,6 +105,35 @@ describe('createPracticeJudge', () => {
     expect(log.at(-1)).toBe('terminated')
   })
 
+  it('rechecks a close rejection at depth 18 and credits a sound alternative', async () => {
+    const log: string[] = []
+    const judge = createPracticeJudge(profile, {
+      create: () => fakeProcess(command => {
+        const deeper = command.startsWith('go depth 18 ')
+        const depth = deeper ? 18 : 12
+        return [info(depth, 1, 'cp 85', 'h1h8'), info(depth, 2, deeper ? 'cp 86' : 'cp 62', 'e1g1'), 'bestmove h1h8']
+      }, log),
+    })
+    expect(await judge.judge({ ...input, depth: 12, confirmClose: true })).toEqual({ kind: 'accepted' })
+    expect(log.filter(line => line.startsWith('go '))).toEqual([
+      expect.stringMatching(/^go depth 12 movetime [1-9]/), expect.stringMatching(/^go depth 18 movetime [1-9]/),
+    ])
+    judge.dispose()
+  })
+
+  it('does not penalize an incomplete confirmation and skips it for a clear miss', async () => {
+    const log: string[] = []
+    let score = 'cp 62'
+    const judge = createPracticeJudge(profile, {
+      create: () => fakeProcess(() => [info(16, 1, 'cp 85', 'h1h8'), info(16, 2, score, 'e1g1'), 'bestmove h1h8'], log),
+    })
+    expect(await judge.judge({ ...input, confirmClose: true })).toEqual({ kind: 'unknown' })
+    score = 'cp -500'
+    expect(await judge.judge({ ...input, confirmClose: true })).toMatchObject({ kind: 'rejected' })
+    expect(log.filter(line => line.startsWith('go depth 18 '))).toHaveLength(1)
+    judge.dispose()
+  })
+
   it('answers unknown when the engine never answers, and boots a fresh one next time', async () => {
     const log: string[] = []
     let created = 0

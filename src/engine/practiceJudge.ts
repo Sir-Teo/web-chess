@@ -75,7 +75,12 @@ export function judgePracticeLines(lines: string[], expectedUci: string, attempt
 }
 
 export type PracticePosition = { fen: string; rootFen?: string; historyMoves?: string[]; depth: number }
-type Comparison = PracticePosition & { expectedUci: string; attemptUci: string }
+type Comparison = PracticePosition & {
+  expectedUci: string
+  attemptUci: string
+  /** Use the remaining answer budget to confirm a borderline rejection. */
+  confirmClose?: boolean
+}
 
 export type PracticeJudge = {
   /** Unrestricted search for the reply or the next question. Never grade a partial result. */
@@ -137,12 +142,27 @@ export function createPracticeJudge(
     try {
       const process = await boot()
       if (disposed) return { kind: 'unknown' }
-      process.lines.length = 0
-      process.send('setoption name MultiPV value 2')
-      process.send(buildPositionCommand(input.fen, input.historyMoves, input.rootFen))
-      process.send(buildGoCommand('custom', { depth: input.depth, movetime: capMs }, [input.expectedUci, input.attemptUci]))
-      await process.await(line => line.startsWith('bestmove '), capMs + graceMs, 'bestmove')
-      return judgePracticeLines(process.lines, input.expectedUci, input.attemptUci, input.historyMoves ? input.depth : 0)
+      const deadline = performance.now() + PRACTICE_JUDGE_CAP_MS
+      const grace = input.confirmClose ? Math.min(150, graceMs) : graceMs
+      const compare = async (depth: number): Promise<PracticeVerdict> => {
+        const budget = input.confirmClose ? Math.floor(deadline - performance.now() - grace) : capMs
+        if (budget <= 0 || disposed) return { kind: 'unknown' }
+        process.lines.length = 0
+        process.send('setoption name MultiPV value 2')
+        if (input.confirmClose) process.send('setoption name Clear Hash')
+        process.send(buildPositionCommand(input.fen, input.historyMoves, input.rootFen))
+        process.send(buildGoCommand('custom', { depth, movetime: budget }, [input.expectedUci, input.attemptUci]))
+        await process.await(line => line.startsWith('bestmove '), budget + grace, 'bestmove')
+        const minimum = input.confirmClose || input.historyMoves ? depth : 0
+        return judgePracticeLines(process.lines, input.expectedUci, input.attemptUci, minimum)
+      }
+      const initial = await compare(input.depth)
+      // At lower depths the order of two nearly equal candidates can flip.
+      // Never penalize an incomplete confirmation or relax the grading bar.
+      if (input.confirmClose && input.depth < 18 && initial.kind === 'rejected' && initial.quality === 'good') {
+        return await compare(18)
+      }
+      return initial
     } catch {
       discard()
       return { kind: 'unknown' }

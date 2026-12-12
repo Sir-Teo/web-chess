@@ -5,7 +5,8 @@ import {
   deckCardId, gameKeyOf, localDay, mergeDeckBackup, NEW_CARDS_PER_DAY, readDeckCard,
   type DeckCard, type PlayOutResult,
 } from './mistakeDeck'
-import { attachSource, batchMoves, explainLine, followUp, SAMPLE, searchPosition, selectExercises, validExercise, type Exercise } from './playOut'
+import { attachSource, batchMoves, followUp, SAMPLE, searchPosition, selectExercises, validExercise, type Exercise } from './playOut'
+import { explainLine } from './practiceExplanation'
 import type { SavedReviewSummary } from './savedReviews'
 
 const now = new Date(2026, 11, 12, 12).getTime()

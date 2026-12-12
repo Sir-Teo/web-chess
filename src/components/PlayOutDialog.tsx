@@ -4,9 +4,10 @@ import { attemptFromText } from '../engine/deckSession'
 import { loadDeck, type StoredDeck } from '../engine/deckStorage'
 import { localDay, type PlayOutResult } from '../engine/mistakeDeck'
 import {
-  attachSource, explainLine, fromMoment, SAMPLE, selectExercises, validExercise,
+  attachSource, fromMoment, SAMPLE, selectExercises, validExercise,
   type Exercise, type PlayOutRequest,
 } from '../engine/playOut'
+import { describePracticeLine, explainLine } from '../engine/practiceExplanation'
 import { listSavedReviews } from '../engine/savedReviewStorage'
 import { useModalFocus } from '../hooks/useModalFocus'
 import { usePlayOut, type ExerciseResult } from '../hooks/usePlayOut'
@@ -141,7 +142,10 @@ function Question({ exercise, theme, pieces, onClose, onOpenGame, onChanged, onN
   const { step, position, expected, answer, message, busy, warning, hint } = usePlayOut(exercise, onChanged)
   const [view, setView] = useState<{ line: number; index: number } | null>(null)
   const [sourceError, setSourceError] = useState(false)
-  const prompt = useRef<HTMLParagraphElement>(null)
+  const prompt = useRef<HTMLDivElement>(null)
+  // Focus restores the keyboard position. A persistent live region carries
+  // updates even when the screen reader restores focus silently after the
+  // old move field disappears, or when a reply arrives without a focus change.
   useEffect(() => { prompt.current?.focus() }, [step.kind])
   const done = step.kind === 'done' ? step : null
   const why = done ? explainLine(card.fen, done.moves) : null
@@ -149,25 +153,35 @@ function Question({ exercise, theme, pieces, onClose, onOpenGame, onChanged, onN
   const moves = done ? done.moves : step.kind === 'second' ? [step.first, step.next.reply]
     : step.kind === 'reply' ? [step.first] : []
   const lines = [pvLineMoves(card.fen, moves), pvLineMoves(card.fen, game)]
-  const active = view ?? { line: 0, index: why?.squares.length === 3 ? 0 : moves.length - 1 }
+  const active = view ?? { line: 0, index: why?.index ?? moves.length - 1 }
   const shown = lines[active.line]?.[active.index]
-  const squares = active.index === 0 && active.line === 0 && why?.squares.length === 3 ? why.squares
+  const squares = active.index === why?.index && active.line === 0 && why.squares.length ? why.squares
     : shown ? [shown.uci.slice(0, 2), shown.uci.slice(2, 4)] : []
   const side = card.side === 'w' ? 'White' : 'Black'
-  const status = busy || message
+  const status = step.kind === 'reply' ? '' : busy || message
+  const spoken = step.kind === 'second' || step.kind === 'reply' ? describePracticeLine(card.fen, moves).join(' ') : ''
+  const announcement = done ? `${done.end ?? 'Compare the lines.'} ${why?.text} First move. ${outcomeText[done.result.first]}. Follow-up. ${outcomeText[done.result.second]}.`
+    : step.kind === 'second' ? `${spoken} ${side} to move. What comes next?`
+      : step.kind === 'reply' ? `${spoken} Checking the reply.` : `${side} to move. Find a better move.`
+  const comparison = done && view && (shown
+    ? `${view.line ? 'Game' : 'Practice'}. ${describePracticeLine(card.fen, view.line ? game : moves)[view.index]}`
+    : `Start position. ${side} to move.`)
   return <>
     <div className="dialog-body">
       <div className="deck-card">
-        <p ref={prompt} tabIndex={-1} className="deck-prompt" aria-live="polite">
-          {done ? <><strong>{done.end ?? 'Compare the lines.'}</strong> {why?.text}</>
+        <span role="status" aria-atomic="true" className="visually-hidden">{step.kind !== 'first' && announcement}</span>
+        <div ref={prompt} tabIndex={-1} className="deck-prompt" role="group"
+          aria-label={step.kind === 'first' ? announcement : done ? 'Comparison' : step.kind === 'reply' ? 'Reply' : 'Follow-up'}>
+          <span aria-hidden="true">{done ? <><strong>{done.end ?? 'Compare the lines.'}</strong> {why?.text}</>
             : step.kind === 'reply' ? <><strong>{lines[0]?.[0]?.numbered}</strong> · Checking the reply…</>
             : step.kind === 'second' ? <><strong>{lines[0]!.map(m => m.numbered).join(' ')}</strong> · {side} to move. What comes next?</>
-              : <><strong>{side} to move.</strong> Find a better move.</>}
-        </p>
+              : <><strong>{side} to move.</strong> Find a better move.</>}</span>
+        </div>
         <PracticeBoard key={step.kind} position={done || step.kind === 'reply' ? shown?.fenAfter ?? card.fen : position.fen}
           side={card.side} theme={theme} pieces={pieces} enabled={!done && !busy}
           highlighted={squares} onMove={answer} hideField={Boolean(done)} />
         {done ? <>
+          <span className="visually-hidden" role="status">{comparison}</span>
           <div className="play-out-lines">
             {lines.map((line, i) => <div key={i}>
               <strong>{i ? 'Game' : 'Practice'}</strong>
@@ -183,7 +197,10 @@ function Question({ exercise, theme, pieces, onClose, onOpenGame, onChanged, onN
             {card.context?.loss !== undefined && <> · Winning chances fell by {card.context.loss.toFixed(1)} percentage points</>}
             <br />First move · {outcomeText[done.result.first]}<br />Follow-up · {outcomeText[done.result.second]}</p>
           {sourceError && <p role="alert">That saved review is no longer available.</p>}
-        </> : <p role="status" className="deck-status">{status || (step.kind === 'second' ? 'Finish the idea.' : 'Choose a piece or enter a move.')}</p>}
+        </> : <p className="deck-status">
+          <span role="status">{status}</span>
+          {!status && (step.kind === 'second' ? 'Finish the idea.' : step.kind === 'first' ? 'Choose a piece or enter a move.' : '')}
+        </p>}
         {warning && <p role="alert" className="deck-error">{warning}</p>}
       </div>
     </div>
