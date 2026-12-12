@@ -23,7 +23,7 @@ export function sameEvaluationEngine(a: EvaluationEngine | undefined, b: Evaluat
 }
 
 export function evaluationEngineLabel(engine: EvaluationEngine): string {
-  const profile = engineProfiles.find(item => item.id === engine.profile)?.name ?? engine.profile
+  const profile = engine.profile === 'native' ? 'Native' : engineProfiles.find(item => item.id === engine.profile)?.name ?? engine.profile
   return `${engine.name} · ${profile} · build ${engine.version}`
 }
 

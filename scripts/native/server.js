@@ -17,8 +17,10 @@ export async function launch(config = configuration(), port = Number(process.env
   const root = resolve('dist')
   const nonce = randomBytes(32).toString('hex')
   const info = JSON.stringify({...config.meta, nonce}).replaceAll('<','\\u003c')
-  const html = readFileSync(resolve(root,'index.html'),'utf8').replace('<head>',`<head><script>window.__webChessNative=${info}</script>`)
-  if (!html.includes(nonce)) throw Error('Build the app first with npm run build.')
+  // Vite replaces hashed asset names on each build. A running launcher must
+  // serve the current HTML even when a new dist was built after it started.
+  const renderIndex = () => readFileSync(resolve(root,'index.html'),'utf8').replace('<head>',`<head><script>window.__webChessNative=${info}</script>`)
+  if (!renderIndex().includes(nonce)) throw Error('Build the app first with npm run build.')
   const worker = readFileSync(new URL('worker.js',import.meta.url))
   let address
   const server = createServer((req,res) => {
@@ -40,7 +42,13 @@ export async function launch(config = configuration(), port = Number(process.env
     const file = resolve(root,name)
     if (!file.startsWith(root+sep) || /[\0\\:]/.test(name)) return end(403)
     res.setHeader('Content-Type',types[extname(file)] || 'application/octet-stream')
-    if (name === 'index.html') return end(200,html)
+    if (name === 'index.html') {
+      try {
+        const html = renderIndex()
+        if (html.includes(nonce)) return end(200,html)
+      } catch { /* A rebuild may briefly remove dist. */ }
+      return end(503,'The local build is being replaced. Reload after the build completes.')
+    }
     if (name === 'native-worker.js') return end(200,worker)
     if (name === 'sw.js' || !statSync(file,{throwIfNoEntry:false})?.isFile()) return end(404)
     createReadStream(file).on('error',()=>res.destroy()).pipe(res)
