@@ -29,15 +29,14 @@ export function DeckReviewNote({ offer, onChoose, onDecline, onPractise }: Props
       <section className="deck-review-note" aria-labelledby="deck-review-note-title">
         <h3 id="deck-review-note-title"><span className="section-icon"><IconRefresh /></span> Practise your mistakes</h3>
         <p className="panel-copy small">
-          Which side were you? Your costly moves from this game go to your mistake deck, to be asked again until the
-          better move comes without thinking.
+          Which side were you? Save your missed moves to practise them again later.
         </p>
         <div className="inline-actions deck-review-sides">
           {/* One inline label each: as flex items, the name would sit apart from its side. */}
-          <button type="button" onClick={() => onChoose(['w'])}>
+          <button type="button" data-side="white" onClick={() => onChoose(['w'])}>
             <span>I was White{offer.white && <span className="deck-review-name"> ({offer.white})</span>}</span>
           </button>
-          <button type="button" onClick={() => onChoose(['b'])}>
+          <button type="button" data-side="black" onClick={() => onChoose(['b'])}>
             <span>I was Black{offer.black && <span className="deck-review-name"> ({offer.black})</span>}</span>
           </button>
           <button type="button" className="quiet" onClick={onDecline}>Neither</button>

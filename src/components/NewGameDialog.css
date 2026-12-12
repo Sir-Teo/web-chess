@@ -1320,3 +1320,11 @@
 .color-piece.random svg:last-child {
     color: var(--text-tertiary);
 }
+
+/* Keep the viewport steady as the phone keyboard opens. Allow larger
+   system text to grow beyond the 16px minimum. */
+@media (max-width: 900px), (pointer: coarse) {
+    .dialog-panel :is(textarea, input[type="text"], input[type="number"], input[type="search"], input[type="password"]) {
+        font-size: max(16px, 0.9rem);
+    }
+}

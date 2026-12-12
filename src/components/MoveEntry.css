@@ -4,7 +4,19 @@
   font-size: 0.75rem;
   color: var(--text-secondary);
 }
-.move-entry summary { cursor: pointer; padding: 0.65rem 0; list-style: none; }
+.move-entry summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  padding: 0.55rem 0.2rem;
+  min-height: 44px;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  list-style: none;
+}
+
+.move-entry[open] summary,
+.move-entry summary:hover { color: var(--accent-ink); }
 /* Drawn rather than left to the browser: on a phone the summary is a flex box
    for its touch height, and a flex summary loses the native marker -- the one
    sign this line opens. */
@@ -12,27 +24,47 @@
 .move-entry summary::before {
   content: '';
   display: inline-block;
-  width: 0;
-  height: 0;
-  margin-right: 0.5rem;
-  border-top: 0.3rem solid transparent;
-  border-bottom: 0.3rem solid transparent;
-  border-left: 0.42rem solid currentColor;
+  flex: none;
+  width: 0.44rem;
+  height: 0.44rem;
+  margin-right: 0.62rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
   transition: transform 120ms ease;
 }
-.move-entry[open] > summary::before { transform: rotate(90deg); }
+.move-entry[open] > summary::before { transform: rotate(45deg); }
 
-/* A disclosure a finger opens. Measured at 375x667: 331x39, five short of the
-   bar every other control on a phone is held to. Not one of 2.5.8's inline
-   exceptions -- it is a block of its own, not a link inside a sentence. */
-@media (max-width: 900px) {
-  .move-entry summary {
-    min-height: 44px;
-    display: flex;
-    align-items: center;
-  }
+.move-entry form {
+  display: grid;
+  gap: 0.48rem;
+  padding: 0.65rem;
+  background: var(--glass-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
 }
-.move-entry form { display: grid; gap: 0.4rem; padding-bottom: 0.5rem; }
+.move-entry-caption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.25rem;
+}
+.move-entry-caption label { font-weight: 600; }
+.move-entry-preview {
+  color: var(--accent-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.move-entry-preview strong { margin-inline-end: 0.45rem; }
+.move-entry-help { color: var(--text-tertiary); }
+.move-entry-help kbd { font: 650 1em var(--font-body); color: var(--text-secondary); }
+.move-entry-row input[aria-invalid="true"] { border-color: var(--danger); }
+.move-entry .error-copy {
+  padding-inline-start: 0.5rem;
+  border-inline-start: 3px solid var(--danger);
+  color: var(--text-primary);
+}
 .move-entry-row { display: flex; gap: 0.4rem; }
 .move-entry-row input {
   min-width: 0;
@@ -43,6 +75,7 @@
   background: var(--bg-elevated);
   color: var(--text-primary);
   font: inherit;
+  font-size: 1rem;
 }
 .move-entry-row input::placeholder { color: var(--text-secondary); opacity: 1; }
 .move-entry-row button { flex-shrink: 0; }

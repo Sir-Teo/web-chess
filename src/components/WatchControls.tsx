@@ -105,7 +105,7 @@ export function WatchControls({
         <div className="watch-controls" ref={stripRef} onFocus={event => revealControl(event.currentTarget, event.target)}>
             {/* ── Navigation ── */}
             <div className="wc-nav" role="group" aria-label="Move navigation">
-                <button type="button" className="wc-btn" onClick={onFirst} disabled={!canGoBack} title="First position (⏮)" aria-label="Go to first position" aria-keyshortcuts="Home">
+                <button type="button" className="wc-btn" onClick={onFirst} disabled={!canGoBack} title="First position (Home)" aria-label="Go to first position" aria-keyshortcuts="Home">
                     <IconSkipBack />
                 </button>
                 <button type="button" className="wc-btn" onClick={onPrev} disabled={!canGoBack} title="Previous move (←)" aria-label="Go to previous move" aria-keyshortcuts="ArrowLeft">
@@ -114,7 +114,7 @@ export function WatchControls({
                 <button type="button" className="wc-btn" onClick={onNext} disabled={!canGoForward} title="Next move (→)" aria-label="Go to next move" aria-keyshortcuts="ArrowRight">
                     <IconChevronRight />
                 </button>
-                <button type="button" className="wc-btn" onClick={onLast} disabled={!canGoForward} title="Last position (⏭)" aria-label="Go to last position" aria-keyshortcuts="End">
+                <button type="button" className="wc-btn" onClick={onLast} disabled={!canGoForward} title="Last position (End)" aria-label="Go to last position" aria-keyshortcuts="End">
                     <IconSkipForward />
                 </button>
             </div>
@@ -179,7 +179,7 @@ export function WatchControls({
                         aria-keyshortcuts="Space"
                         data-testid="autoplay-btn"
                     >
-                        {autoplay ? <><IconPause /> Stop</> : <><IconPlay /> Autoplay</>}
+                        {autoplay ? <><IconPause /> Stop</> : <><IconPlay /> <span className="wc-autoplay-label">Autoplay</span></>}
                     </button>
                 </div>
             )}

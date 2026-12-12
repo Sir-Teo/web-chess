@@ -124,6 +124,7 @@ export function KeyMoments({
                 <button
                     type="button"
                     className="critical-moment-main"
+                    aria-current={moment.ply - 1 === boardNodeIndex ? 'step' : undefined}
                     disabled={!reachable(moment)}
                     title={hideAnswers ? undefined : bestHint ?? undefined}
                     onClick={() => onGoTo(moment)}
@@ -229,8 +230,8 @@ export function KeyMoments({
                 </button>
             )}
             {onPlayOut && chosen && (
-                <button type="button" className="key-moments-practice" onClick={() => onPlayOut(chosen)}>
-                    Play it out · before {moveName(chosen)}
+                <button type="button" className="key-moments-practice key-moment-followup" onClick={() => onPlayOut(chosen)}>
+                    <IconChevronRight aria-hidden="true" /> Play it out · before {moveName(chosen)}
                 </button>
             )}
             {(['costly', 'missed', 'good'] as const).filter(group => moments[group].length > 0).map(group => (

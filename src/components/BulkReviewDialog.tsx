@@ -257,8 +257,8 @@ export function BulkReviewDialog({
           {showForm && (
             <form id={formId} className="bulk-form" onSubmit={event => void fetchAndStart(event)}>
               <p className="bulk-lede">
-                Your recent games, reviewed one after another on this device. Each is saved as a review, and the
-                costly moves you made go to your mistake deck. The list carries on while you play, and after you close the tab.
+                Reviews are saved on this device. Your costly moves go to your mistake deck.
+                You can keep playing or close the tab and resume later.
               </p>
               <span className="dialog-label">Your games on</span>
               <div className="archive-source-row" role="group" aria-label="Where to fetch games from">
@@ -334,7 +334,8 @@ export function BulkReviewDialog({
                   <button type="button" className="btn-cancel" onClick={onInsights}>See what your games say</button>
                 </p>
               )}
-              <div className="bulk-bar" aria-hidden="true">
+              <div className="bulk-bar" role="progressbar" aria-label="Games processed"
+                aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.total - progress.waiting}>
                 <span style={{ width: `${progress.total ? ((progress.total - progress.waiting) / progress.total) * 100 : 0}%` }} />
               </div>
               <ol className="bulk-games" aria-label="Games in the list">

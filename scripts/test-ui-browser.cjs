@@ -861,11 +861,20 @@ async function checkTypedMoveEntry(browser) {
       await page.locator('.move-entry summary').click()
       const input = page.locator('.move-entry input')
       const submit = page.locator('.move-entry').getByRole('button', { name: 'Play move', exact: true })
+      await input.fill('g1f3')
+      const preview = page.locator('.move-entry-preview')
+      assert(await preview.locator('strong').innerText() === 'Nf3' && /g1.*f3/s.test(await preview.innerText()),
+        'coordinate preview did not show the piece move and both squares')
+      await input.press('Escape')
+      assert(!await input.inputValue() && !await preview.textContent() && await input.evaluate(el => el === document.activeElement),
+        'Escape should clear just the draft and its preview')
+      await waitForBoardPiece(page, 'g1', 'White knight')
       await input.fill('e4')
       if (width < 900) await submit.tap(); else await submit.click()
       await waitForBoardPiece(page, 'e4', 'White pawn')
       assert(await input.evaluate(el => document.activeElement === el), 'typing a move lost input focus')
       assert(await input.inputValue() === '', 'the previous move remained in the input')
+      assert(!await preview.textContent(), 'the move preview survived submission')
       await input.fill('e7e5')
       await input.press('Enter')
       await waitForBoardPiece(page, 'e5', 'Black pawn')
@@ -4641,6 +4650,16 @@ async function checkPassAndPlayClockControls(browser) {
       assert(await page.getByRole('group', { name: 'AI speed', exact: true }).count() === 0 && await page.getByRole('button', { name: 'Pause AI', exact: true }).count() === 0, 'pass-and-play clock exposes AI controls')
       await activate(pause()); await resume().waitFor()
       await checkAction(resume())
+      if (width === 375 && scale === 1) {
+        const bar = await page.locator('.bottom').boundingBox()
+        assert(bar.height < 80, 'timed replay controls took more than one row on a phone')
+        const opening = page.locator('.board-meta-opening')
+        await opening.tap()
+        await page.locator('.board-meta-opening[aria-expanded="true"] span').waitFor()
+        await opening.tap()
+        await page.waitForFunction(() => document.querySelector('.board-meta-flow')?.scrollLeft === 0)
+        assert(await opening.getAttribute('aria-expanded') === 'false', 'the opening stayed expanded after a second tap')
+      }
       const held = await clocks(); await page.clock.fastForward(3500)
       assert(await page.locator('.clock-face.running').count() === 0 && JSON.stringify(await clocks()) === JSON.stringify(held), 'visible Pause clock did not hold both banks')
       // Space belongs to the focused native button, so it must activate once.
@@ -16272,8 +16291,14 @@ async function checkResignationEndsTakeback(browser) {
     await page.click('#chessboard-square-e4')
     await page.waitForFunction(() => /Black to move/.test(document.body.innerText), null, { timeout: 5000 })
 
-    await page.getByRole('button', { name: 'Resign the game' }).click()
+    const resign = page.getByRole('button', { name: 'Resign the game' })
+    await resign.click()
+    assert((await page.locator('#resign-notice').innerText()).includes('Black will resign'), 'confirmation did not identify the resigning side')
+    await page.getByRole('button', { name: 'Confirm resignation' }).press('Escape')
+    assert(await resign.isVisible() && !await page.locator('#resign-notice').count(), 'Escape did not cancel resignation')
+    await resign.click()
     await page.getByRole('button', { name: 'Confirm resignation' }).click()
+    assert(await page.locator('.game-over-result strong').innerText() === '1-0', 'wrong score for Black’s resignation')
     await page.waitForFunction(() => /resigned/.test(document.querySelector('.turn-pill')?.textContent || ''), null, { timeout: 5000 })
 
     const takeback = page.getByRole('button', { name: /^Take back/ })
@@ -26683,6 +26708,15 @@ async function checkCommandPaletteKeyboard(browser) {
       await page.goto(BASE, { waitUntil: 'domcontentloaded' })
       const startFresh = page.getByRole('button', { name: /start fresh/i })
       if (await startFresh.count()) await startFresh.first().click()
+      const guide = page.locator('.keyboard-guide-btn')
+      const hasPointer = await page.evaluate(() => matchMedia('(any-pointer: fine)').matches)
+      assert(await guide.isVisible() === (width === 1280 && hasPointer), 'shortcut guide did not fit the layout')
+      if (await guide.isVisible()) {
+        await guide.click()
+        await page.waitForFunction(() => document.activeElement?.matches('.settings-shortcuts[open] summary'))
+        await page.keyboard.press('Escape')
+        await page.waitForFunction(() => document.activeElement?.matches('.keyboard-guide-btn'))
+      }
       // A move on the board, so that Home and End have somewhere to send it
       // if the search ever stops holding on to them. See below.
       const tip = page.locator('.first-move-tip')
@@ -27305,6 +27339,8 @@ async function main() {
       'library-empty-focus': checkLibraryEmptyFocus,
       'confirmation-keys': checkConfirmationKeys,
       'paused-clock-navigation': checkPausedClockNavigation,
+      'resignation': checkResignationEndsTakeback,
+      'typed-landing': checkTypedMoveLands,
       'clock-controls': checkPassAndPlayClockControls,
       'clock-transition-time': checkClockTransitionTimesSurviveQueuedWork,
       'recovery-ownership': checkRecoveryOwnershipIncludesSessionState,

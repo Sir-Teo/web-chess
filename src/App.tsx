@@ -1372,6 +1372,15 @@ function App() {
   const openingFenPath = useMemo(() => currentPathNodes.map(n => n.fen), [currentPathNodes])
   const shouldLoadOpeningNames = currentPathNodes.length > 1
   const opening = useOpening(openingFenPath, shouldLoadOpeningNames)
+  const metaFlowRef = useRef<HTMLDivElement>(null)
+  const timedStrip = openingInStrip && workspaceMode === 'play' && !!clock
+  // A player can leave the strip scrolled to the opening. Bring the clocks
+  // back at the next move without hiding a keyboard user's focused control.
+  useLayoutEffect(() => {
+    const strip = metaFlowRef.current
+    if (timedStrip && strip && !strip.querySelector(':focus-visible')) strip.scrollLeft = 0
+  }, [fen, timedStrip])
+
   // For the review's Book label: the same table the opening name reads, and
   // literally the same lazily-loaded copy -- so this gate has to hold its end
   // too. Enabled on the engine alone it pulls the whole table into the boot
@@ -1509,6 +1518,12 @@ function App() {
     setShowCommandPalette(true)
   }, [])
 
+  const openKeyboardGuide = useCallback((event?: SyntheticEvent<HTMLElement>) => {
+    rememberModalTriggerRef.current(event)
+    settingsOpenedForShortcutsRef.current = true
+    setSettingsOpen(true)
+  }, [])
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1540,9 +1555,7 @@ function App() {
       // layout, so it is taken before the plain-key rule below turns Shift away.
       if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault()
-        rememberModalTriggerRef.current()
-        settingsOpenedForShortcutsRef.current = true
-        setSettingsOpen(true)
+        openKeyboardGuide()
         return
       }
       // Every other shortcut below is a bare key, so a chord belongs to the
@@ -1614,7 +1627,7 @@ function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [closeCommandPalette, endTouchDrawing, goFirst, goLast, goPrev, goNext, goSiblingVariation, openCommandPalette, pause, resume,
+  }, [closeCommandPalette, endTouchDrawing, goFirst, goLast, goPrev, goNext, goSiblingVariation, openCommandPalette, openKeyboardGuide, pause, resume,
     shortcutsSuspended, showCommandPalette, touchDrawing, workspaceMode])
 
   const closeSettings = useCallback(() => {
@@ -7826,6 +7839,9 @@ function App() {
     : resignedBy
     ? resignResultLabel(resignedBy)
     : boardEnding?.label ?? null
+  const finalScore = clockFlagged
+    ? gameResultScore(flagPgnResult(clockFlagged, flagSurvivorCanMate))
+    : resignedBy ? gameResultScore(resignPgnResult(resignedBy)) : endingScore
   const resignReason = resignDisabledReason({
     workspaceMode,
     gameMode,
@@ -8811,7 +8827,7 @@ function App() {
                   item will give it up -- which is how the result of an imported
                   game came to be drawn as "·0" and, at 320px, how a button
                   ended up 0px wide. */}
-              <div className="board-meta-flow">
+              <div className="board-meta-flow" ref={metaFlowRef}>
               <span className={`turn-pill ${displayedResultLabel ? 'final' : displayedPosition.turn() === 'w' ? 'white' : 'black'}`}>
                 {turnLabel}
                 {/* The engine's turn, said where whose turn it is is already
@@ -8961,6 +8977,8 @@ function App() {
                       // After the cap is lifted, bring the end of the name into
                       // the strip's view; `nearest` keeps the page itself still.
                       requestAnimationFrame(() => target.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+                    } else if (timedStrip && event.detail > 0 && metaFlowRef.current) {
+                      metaFlowRef.current.scrollLeft = 0
                     }
                   }}
                 >
@@ -9391,10 +9409,13 @@ function App() {
                       do about it. Getting to a review took three steps. */}
                   {gameResultLabel && (
                     <div className="game-over-card" role="status">
-                      <h3>{gameResultLabel}</h3>
+                      <div className="game-over-result">
+                        <h3>{gameResultLabel}</h3>
+                        <strong aria-hidden="true">{finalScore}</strong>
+                      </div>
                       <p className="panel-copy small">
                         {mainLineNodes.length > 1
-                          ? 'Run a review to see the accuracy for both sides and the moves that turned it.'
+                          ? 'See accuracy and key moves for each side.'
                           : 'Start a new game to play again.'}
                       </p>
                       <div className="inline-actions game-over-actions" onFocus={event => keepFocusedControlVisible(event.target)}>
@@ -9596,7 +9617,15 @@ function App() {
                       <button
                         type="button"
                         className={`takeback-btn resign-btn${resignArmed ? ' armed' : ''}`}
-                        onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault() }}
+                        aria-describedby={resignArmed ? 'resign-notice' : undefined}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter' && event.repeat) event.preventDefault()
+                          if (event.key === 'Escape' && resignArmed && isPlainShortcut(event) && !isCompositionKey(event.nativeEvent)) {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            disarmResign()
+                          }
+                        }}
                         onClick={() => {
                           if (!resignArmed) { setResignArmedFen(fen); return }
                           setResignArmedFen(null)
@@ -9609,8 +9638,13 @@ function App() {
                           ? `Resign unavailable. ${resignReason}`
                           : resignArmed ? 'Confirm resignation' : 'Resign the game'}
                       >
-                        <IconFlag /> {resignArmed ? 'Confirm?' : 'Resign'}
+                        <IconFlag /> {resignArmed ? 'Confirm' : 'Resign'}
                       </button>
+                      {resignArmed && (
+                        <p id="resign-notice" role="status">
+                          {resigningSide({ gameMode, playerColor, turn: game.turn() }) === 'w' ? 'White' : 'Black'} will resign. Press Confirm to end the game.
+                        </p>
+                      )}
                     </div>
                     )}
                   </div>
@@ -9928,6 +9962,7 @@ function App() {
         className={`panel bottom ${bottomPanelOpen ? '' : 'hidden'}`}
         data-compact-status={compactEngineStatus || undefined}
         data-at-start={workspaceMode === 'play' && startCardShown || undefined}
+        data-local-game={workspaceMode === 'play' && gameMode === 'human-vs-human' && !startCardShown || undefined}
         aria-hidden={backgroundUiHidden ? true : undefined}
         inert={backgroundUiHidden ? true : undefined}
       >
@@ -9972,6 +10007,11 @@ function App() {
               canAutoplay={!playEngineActive && mainLineNodes.length > 1}
               onAutoplayToggle={toggleAutoplay}
             />
+            {workspaceMode === 'play' && startCardShown && (
+              <button type="button" className="keyboard-guide-btn" onClick={openKeyboardGuide} aria-haspopup="dialog">
+                <kbd aria-hidden="true">?</kbd> Keyboard shortcuts
+              </button>
+            )}
             {drawControlsInBottomBar && drawControls}
 
             <div className="bottom-status-row">

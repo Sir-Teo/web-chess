@@ -85,9 +85,9 @@
 }
 
 .bulk-bar {
-    height: 6px;
-    border-radius: 3px;
-    background: var(--bg-elevated);
+    height: 7px;
+    border-radius: var(--radius-pill);
+    background: var(--glass-3);
     overflow: hidden;
     margin-bottom: 0.8rem;
 }
@@ -95,7 +95,8 @@
 .bulk-bar span {
     display: block;
     height: 100%;
-    background: var(--accent);
+    background: var(--action-fill);
+    border-radius: inherit;
     transition: width 0.3s ease;
 }
 
@@ -142,6 +143,11 @@
     color: var(--text-secondary);
 }
 
+.bulk-game-current {
+    box-shadow: inset 3px 0 var(--accent-ink);
+    background: var(--accent-subtle);
+}
+
 .bulk-game-current .bulk-game-state {
     color: var(--accent-ink);
     font-weight: 600;
@@ -154,8 +160,7 @@
 .bulk-open {
     grid-column: 2;
     grid-row: 1 / span 2;
-    /* A finger's worth, as the footer's buttons are; a two-line row is taller anyway. */
-    min-height: 40px;
+    min-height: 44px;
 }
 
 .bulk-actions {

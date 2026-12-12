@@ -1,7 +1,7 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import type { Move } from 'chess.js'
 import { moveEntryExplanation, parseMoveEntry } from '../engine/moveEntry'
-import { isCompositionKey } from './shortcutKeys'
+import { isCompositionKey, isPlainShortcut } from './shortcutKeys'
 import './MoveEntry.css'
 
 export function MoveEntry({ fen, onMove, disabled = false, disabledReason = 'The board is not taking moves right now.' }: {
@@ -21,10 +21,20 @@ export function MoveEntry({ fen, onMove, disabled = false, disabledReason = 'The
   const [draft, setDraft] = useState({ fen, text: '', error: '' })
   const text = draft.fen === fen ? draft.text : ''
   const error = draft.fen === fen ? draft.error : ''
+  // Preview only a complete, unambiguous move the player has already typed.
+  // The preview and submission use the same parser and current position.
+  const move = useMemo(() => disabled || text.trim().length < 2 ? null : parseMoveEntry(fen, text), [disabled, fen, text])
   return (
     <details className="move-entry">
       <summary>Enter a move by name</summary>
       <form onKeyDown={event => {
+        if (event.key === 'Escape' && text && isPlainShortcut(event) && !isCompositionKey(event.nativeEvent)) {
+          event.preventDefault()
+          event.stopPropagation()
+          setDraft({ fen, text: '', error: '' })
+          input.current?.focus()
+          return
+        }
         // A repeated submission of a refused draft must not spend another drill attempt.
         if (event.key === 'Enter' && (event.repeat || isCompositionKey(event.nativeEvent))) event.preventDefault()
       }} onSubmit={event => {
@@ -33,7 +43,6 @@ export function MoveEntry({ fen, onMove, disabled = false, disabledReason = 'The
         // The submit button can be disabled by a successful move. Keep the
         // next move or correction in this field rather than handing focus away.
         input.current?.focus()
-        const move = parseMoveEntry(fen, text)
         if (!move) {
           setDraft({ fen, text, error: moveEntryExplanation(fen, text)
             ?? `That move is not legal here. Use ${examples}; include the piece for promotion, such as ${promotionSquare}=N.` })
@@ -42,7 +51,17 @@ export function MoveEntry({ fen, onMove, disabled = false, disabledReason = 'The
         const played = onMove(move)
         setDraft({ fen, text: played ? '' : text, error: played ? '' : 'That move does not match this exercise. Try again.' })
       }}>
-        <label htmlFor={id}>Move for {blackToMove ? 'Black' : 'White'}</label>
+        <div className="move-entry-caption">
+          <label htmlFor={id}>Move for {blackToMove ? 'Black' : 'White'}</label>
+          <span className="move-entry-preview" aria-live="polite" aria-atomic="true">
+            {move && !error && (
+              <>
+                <strong>{move.san}</strong>{' '}
+                {move.from} <span aria-hidden="true">→</span><span className="visually-hidden">to</span> {move.to}
+              </>
+            )}
+          </span>
+        </div>
         <div className="move-entry-row">
           <input id={id} ref={input} value={text} placeholder={examples} maxLength={16}
             autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="go"
@@ -55,6 +74,7 @@ export function MoveEntry({ fen, onMove, disabled = false, disabledReason = 'The
               ordinary case -- the reader has opened the field and not typed
               yet -- and "the board is not taking moves" is the other. */}
           <button
+            className={move && !error ? 'btn-primary' : undefined}
             type="submit"
             disabled={disabled || !text.trim()}
             title={disabled
@@ -66,9 +86,12 @@ export function MoveEntry({ fen, onMove, disabled = false, disabledReason = 'The
             Play move
           </button>
         </div>
-        <p id={`${id}-help`}>{`Type one move and press Enter. Castle with O-O; promote with ${promotionSquare}=Q or ${promotionUci}.`}</p>
-        {disabled && <p id={`${id}-unavailable`} role="status">{disabledReason}</p>}
         {error && <p id={`${id}-error`} className="error-copy" role="alert">{error}</p>}
+        {disabled && <p id={`${id}-unavailable`} role="status">{disabledReason}</p>}
+        <p id={`${id}-help`} className="move-entry-help">
+          Press <kbd>Enter</kbd> to play or <kbd>Esc</kbd> to clear.
+          {' '}Castle with <strong>O-O</strong>. Promote with {promotionSquare}=Q or {promotionUci}.
+        </p>
       </form>
     </details>
   )

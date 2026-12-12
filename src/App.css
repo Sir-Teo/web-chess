@@ -1019,6 +1019,10 @@ input[type="checkbox"] {
 
 .board-meta-flow .turn-pill { font-weight: 700; }
 
+@media (min-width: 901px) {
+  .board-meta-flow > .chess-clock { margin-inline-start: auto; }
+}
+
 /* The same reading inside the strip, for the one layout that cannot spare a
    row for it. Which of the two is drawn is decided in `App.tsx`, so only one
    of them is ever in the document -- two, with one hidden, is how a check for
@@ -1577,6 +1581,33 @@ button.board-meta-opening {
   flex-wrap: wrap;
   gap: var(--space-sm);
   min-height: 2.45rem;
+}
+
+.bottom .keyboard-guide-btn { display: none; }
+
+@media (min-width: 901px) and (any-pointer: fine) {
+  .app-shell:not([data-compact-chrome]) .bottom .keyboard-guide-btn {
+    display: inline-flex;
+    gap: 0.5rem;
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .bottom .keyboard-guide-btn kbd {
+    padding: 0.12rem 0.4rem;
+    font: 650 0.8rem var(--font-mono);
+    border: 1px solid var(--border-default);
+    border-bottom-width: 2px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+  }
+
+  .bottom .keyboard-guide-btn:hover kbd {
+    color: var(--accent-ink);
+    border-color: var(--accent-ink);
+  }
 }
 
 .bottom .best-move {
@@ -3315,7 +3346,7 @@ button.pv-move:focus-visible {
 
 .critical-moments-card {
   container: critical-moments / inline-size;
-  margin-top: var(--space-md);
+  margin-block: var(--space-md);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-card);
@@ -3339,6 +3370,11 @@ button.pv-move:focus-visible {
   gap: 0.34rem;
 }
 
+.critical-moment-row:has([aria-current="step"]) {
+  box-shadow: inset 0 0 0 1px var(--accent-ink);
+  background: var(--accent-subtle);
+}
+
 .critical-moment-row {
   width: 100%;
   display: grid;
@@ -3354,6 +3390,7 @@ button.pv-move:focus-visible {
 
 .panel .critical-moment-main {
   min-width: 0;
+  min-height: 38px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -3382,21 +3419,23 @@ button.pv-move:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 0.28rem;
-  min-height: 1.95rem;
+  min-height: 38px;
   padding: 0.32rem 0.48rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--info) 42%, var(--border-subtle));
-  background: color-mix(in srgb, var(--info) 10%, transparent);
-  color: var(--info);
-  font-size: 0.68rem;
-  font-weight: 800;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-accent);
+  background: var(--bg-elevated);
+  color: var(--accent-ink);
+  font-size: 0.72rem;
+  font-weight: 650;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .panel .critical-moment-best-action:hover {
-  background: color-mix(in srgb, var(--info) 16%, transparent);
+  background: var(--accent-subtle);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
 }
 
 .panel .critical-moment-best-action svg {
@@ -3708,6 +3747,7 @@ button.pv-move:focus-visible {
    44px below -- which is how the review's old jump buttons stayed 32px on a
    phone. */
 .key-moments-actions .key-moment-next {
+  min-height: 44px;
   flex: 2 1 9rem;
   min-width: 0;
   font-weight: 700;
@@ -3715,6 +3755,7 @@ button.pv-move:focus-visible {
 }
 
 .key-moments-actions .key-moment-previous {
+  min-height: 44px;
   flex: 1 1 6rem;
   min-width: 0;
   font-weight: 600;
@@ -3752,18 +3793,25 @@ button.pv-move:focus-visible {
 
 .key-moments-card .key-moments-practice {
   width: 100%;
-  margin-bottom: 0.55rem;
-  border-color: color-mix(in srgb, var(--info) 42%, var(--border-subtle));
-  background: color-mix(in srgb, var(--info) 10%, transparent);
-  color: var(--info);
-  font-weight: 700;
+  min-height: 44px;
+  margin-bottom: 0.45rem;
+  border-color: var(--border-accent);
+  background: var(--accent-subtle);
+  color: var(--accent-ink);
+  font-weight: 650;
+}
+
+.key-moments-card .key-moment-followup {
+  background: var(--bg-elevated);
+  border-color: var(--border-default);
+  color: var(--text-secondary);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .key-moments-card .key-moments-practice:hover {
-    background: color-mix(in srgb, var(--info) 16%, transparent);
-    border-color: color-mix(in srgb, var(--info) 60%, var(--border-subtle));
-    color: var(--info);
+    background: var(--accent-subtle);
+    border-color: var(--accent-ink);
+    color: var(--accent-ink);
   }
 }
 
@@ -3810,8 +3858,8 @@ button.pv-move:focus-visible {
 }
 
 .key-moment-group h4 {
-  margin: 0 0 0.3rem;
-  font-size: 0.66rem;
+  margin: 0.35rem 0 0.4rem;
+  font-size: 0.73rem;
   font-weight: 700;
   color: var(--text-secondary);
 }
@@ -4813,6 +4861,40 @@ button.pv-move:focus-visible {
       order: 3;
     }
 
+    /* Two clocks leave room for the opening code, but often just two
+       letters of its name. Tapping the code reveals the full opening. */
+    .board-meta-flow:has(.chess-clock) .board-meta-opening:not(.is-expanded) {
+      min-width: 44px;
+      justify-content: center;
+    }
+
+    .board-meta-flow:has(.chess-clock) .board-meta-opening:not(.is-expanded) > span {
+      display: none;
+    }
+
+    .board-meta-flow:has(.chess-clock) .board-meta-opening:not(.is-expanded)::after {
+      content: "";
+      width: 0.36rem;
+      height: 0.36rem;
+      margin-inline-end: 0.16rem;
+      border: solid currentColor;
+      border-width: 1.5px 1.5px 0 0;
+      transform: rotate(45deg);
+    }
+
+    /* On touch phones the Arrows button also needs room. Keep both
+       clocks, the turn and the opening together ahead of the move number. */
+    @media (pointer: coarse) and (max-width: 440px) {
+      .board-meta-flow:has(.chess-clock) { gap: 0.25rem; }
+      .board-meta-flow:has(.chess-clock) > .board-meta-move {
+        order: 4;
+        margin-inline-start: 0.5rem;
+      }
+      .board-meta-flow:has(.chess-clock) > .turn-pill::before { display: none; }
+      .board-meta-flow .clock-face { padding-inline: 0.14rem; gap: 0.12rem; }
+      .board-meta-flow .chess-clock { gap: 0.18rem; }
+    }
+
     .board-meta-flow>.board-meta-material {
       order: 4;
     }
@@ -5205,6 +5287,10 @@ button.pv-move:focus-visible {
     box-sizing: border-box;
   }
 
+  .top .settings-body :is(input[type="text"], input[type="number"], input[type="password"], select) {
+    font-size: max(16px, 0.9rem);
+  }
+
   .top .settings-menu .settings-body .control input[type="range"],
   .top .settings-menu .settings-body .engine-option-row input,
   .top .settings-menu .settings-body .engine-option-row select {
@@ -5320,8 +5406,39 @@ button.pv-move:focus-visible {
     padding: 0.5rem var(--space-md);
   }
 
-  /* A fresh board only has four transport buttons and a short status.
-     Share one line if possible, and wrap naturally at larger text sizes. */
+  /* Pass and play has no engine reading to show. Preserve the replay
+     control and keep room for the running clock and the moves. */
+  .bottom[data-local-game] .bottom-status-row { display: none !important; }
+  .bottom[data-local-game] .panel-content { padding: 0.35rem; }
+
+  .bottom[data-local-game] .watch-controls:has(.wc-btn-clock) {
+    column-gap: 0.25rem;
+  }
+
+  @media (max-width: 460px) {
+    .bottom[data-local-game] .watch-controls:has(.wc-btn-clock) .wc-autoplay-label {
+      display: none;
+    }
+    .bottom[data-local-game] .watch-controls:has(.wc-btn-clock) .wc-nav {
+      padding-inline: 0;
+      gap: 0;
+    }
+    .bottom[data-local-game] .watch-controls .wc-btn-clock {
+      font-size: 0.86rem;
+      padding-inline: 0.35rem;
+    }
+  }
+
+  @media (max-width: 355px) {
+    .bottom[data-local-game] .watch-controls .wc-btn-clock {
+      padding-inline: 0.18rem;
+    }
+    .bottom[data-local-game] .wc-btn-clock span {
+      max-width: 4rem;
+    }
+  }
+
+  /* Share the row on a fresh board, wrapping for larger text. */
   .bottom[data-at-start] .panel-content {
     flex-flow: row wrap;
     justify-content: space-evenly;
@@ -6148,16 +6265,33 @@ button.mtree-chip {
   gap: 0.45rem;
   margin-bottom: var(--space-md);
   padding: 0.7rem 0.75rem;
-  border: 1px solid rgba(63, 185, 80, 0.34);
-  border-radius: var(--radius-md);
-  background: rgba(63, 185, 80, 0.07);
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-lg);
+  background: var(--accent-subtle);
+  container: result / inline-size;
+}
+
+.game-over-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.game-over-result strong {
+  padding: 0.2rem 0.45rem;
+  background: var(--bg-elevated);
+  border-radius: var(--radius-sm);
+  color: var(--accent-ink);
+  font: 700 0.8rem var(--font-mono);
 }
 
 .game-over-card h3 {
   margin: 0;
   color: var(--text-heading);
-  font-size: 0.92rem;
-  font-weight: 700;
+  font: bold 1.1rem/1.25 var(--font-display);
+  text-wrap: balance;
 }
 
 .game-over-card p {
@@ -6742,6 +6876,7 @@ button.board-theme-swatch.selected .board-theme-name {
 
 button.takeback-btn {
   width: 100%;
+  min-height: 44px;
   justify-content: center;
   gap: 0.35rem;
   font-weight: 600;
@@ -6897,9 +7032,19 @@ button.hint-btn {
 /* Resign sits beside Take back and behaves like it, until it is armed --
    then it has to look like the thing that ends the game, or the second
    click is a surprise. */
-.resign-btn.armed {
-  border-color: var(--danger, var(--danger));
-  color: var(--danger, var(--danger));
+.panel .resign-btn.armed,
+.panel .resign-btn.armed:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--bg-elevated);
+}
+
+.takeback-row #resign-notice {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  line-height: 1.45;
 }
 
 /* Who is up material. `flex: none` for the same reason the move number has it:
@@ -7232,7 +7377,11 @@ button.hint-btn {
 }
 
 .deck-review-note h3 {
-  margin: 0 0 0.35rem;
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  font: bold 1.05rem/1.25 var(--font-display);
+  margin: 0 0 0.45rem;
 }
 
 .deck-review-note .panel-copy {
@@ -7251,7 +7400,20 @@ button.hint-btn {
   margin-bottom: 0;
 }
 
+.deck-review-sides button[data-side]::before {
+  content: "";
+  width: 0.7rem;
+  height: 0.7rem;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--text-muted);
+  background: #f4ead8;
+}
+
+.deck-review-sides button[data-side="black"]::before { background: #242936; }
+
 .deck-review-note .deck-review-sides > button {
+  min-height: 44px;
   flex: 0 0 auto;
   width: 100%;
 }
@@ -7291,8 +7453,7 @@ button.hint-btn {
   margin: 0;
 }
 
-/* Stacked, one action a row: side by side at the panel's width the primary
-   button wrapped its label onto two lines. */
+/* Keep Review full width. Pair the two shorter actions where they fit. */
 .game-over-card .game-over-actions {
   display: grid;
   grid-auto-flow: row;
@@ -7300,7 +7461,20 @@ button.hint-btn {
   gap: 0.4rem;
 }
 
+@container result (min-width: 17rem) {
+  .game-over-card .game-over-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .game-over-card .game-over-review-btn,
+  .game-over-card .game-over-again-btn:only-child {
+    grid-column: 1 / -1;
+  }
+}
+
 .game-over-card .game-over-actions > button {
+  min-width: 0;
+  padding-inline: 0.35rem;
+  white-space: normal;
   width: 100%;
   min-height: 44px;
   margin: 0;

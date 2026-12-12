@@ -402,3 +402,11 @@
     }
 }
 
+
+@media (max-width: 900px), (pointer: coarse) {
+    .dialog-panel .library-toolbar input[type='search'],
+    .dialog-panel .library-toolbar select,
+    .dialog-panel .library-save-row input {
+        font-size: max(16px, 0.9rem);
+    }
+}
