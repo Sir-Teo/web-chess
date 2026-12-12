@@ -50,6 +50,14 @@ try {
     const tb = await bridge.search('position fen 8/8/8/8/8/8/4K2R/k7 w - - 0 1','go depth 10')
     console.log('Syzygy',tb.main)
     assert.match(tb.main,/ tbhits [1-9]/)
+    if (process.argv.includes("--expanded")) {
+      for (const fen of ["k6r/8/8/8/8/8/8/1KQR4", "5rrk/8/8/8/8/8/8/KRR5", "k6r/8/8/8/8/8/8/1KRRRR2"]) {
+        await reset(bridge)
+        const probe = await bridge.search("position fen " + fen + " w - - 0 1", "go depth 10")
+        console.log("Syzygy", fen, probe.main)
+        assert.match(probe.main, / tbhits [1-9]/)
+      }
+    }
   }
   const perft = await bridge.run(['setoption name UCI_Chess960 value true','position fen 1rqbkrbn/1ppppp1p/1n6/p1N3p1/8/2P4P/PP1PPPP1/1RQBKRBN w FBfb - 0 9','go perft 3'],'Nodes searched:')
   assert.equal(perft.at(-1),'Nodes searched: 14569')

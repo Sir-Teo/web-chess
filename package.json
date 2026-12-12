@@ -27,7 +27,9 @@
     "native:build": "node scripts/native/source.js",
     "test:local-ui": "node scripts/native/ui.js",
     "test:throughput": "node scripts/native/throughput.js",
-    "native:upstream": "node scripts/native/upstream.js"
+    "native:upstream": "node scripts/native/upstream.js",
+    "native:tables": "node scripts/native/extra-tables.js",
+    "start": "node scripts/native/start.js"
   },
   "dependencies": {
     "@weshell/chess.js": "1.0.0",

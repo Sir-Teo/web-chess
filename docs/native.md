@@ -2,6 +2,16 @@
 
 The local launcher serves the app from this computer and starts an official Stockfish executable for each engine worker. Open the printed loopback URL on **the machine running Node**. An ordinary browser tab on a static site cannot spawn an operating-system process. The static build keeps its existing offline WASM profiles. The native launcher never changes to WASM after a crash, missing file or loss of connection.
 
+## Expanded launcher
+
+Use Node 24, curl and tar. Extract the upgraded ZIP into a writable directory. Run `start.cmd` on Windows, `sh start.command` on macOS or `sh start.sh` on Linux. Open the local address printed by the launcher. The first run downloads roughly 2 GB. Keep 3 GB free. Later launches verify the cached files and work offline. Add `--dev` to choose the pinned development build.
+
+From source, run `npm ci` then `npm start -- --expanded`. This builds the site if dist is absent. Run `npm run build` after editing the app. Plain `npm start` skips the extra download and still uses installed tables.
+
+Expanded mode adds all 110 five-piece WDL/DTZ pairs, nine six-piece pairs and four seven-piece pairs. The selected larger sets are listed in [extra-tables.js](../scripts/native/extra-tables.js). Many six- and seven-piece endings still require search. File sizes and BLAKE2b-512 checksums come from the [Lichess table server](https://tablebase.lichess.ovh/tables/standard/).
+
+Use `npm run native:tables -- --check` to verify the expansion. To estimate space for all sets through six or seven pieces run `npm run native:tables -- --six --plan` or `npm run native:tables -- --seven --plan`. Remove `--plan` to download. Set `STOCKFISH_TABLE_DIR` for both installation and launch to store extras on another drive. An explicit `STOCKFISH_SYZYGY` overrides automatic discovery. Restart after installing new files.
+
 ## Quick start
 
 Use Node 24, npm, curl and tar. From the root of the source checkout run
@@ -55,7 +65,7 @@ Set environment variables before launch. The examples below use a POSIX shell.
 | `STOCKFISH_ARCHIVE` | Supply a downloaded pinned archive to the installer. Use `--no-tables` to skip downloading tables. |
 | `STOCKFISH_REPO`, `STOCKFISH_NET_FILE`, `JOBS` | Override the source checkout, verified network path or parallel job count for source builds. |
 
-The [table manifest](../scripts/native/tables.json) pins the three- and four-piece Syzygy WDL and DTZ sets mirrored in the [python-chess test data](https://github.com/niklasf/python-chess/tree/0ae24c0791c05276a67fa1f54b8170f051168ce3/data/syzygy/regular), with its provenance files. Both root and interior probing run inside Stockfish. The launcher reports the tables Stockfish actually found. Larger five-, six- and seven-piece sets require substantial storage and are not bundled. Point `STOCKFISH_SYZYGY` at your own files including all needed smaller material sets. External tables are identified by name, size and modification time. Installed tables are verified by SHA-256. Keep the files stable while the launcher is running.
+The [table manifest](../scripts/native/tables.json) pins the three- and four-piece Syzygy WDL and DTZ sets mirrored in the [python-chess test data](https://github.com/niklasf/python-chess/tree/0ae24c0791c05276a67fa1f54b8170f051168ce3/data/syzygy/regular), with its provenance files. Both root and interior probing run inside Stockfish. The launcher reports the tables Stockfish actually found. Larger five-, six- and seven-piece sets require substantial storage and are not bundled. Point `STOCKFISH_SYZYGY` at your own files including all needed smaller material sets. External tables are identified by name, size and modification time. Base tables are verified by SHA-256. Keep the files stable while the launcher is running.
 
 ```sh
 STOCKFISH_THREADS=2 STOCKFISH_HASH=128 npm run native

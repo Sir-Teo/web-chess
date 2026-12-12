@@ -34,10 +34,6 @@ try {
   const file = join(tmp,candidate)
   const image = readFileSync(file)
   checkNetwork(image, build)
-  chmodSync(file, 0o755)
-  renameSync(file, join(target, executable))
-  writeFileSync(join(target,'sha256'),sha(image)+'\n')
-  console.log('Verified native executable and NNUE',build.network)
   if (!process.argv.includes('--no-tables')) {
     const dir = join(base,'syzygy')
     mkdirSync(dir,{recursive:true})
@@ -50,6 +46,10 @@ try {
     }
     console.log('Verified 35 three- and four-piece WDL/DTZ pairs.')
   }
+  chmodSync(file, 0o755)
+  renameSync(file, join(target, executable))
+  writeFileSync(join(target,'sha256'),sha(image)+'\n')
+  console.log('Verified native executable and NNUE',build.network)
 } finally {
   rmSync(tmp,{recursive:true,force:true})
 }

@@ -71,7 +71,9 @@ export function configuration(kind = buildName) {
   }
 
   const installed = join(base, 'syzygy')
-  const path = process.env.STOCKFISH_SYZYGY ?? (existsSync(installed) ? installed : '')
+  const extra = resolve(process.env.STOCKFISH_TABLE_DIR || join(base,'extra'))
+  const dirs = [installed,extra].filter(dir => existsSync(dir) && readdirSync(dir).some(f => f.endsWith('.rtbw')))
+  const path = process.env.STOCKFISH_SYZYGY ?? dirs.join(delimiter)
   const inventory = []
   if (path) {
     const paths = path.split(delimiter).map(safePath)
