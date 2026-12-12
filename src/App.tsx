@@ -58,7 +58,7 @@ import {
   type OpeningSpeed,
 } from './engine/openingExplorer'
 import { parseCandidateMoveInput, describeBestMove } from './engine/candidateMoves'
-import { buildPositionCommand, parseSetOptionCommand, type AnalyzeMode, type UciGoLimits } from './engine/uci'
+import { buildPositionCommand, type AnalyzeMode, type UciGoLimits } from './engine/uci'
 import { exportAnnotatedPgn, flattenPgnMainLine, parsePgnMoveTree, pgnImportUserErrorMessage } from './engine/pgn'
 import { APP_PLACEHOLDER_HEADERS } from './engine/pgnPlaceholders'
 import { pgnDownloadFilename } from './engine/pgnFilename'
@@ -1757,7 +1757,7 @@ function App() {
     return option
   }), [hashMb, multiPv, options, showWdl])
 
-  const setLabOption = useCallback((name: string, value?: string | number | boolean, sendToEngine = true) => {
+  const setLabOption = useCallback((name: string, value?: string | number | boolean, sendToEngine: boolean | 'batch' = true) => {
     let applied = value
     if (name === 'Hash' || name === 'MultiPV') {
       const option = labOptions.find(option => option.name === name)
@@ -1771,7 +1771,7 @@ function App() {
       applied = value === true || value === 'true'
       setShowWdl(applied)
     }
-    if (sendToEngine) setOption(name, applied, true)
+    if (sendToEngine) setOption(name, applied, sendToEngine === true)
     return applied
   }, [labOptions, setOption])
 
@@ -3251,7 +3251,7 @@ function App() {
 
   const runLabCommand = useCallback(
     async (command: string, checks: typeof import('./engine/labCommands')) => {
-      const { engineLabCommandBlockMessage, engineLabCommandSafetyMessage, engineLabSpinOptionValue, normalizeEngineLabCommand } = checks
+      const { engineLabCommandBlockMessage, engineLabCommandSafetyMessage, normalizeEngineLabCommand } = checks
       labConsoleCopyVersionRef.current += 1
       labHistoryCursorRef.current = null
       if (!engineEnabled) {
@@ -3311,24 +3311,12 @@ function App() {
         settingNotice = `Saved analysis setting: ${name} = ${String(applied)}`
       }
 
-      const optionCommand = parseSetOptionCommand(dispatchedCommand)
-      const optionName = optionCommand?.name.replace(/\s+/g, ' ').toLowerCase()
-      const matchedOption = labOptions.find(option => option.name.toLowerCase() === optionName)
-      if (matchedOption?.type === 'check') {
-        const value = optionCommand?.value?.toLowerCase()
-        if (value !== 'true' && value !== 'false') {
-          setEngineLabError(`Use true or false for ${matchedOption.name}.`)
-          return
-        }
-        dispatchedCommand = `setoption name ${matchedOption.name} value ${value}`
-      } else if (matchedOption?.type === 'spin') {
-        const value = engineLabSpinOptionValue(optionCommand?.value, matchedOption)
-        if (value === null) {
-          setEngineLabError(`Use a whole decimal integer from ${matchedOption.min ?? -2147483648} to ${matchedOption.max ?? 2147483647} for ${matchedOption.name}.`)
-          return
-        }
-        dispatchedCommand = `setoption name ${matchedOption.name} value ${value}`
+      const checked = checks.validateLabOption(dispatchedCommand, labOptions)
+      if ('error' in checked) {
+        setEngineLabError(checked.error)
+        return
       }
+      dispatchedCommand = checked.command
       setLabCommandHistory(previous => [trimmed, ...previous.filter(item => item !== trimmed)].slice(0, 20))
       const startTime = performance.now()
       const draftVersion = labCommandDraftVersionRef.current

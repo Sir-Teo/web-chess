@@ -1,12 +1,14 @@
+import './EngineLab.css'
+import { EngineRuntime, RuntimeInfo } from './EngineRuntime'
 import * as diagnostics from '../engine/diagnostics'
 import { EngineBenchmark } from './EngineBenchmark'
 import { EngineDownloads } from './EngineDownloads'
 import { lazy, Suspense, useState, useId, type ComponentProps, type MutableRefObject, type RefObject } from 'react'
 import * as checks from '../engine/labCommands'
-import { nativeRuntime, engineProfiles, resolveProfile, type EngineCapabilities, type EngineProfileId } from '../engine/profiles'
+import { engineProfiles, resolveProfile, type EngineCapabilities, type EngineProfileId } from '../engine/profiles'
 import { EngineConsoleOutput } from './EngineConsoleOutput'
 import { EngineOptionControl } from './EngineOptionControl'
-import { IconPlay, IconSettings } from './icons'
+import { IconPlay, IconSettings, IconKing } from './icons'
 import { isCompositionKey, isPlainShortcut } from './shortcutKeys'
 
 /**
@@ -67,14 +69,14 @@ export type EngineLabPanelProps = {
   busyDisabledReason: string | null
   expertCommandDisabledReason: string | null
   options: readonly EngineOption[]
-  onSetOption: (name: string, value?: string | number | boolean) => void
+  onSetOption: (name: string, value?: string | number | boolean, mode?: 'batch') => void
 }
 
 export default function EngineLabPanel(props: EngineLabPanelProps) {
   const {
-    engineProfile, onEngineProfileChange, capabilities, diagnosticsCopied, diagnosticsText, onCopyDiagnostics,
-    status, activeProfileName, profileMessage, onLoadEngine, onReleaseEngine, releaseDisabledReason,
-    activeGoCommand, expertModeEnabled, onExpertModeChange, consoleSearchPaused, book,
+    engineProfile, capabilities, diagnosticsCopied, diagnosticsText, onCopyDiagnostics,
+    status, activeProfileName,
+    expertModeEnabled, onExpertModeChange, consoleSearchPaused, book,
     error, command, history, outputLines, session, copiedText, lastRun, inputRef,
     historyCursorRef, historyDraftRef, historySelectRef, onRun, onDraftChange, onRecall, onStop,
     onCopy, onClear, onDownload, onClearHistory, busyDisabledReason, expertCommandDisabledReason,
@@ -84,41 +86,23 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
   const helpId = useId()
   const [variantOpen, setVariantOpen] = useState(false)
 
+  const profile = engineProfiles.find(p => p.name === activeProfileName) ?? resolveProfile(engineProfile, capabilities)
   return (
     <>
-      <div className="engine-lab-card">
-        <h3><span className="section-icon"><IconSettings /></span> Runtime</h3>
-        <EngineDownloads />
-        <EngineBenchmark key={engineProfile} profile={engineProfiles.find(p => p.name === activeProfileName) ?? resolveProfile(engineProfile, capabilities)} />
+      <EngineRuntime lab={props} profile={profile} />
+      <div className="engine-lab-card lab-tools">
+        <EngineDownloads capabilities={capabilities} onSelect={props.onEngineProfileChange} active={profile.id} />
+        <EngineBenchmark key={profile.id} profile={profile} />
         <details onToggle={e => { if (e.currentTarget.open) setVariantOpen(true) }}>
-          <summary>Chess960 board</summary>
+          <summary><IconKing aria-hidden="true"/><span>Chess960 board</span></summary>
           {variantOpen && <Suspense fallback={<p>Loading Chess960…</p>}><Chess960Board /></Suspense>}
         </details>
-        {!nativeRuntime && <label className="engine-option-row profile-picker">
-          <span>Engine profile</span>
-          <select
-            aria-label="Engine profile in Engine Lab"
-            value={engineProfile}
-            onChange={e => onEngineProfileChange(e.target.value as EngineProfileId)}>
-            <option value="auto">Auto (recommended)</option>
-            {engineProfiles.map(p => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-        </label>}
-        <p className="panel-copy small">
-          Isolation: {capabilities.crossOriginIsolated ? 'yes' : 'no'} / SharedArrayBuffer:{' '}
-          {capabilities.sharedArrayBuffer ? 'yes' : 'no'} / Cores: {capabilities.hardwareConcurrency}
-        </p>
-        <div className="inline-actions">
-          <button type="button" className="copy-diagnostics-btn" onClick={() => onCopyDiagnostics(diagnostics)}>
-            {diagnosticsCopied ? 'Diagnostics copied' : 'Copy diagnostics'}
-          </button>
-        </div>
-        <p className="panel-copy small">
-          For a bug report: the build, the browser, what it supports and the engine settings.
-          No games, names or tokens, and nothing is sent anywhere.
-        </p>
+      </div>
+      <div className="engine-lab-card lab-support">
+        <RuntimeInfo lab={props} />
+        <button type="button" className="copy-diagnostics-btn" onClick={() => onCopyDiagnostics(diagnostics)}>
+          {diagnosticsCopied ? 'Diagnostics copied' : 'Copy diagnostics'}
+        </button>
         {diagnosticsText !== null && (
           <>
             <p className="panel-copy small error-copy" role="alert">
@@ -134,33 +118,6 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
             />
           </>
         )}
-        <p className="panel-copy small command-summary">
-          {status === 'unloaded' ? 'Engine released. Load it again when needed.' : <>Loaded: <strong>{activeProfileName}</strong> · {profileMessage}</>}
-        </p>
-        <div className="inline-actions engine-resource-actions">
-          {status === 'unloaded'
-            ? <button type="button" onClick={onLoadEngine}>Load engine</button>
-            : <button type="button" disabled={Boolean(releaseDisabledReason)} title={releaseDisabledReason ?? 'Release the idle engine and its memory while keeping your analysis.'} onClick={onReleaseEngine}>Release engine</button>}
-        </div>
-        <p className="panel-copy small">
-          Releasing frees engine memory. Saved games, readings and analysis settings stay. Engine hash, console position and session-only options reset when loaded again.
-        </p>
-        <p className="panel-copy small command-summary">
-          Active: {activeGoCommand || 'none'}
-        </p>
-        <label className="switch-control expert-toggle">
-          <input
-            type="checkbox"
-            aria-label="Enable expert engine commands"
-            checked={expertModeEnabled}
-            onChange={e => onExpertModeChange(e.target.checked)}
-          />
-          <span>Enable expert commands (perft/unbounded go)</span>
-        </label>
-        <p className="panel-copy small">
-          Searches run until their UCI limit or Stop. Unbounded console searches pause while this tab is hidden and resume when you return. Stop cancels them.
-        </p>
-        {consoleSearchPaused && <p className="panel-copy small" role="status">Console search paused while this tab is hidden.</p>}
         {book && (
           <div className="engine-lab-inline">
             <p className="panel-copy small">
@@ -180,6 +137,19 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
 
       <div className="engine-lab-card">
         <h3><span className="section-icon"><IconPlay /></span> UCI Console</h3>
+        <label className="switch-control expert-toggle">
+          <input
+            type="checkbox"
+            aria-label="Enable expert engine commands"
+            checked={expertModeEnabled}
+            onChange={e => onExpertModeChange(e.target.checked)}
+          />
+          <span>Enable expert commands (perft/unbounded go)</span>
+        </label>
+        <p className="panel-copy small">
+          Searches run until their UCI limit or Stop. Unbounded console searches pause while this tab is hidden and resume when you return. Stop cancels them.
+        </p>
+        {consoleSearchPaused && <p className="panel-copy small" role="status">Console search paused while this tab is hidden.</p>}
         {error && <p id={errorId} className="panel-copy small error-copy" role="alert">{error}</p>}
         <form
           className="engine-lab-console"

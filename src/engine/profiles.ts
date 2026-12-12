@@ -59,6 +59,7 @@ type NativeRuntime = {
   network: string
   binary: string
   tables: string
+  eco?: boolean
   threads: number
   hash: number
   nonce: string

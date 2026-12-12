@@ -1,0 +1,96 @@
+.runtime-panel, .lab-tools, .lab-support {
+  container-type: inline-size;
+  font-size: .81rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+.engine-lab-card.runtime-panel {
+  background: linear-gradient(120deg, var(--accent-subtle), transparent 55%) top / 100% 5rem no-repeat, var(--bg-card);
+  padding: .8rem;
+  border-color: var(--border-accent);
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: .68rem;
+}
+.runtime-title {display:flex; align-items:center; gap:.68rem}
+.runtime-title strong {font-size:1rem; letter-spacing:-.02em; color:var(--text-heading)}
+.lab-symbol {
+  flex: none; width:2.35rem; height:2.35rem;
+  display:grid; place-items:center;
+  font-size:1.25rem; color:var(--accent-ink);
+  background:var(--accent-subtle); border-radius:var(--radius-md);
+}
+.runtime-caption {font-size:.76rem; margin:0; color:var(--text-secondary)}
+.runtime-panel .profile-picker {grid-template-columns:minmax(0,1fr); gap:.25rem; margin:0}
+.runtime-panel .profile-picker select {width:100%; min-height:2.36rem}
+.runtime-metrics {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:0;
+  padding:.65rem 0; background:var(--bg-input); border:1px solid var(--border-default);
+  border-radius:var(--radius-md); text-align:center;
+}
+.runtime-metrics div + div {border-inline-start:1px solid var(--border-default)}
+.runtime-metrics dt {font-size:.72rem}
+.runtime-metrics dd {margin:0; color:var(--text-primary); font-weight:700; font-size:1.06rem; font-variant-numeric:tabular-nums}
+.runtime-metrics small {font-size:.72rem}
+.runtime-presets, .runtime-actions {display:flex; gap:.35rem; flex-wrap:wrap}
+.runtime-presets button, .runtime-actions button {flex:1 1 6rem; min-width:0}
+.panel.right .engine-lab-card :is(.runtime-presets,.runtime-actions) button,
+.panel.right .lab-run, .panel.right .lab-support .copy-diagnostics-btn {
+  white-space:normal; padding:.47rem .35rem; font-size:.76rem; min-height:2.35rem; line-height:1.3; height:auto;
+}
+.panel.right .runtime-presets button[aria-pressed="true"], .panel.right .lab-run {
+  color:var(--accent-ink); background:var(--accent-subtle); border-color:var(--border-accent); font-weight:700;
+}
+.engine-lab-card.lab-tools {padding:0 .8rem}
+.lab-tools > details + details {border-top:1px solid var(--border-default)}
+.lab-tools > details[open] {padding-bottom:.85rem}
+.lab-tools > details > summary, .lab-support summary {
+  display:flex; align-items:center; gap:.55rem; min-height:3.1rem;
+  font-size:.84rem; color:var(--text-primary); line-height:1.35;
+  list-style:none; cursor:pointer;
+}
+.lab-tools summary::-webkit-details-marker,.lab-support summary::-webkit-details-marker {display:none}
+.lab-tools summary svg,.lab-support summary svg {flex:none; color:var(--accent-ink); width:1.1rem; height:1.1rem}
+.lab-tools summary small {font-variant-numeric:tabular-nums; color:var(--accent-ink)}
+:is(.lab-tools,.lab-support) summary::after {
+  content:''; flex:none; margin-left:auto; margin-right:.25rem;
+  width:.42rem; height:.42rem; border:solid var(--text-secondary);border-width:0 1.5px 1.5px 0;
+  transform:rotate(-45deg);
+}
+:is(.lab-tools,.lab-support) details[open] > summary::after {transform:rotate(45deg)}
+:is(.lab-tools,.lab-support) summary:is(:hover,:focus-visible) {color:var(--accent-ink)}
+:is(.lab-tools,.lab-support) p {margin:.35rem 0 .65rem; font-size:.78rem}
+.lab-tools p:empty {display:none}
+.lab-tools progress,.lab-run,.lab-support .copy-diagnostics-btn {display:block; width:100%}
+.lab-tools progress {accent-color:var(--accent-ink); margin:.6rem auto; height:.58rem}
+.engine-download,.bench-results {
+  background:var(--bg-input); padding:.7rem; border-radius:var(--radius-md);
+  margin:.65rem 0; border:1px solid var(--border-default);
+}
+.engine-download strong {color:var(--text-primary); margin-right:.5rem}
+.engine-download > span {font-size:.76rem}
+.engine-download .runtime-actions {margin-top:.5rem}
+.engine-download [role=status] {margin:.45rem 0 0}
+.bench-results strong {font-size:1.15rem; color:var(--accent-ink)}
+.bench-results > div {display:grid; grid-template-columns:6em 1fr minmax(5em,auto); align-items:center; gap:.55em; margin-top:.4rem; font-variant-numeric:tabular-nums; font-size:.74rem}
+.bench-results > div > :last-child {text-align:end}
+.bench-track,.bench-track span {display:block; height:.38rem; border-radius:1rem; background:var(--border-default)}
+.bench-track span {background:var(--accent-ink)}
+.engine-lab-card.lab-support {padding:0 .8rem .8rem}
+.lab-support .runtime-info {font-size:.8rem}
+.lab-tools .variant-board {max-width:28rem; margin:auto}
+.lab-tools .variant-board [role=status] {font-weight:650; color:var(--accent-ink); font-size:.85rem}
+.lab-tools .variant-board .inline-actions {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(6.7rem,100%),1fr)); gap:.35rem}
+.lab-tools .variant-board .inline-actions button {white-space:normal; height:auto; min-height:2.4rem}
+@container (max-width: 16rem) {
+  .lab-tools .variant-board .engine-option-row {grid-template-columns:minmax(0,1fr)}
+  .runtime-metrics {grid-template-columns:1fr; gap:.35rem}
+  .runtime-metrics div {display:flex; align-items:center; justify-content:space-between; padding:0 .65rem}
+  .runtime-metrics div + div {border:none}
+}
+.variant-history {font-variant-numeric:tabular-nums; padding:.4rem; background:var(--bg-input); border-radius:var(--radius-sm)}
+.lab-tools .variant-board textarea {font-size:.82rem; margin:.1rem 0}
+@media (pointer:coarse) {
+  .app-shell .panel.right .engine-lab-card:is(.runtime-panel,.lab-support,.lab-tools) :is(button,select) {min-height:44px}
+}

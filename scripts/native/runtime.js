@@ -108,6 +108,6 @@ export function configuration(kind = buildName) {
   const summary = output.match(/Found (\d+) WDL and (\d+) DTZ tablebase files[^\r\n]*/)?.[0]
   if (path && (!summary || summary.startsWith('Found 0 WDL'))) throw Error('No usable Syzygy tables were detected.')
   const version = build.commit.slice(0,8) + '-' + sha(JSON.stringify([binary,network,inventory])).slice(0,24)
-  const meta = { name, binary, version, commit: build.commit, network, tables: summary || 'No local tablebases', ...limits() }
+  const meta = { name, eco: process.argv.includes('--eco'), binary, version, commit: build.commit, network, tables: summary || 'No local tablebases', ...limits() }
   return { bin, setup, meta, external: process.env.STOCKFISH_NNUE ? basename(process.env.STOCKFISH_NNUE) : '' }
 }

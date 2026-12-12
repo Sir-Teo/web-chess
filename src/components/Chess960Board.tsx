@@ -18,11 +18,16 @@ export default function Chess960Board() {
   const end = game.isGameOver()
   const side = game.turn() === 'w' ? 'White' : 'Black'
   const moves = game.moves({ verbose: true })
+  const targets = square ? moves.filter(m => m.from === square).map(m => m.rookFrom ?? m.to) : []
+  const squareStyles = Object.fromEntries(targets.map(to => [to, game.get(to)
+    ? { boxShadow: 'inset 0 0 0 4px #105c51' }
+    : { backgroundImage: 'radial-gradient(circle, #105c51 19%, transparent 21%)' }]))
   useEffect(() => () => { running.current?.terminate(); running.current = null }, [])
 
   function replace(input: string) {
     try {
       setGame(position960(input))
+      setTyped('')
       setSquare('')
       setNotice('')
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Invalid position.') }
@@ -71,10 +76,10 @@ export default function Chess960Board() {
     }
   }
   return <div className="variant-board">
-    <p className="panel-copy small">Play both sides or ask {nativeRuntime?.name ?? 'Stockfish Lite'} to move. Castle by moving the king onto its rook. Export PGN before leaving Engine Lab.</p>
+    <p className="panel-copy small">Tap a piece to see legal moves. Castle by moving the king onto its rook. Hints use {nativeRuntime?.name ?? 'Stockfish Lite'}.</p>
     <fieldset disabled={busy}>
       <label className="engine-option-row">Start number
-        <input type="number" min={0} max={959} value={index} onChange={e => setIndex(e.target.value)} />
+        <input type="number" inputMode="numeric" min={0} max={959} value={index} onChange={e => setIndex(e.target.value)} />
       </label>
       <div className="inline-actions">
         <button type="button" onClick={() => {
@@ -91,18 +96,18 @@ export default function Chess960Board() {
       <Chessboard options={{
         id: 'chess960', position: game.fen(), boardOrientation: flipped ? 'black' : 'white',
         allowDragging: !busy && !end, allowDrawingArrows: false, showAnimations: false,
-        squareStyles: square ? { [square]: { backgroundColor: '#d8c646' } } : {},
+        squareStyles: square ? { ...squareStyles, [square]: { backgroundColor: '#d8c646' } } : {},
         onPieceDrop: ({ sourceSquare, targetSquare }) => {
           if (!busy && !end && targetSquare) drop(sourceSquare, targetSquare)
           return false
         },
         onSquareClick: ({ square: to }) => {
           if (busy || end) return
-          if (square && moves.some(move => move960(move).startsWith(square + to))) drop(square, to)
-          else setSquare(square === to ? '' : to)
+          if (targets.some(target => target === to)) drop(square, to)
+          else setSquare(square !== to && moves.some(move => move.from === to) ? to : '')
         },
       }} />
-      <p className="panel-copy small">{game.history().join(' ')}</p>
+      {game.history().length > 0 && <p className="variant-history">{game.history().join(' ')}</p>}
       <form onSubmit={e => { e.preventDefault(); if (!busy && !end) play(typed.trim()) }}>
         <label className="engine-option-row">Chess960 move<input value={typed} placeholder="e4 or O-O" onChange={e => setTyped(e.target.value)} /></label>
         <label className="engine-option-row">Promote to<select value={promotion} onChange={e => setPromotion(e.target.value)}>
@@ -122,7 +127,8 @@ export default function Chess960Board() {
           <button type="button" disabled={end} onClick={() => void ask(true)}>Stockfish move</button>
         </div>
       </form>
-      <textarea aria-label="Chess960 FEN or PGN" rows={4} value={text} onChange={e => setText(e.target.value)} />
+      <p className="panel-copy small">Export and copy the PGN before leaving Engine Lab to keep this game.</p>
+      <textarea spellCheck={false} placeholder="Paste FEN or PGN, or export below" aria-label="Chess960 FEN or PGN" rows={4} value={text} onChange={e => setText(e.target.value)} />
       <div className="inline-actions">
         <button type="button" onClick={() => replace(text)}>Load FEN or PGN</button>
         <button type="button" onClick={() => setText(game.pgn())}>Export PGN</button>

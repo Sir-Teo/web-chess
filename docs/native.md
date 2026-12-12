@@ -2,6 +2,17 @@
 
 The local launcher serves the app from this computer and starts an official Stockfish executable for each engine worker. Open the printed loopback URL on **the machine running Node**. An ordinary browser tab on a static site cannot spawn an operating-system process. The static build keeps its existing offline WASM profiles. The native launcher never changes to WASM after a crash, missing file or loss of connection.
 
+## Using Engine Lab
+
+Choose **Analysis → Engine Lab** to see the active profile, search threads, hash memory and number of analysis lines. Stop the current search before changing presets. **Low power** sets one thread, 16 MB of hash and one line. **Device defaults** restores the recommended settings for this engine. The app saves hash and lines. Thread changes last until the engine reloads. Devices already running the lowest defaults show a recommendation instead of two identical presets.
+
+- **Device benchmark** runs three searches with fixed settings. Compare results on the same profile with other searches stopped. This measures engine speed, not playing strength.
+- **Offline engines and networks** in the browser verifies and saves the Full engines. Choose **Use Full Single** or **Use Full Multi** after installation. Online access is controlled under **Settings → Engine and privacy**.
+- **Local tablebases** in the native launcher shows detected files and launcher limits. The Eco launcher limit applies to play as well as analysis.
+- **Chess960 board** lets you tap a piece to show its legal destinations. Export and copy PGN before leaving the tab.
+
+For browser regression checks after a build, run `node scripts/test-engine-lab.js` with Playwright Chromium installed.
+
 ## Device performance
 
 For laptops on battery, run `start.cmd --eco` on Windows, `sh start.command --eco` on macOS or `sh start.sh --eco` on Linux. This limits each native engine to two threads and 64 MB of hash or less. It skips the extra table download and full scan while retaining installed tables. Use the normal launcher for full speed. The hash limit covers only the search table. Stockfish also uses memory for the neural network and other data.

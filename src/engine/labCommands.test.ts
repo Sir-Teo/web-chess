@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { engineLabCommandBlockMessage, engineLabCommandSafetyMessage, engineLabSpinOptionValue, isEngineLabPerftDiagnostic, isHeavyEngineLabCommand, isUnboundedEngineLabSearch, normalizeEngineLabCommand } from './labCommands'
+import { engineLabCommandBlockMessage, engineLabCommandSafetyMessage, engineLabSpinOptionValue, isEngineLabPerftDiagnostic, isHeavyEngineLabCommand, isUnboundedEngineLabSearch, normalizeEngineLabCommand, validateLabOption } from './labCommands'
 
 describe('Engine Lab command safety', () => {
   it('validates raw spin values before native stoi and option recording', () => {
@@ -255,4 +255,14 @@ describe('native option protocol whitespace', () => {
   ])('normalizes structural tokens while retaining the value for %s', (input, expected) => {
     expect(normalizeEngineLabCommand(input)).toBe(expected)
   })
+})
+
+it('normalizes supported options and keeps invalid values out of the console', () => {
+  const options = [{name: 'Threads', type: 'spin', min: 1, max: 4}, {name: 'Ponder', type: 'check'}]
+  const validate = (text: string) => validateLabOption(text, options)
+  expect(validate('setoption name threads value 02')).toEqual({command:'setoption name Threads value 2'})
+  expect(validate('setoption name Threads value 5')).toHaveProperty('error')
+  expect(validate('setoption name ponder value TRUE')).toEqual({command:'setoption name Ponder value true'})
+  expect(validate('setoption name Ponder value maybe')).toHaveProperty('error')
+  expect(validate('isready')).toEqual({command:'isready'})
 })

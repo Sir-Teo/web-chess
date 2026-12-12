@@ -1,3 +1,4 @@
+import { parseSetOptionCommand } from './uci'
 import { nativeRuntime } from './profiles'
 import { commandParts, hasUnboundedSearch, numericGoValue, parseGoParameters, SEARCHMOVES_TRAILING_LIMITS } from './labProtocol'
 export { ENGINE_CONSOLE_LINE_LIMIT, isEngineLabPerftDiagnostic, isUnboundedEngineLabSearch } from './labProtocol'
@@ -100,6 +101,27 @@ export function engineLabSpinOptionValue(value: string | undefined, bounds: { mi
   const number = Number(parsed)
   if ((bounds.min !== undefined && number < bounds.min) || (bounds.max !== undefined && number > bounds.max)) return null
   return number
+}
+
+/** Keep console-only parsing and validation in the lazy Engine Lab chunk. */
+export function validateLabOption(
+  command: string,
+  options: readonly { name: string; type: string; min?: number; max?: number }[],
+): { command: string } | { error: string } {
+  const parsed = parseSetOptionCommand(command)
+  const name = parsed?.name.replace(/\s+/g, ' ').toLowerCase()
+  const option = options.find(item => item.name.toLowerCase() === name)
+  if (option?.type === 'check') {
+    const value = parsed?.value?.toLowerCase()
+    if (value !== 'true' && value !== 'false') return { error: `Use true or false for ${option.name}.` }
+    return { command: `setoption name ${option.name} value ${value}` }
+  }
+  if (option?.type === 'spin') {
+    const value = engineLabSpinOptionValue(parsed?.value, option)
+    if (value === null) return { error: `Use a whole decimal integer from ${option.min ?? -2147483648} to ${option.max ?? 2147483647} for ${option.name}.` }
+    return { command: `setoption name ${option.name} value ${value}` }
+  }
+  return { command }
 }
 
 export function engineLabCommandBlockMessage(command: string): string | null {
