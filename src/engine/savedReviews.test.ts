@@ -1,3 +1,4 @@
+import { buildPositionCommand } from './uci'
 import { Chess } from 'chess.js'
 import { describe, expect, it } from 'vitest'
 import type { GameNode } from '../hooks/useGameTree'
@@ -19,6 +20,7 @@ function fixture(moves = ['Nf3', 'Nf6', 'g3'], rootFen?: string, depth = 16) {
   const session = createReviewSession(line, line[0].fen, settings, new Map(), null, 10)
   for (const node of line) {
     recordReviewResult(session, node.fen, {
+      positionCommand: buildPositionCommand(node.fen, line.slice(1, line.indexOf(node) + 1).map(n => n.uci), line[0]!.fen),
       cp: -15, depth, engine: settings.engine, wdl: { w: 100, d: 850, l: 50 }, nodes: 1000, reviewRegime: REVIEW_REGIME,
     })
   }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+    nativeRuntime,
     detectEngineCapabilities,
     profileById,
     recommendedThreadCount,
@@ -136,9 +137,9 @@ export function aiMultiPv(difficulty: AiDifficulty): number {
 export const LEARNER_DEPTH = 1
 
 export function nativeClockCommand(fen: string, clock: AiClockReading, elapsed: number) {
-    if (clock.whiteMs === undefined || clock.blackMs === undefined || clock.remainingMs - elapsed < 1000) return null
+    if (clock.whiteMs === undefined || clock.blackMs === undefined || (!nativeRuntime && clock.remainingMs - elapsed < 1000)) return null
     const white = fen.split(' ')[1] === 'w'
-    const time = (ms: number, moving: boolean) => Math.max(1, Math.floor(ms - (moving ? elapsed + AI_MOVE_OVERHEAD_MS : 0)))
+    const time = (ms: number, moving: boolean) => Math.max(1, Math.floor(ms - (moving ? elapsed + (nativeRuntime ? 0 : AI_MOVE_OVERHEAD_MS) : 0)))
     const inc = Math.max(0, Math.floor(clock.incrementMs))
     return `go wtime ${time(clock.whiteMs, white)} btime ${time(clock.blackMs, !white)} winc ${inc} binc ${inc}`
 }
@@ -347,7 +348,7 @@ export async function fetchExactTablebaseMove(
     }
 }
 
-export function useAiPlayer(enabled = true, full = false, nativeClock = false) {
+export function useAiPlayer(enabled = true, full = false, nativeClock = false, ponder = false) {
     const requestedProfile = full ? 'full-single-cdn' : 'auto'
     const workerRef = useRef<Worker | null>(null)
     const isReadyRef = useRef(false)
@@ -538,7 +539,7 @@ export function useAiPlayer(enabled = true, full = false, nativeClock = false) {
             worker = created.worker
             workerBlobUrl = created.blobUrl
         } catch {
-            const canFallBack = profile.id !== 'lite-single-local'
+            const canFallBack = profile.source !== 'native' && profile.id !== 'lite-single-local'
             queueMicrotask(() => {
                 if (!active) return
                 retryPendingRef.current = false
@@ -553,6 +554,10 @@ export function useAiPlayer(enabled = true, full = false, nativeClock = false) {
         }
 
         workerRef.current = worker
+        if (nativeRuntime) {
+            worker.postMessage('setoption name Hash value ' + nativeRuntime.hash)
+            worker.postMessage('setoption name Ponder value ' + ponder)
+        }
         isReadyRef.current = false
         appliedThreadsRef.current = null
         awaitingReadyRef.current = 0
@@ -578,7 +583,7 @@ export function useAiPlayer(enabled = true, full = false, nativeClock = false) {
             // back to: the effect is about to re-run with the simpler build, and
             // reporting a failure the app is in the middle of recovering from
             // puts a red card on screen for as long as a boot takes.
-            const canFallBack = profile.id !== 'lite-single-local'
+            const canFallBack = profile.source !== 'native' && profile.id !== 'lite-single-local'
             finishRequest(null, canFallBack ? 'loading' : 'error')
             if (workerRef.current === worker) workerRef.current = null
             try {
@@ -683,7 +688,7 @@ export function useAiPlayer(enabled = true, full = false, nativeClock = false) {
             releaseReadyWaiters()
             if (workerBlobUrl) URL.revokeObjectURL(workerBlobUrl)
         }
-    }, [applyStrength, cancelTablebaseRequest, clearStopAckTimeout, enabled, fallbackProfileId, requestedProfile, bootRevision, finishRequest, releaseReadyWaiters, settleRequest])
+    }, [applyStrength, cancelTablebaseRequest, clearStopAckTimeout, enabled, fallbackProfileId, requestedProfile, ponder, bootRevision, finishRequest, releaseReadyWaiters, settleRequest])
 
     const setDifficulty = useCallback((difficulty: AiDifficulty) => {
         difficultyRef.current = difficulty
@@ -752,7 +757,7 @@ export function useAiPlayer(enabled = true, full = false, nativeClock = false) {
                 cancelTablebaseRequest()
                 const tablebaseController = new AbortController()
                 tablebaseRequestControllerRef.current = tablebaseController
-                const exactMove = await fetchExactTablebaseMove(fen, difficulty, tablebaseController.signal, budgetMs)
+                const exactMove = nativeRuntime ? null : await fetchExactTablebaseMove(fen, difficulty, tablebaseController.signal, budgetMs)
                 if (tablebaseRequestControllerRef.current === tablebaseController) {
                     tablebaseRequestControllerRef.current = null
                 }
@@ -802,13 +807,18 @@ export function useAiPlayer(enabled = true, full = false, nativeClock = false) {
                     // without it cannot see that a position has occurred before.
                     searchLinesRef.current = new Map()
                     searchFenRef.current = fen
-                    worker.postMessage(buildPositionCommand(fen, history?.moves, history?.rootFen))
-                    // Per docs: "go movetime N" is the clean way to get a single best move
-                    worker.postMessage(timedGo ?? aiGoCommand(difficulty, movetime))
+                    const position = buildPositionCommand(fen, history?.moves, history?.rootFen)
+                    const go = timedGo ?? aiGoCommand(difficulty, movetime)
+                    if (nativeRuntime && ponder && !hint && difficulty === 8) {
+                        worker.postMessage('@play ' + JSON.stringify({ position, go }))
+                    } else {
+                        worker.postMessage(position)
+                        worker.postMessage(go)
+                    }
                 })
             })()
         },
-        [applyStrength, cancelTablebaseRequest, clearStopAckTimeout, enabled, fallbackProfileId, requestedProfile, nativeClock, releaseStoppedSearch, settleRequest],
+        [applyStrength, cancelTablebaseRequest, clearStopAckTimeout, enabled, fallbackProfileId, requestedProfile, nativeClock, ponder, releaseStoppedSearch, settleRequest],
     )
 
     /**

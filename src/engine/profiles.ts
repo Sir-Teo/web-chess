@@ -1,5 +1,6 @@
 export type EngineProfileId =
   | 'auto'
+  | 'native'
   | 'lite-single-local'
   | 'lite-multi-local'
   | 'full-single-cdn'
@@ -12,7 +13,7 @@ export type EngineProfile = {
   workerPath: string
   strength: 'lite' | 'full'
   requiresIsolation: boolean
-  source: 'local' | 'cdn'
+  source: 'local' | 'cdn' | 'native'
 }
 
 export type EngineCapabilities = {
@@ -49,7 +50,28 @@ const stockfishVersion = localStockfishBuild.version
 const stockfishMajor = stockfishVersion.split('.')[0]
 const cdnBin = `https://unpkg.com/stockfish@${stockfishVersion}/bin`
 
-export const engineProfiles: EngineProfile[] = [
+// Only the loopback launcher injects this capability. A static site never
+// probes localhost and cannot select a native process from persisted settings.
+type NativeRuntime = {
+  name: string
+  version: string
+  commit: string
+  network: string
+  binary: string
+  tables: string
+  threads: number
+  hash: number
+  nonce: string
+}
+export const nativeRuntime = typeof window === 'undefined' ? undefined
+  : (window as Window & { __webChessNative?: NativeRuntime }).__webChessNative
+
+export const engineProfiles: EngineProfile[] = nativeRuntime ? [{
+  id: 'native', name: nativeRuntime.name + ' · Native',
+  description: nativeRuntime.tables,
+  workerPath: baseUrl + 'native-worker.js',
+  strength: 'full', source: 'native', requiresIsolation: false,
+}] : [
   {
     id: 'lite-single-local',
     name: 'Lite Single (Local)',
@@ -110,6 +132,7 @@ export function detectEngineCapabilities(): EngineCapabilities {
  * memory; only capable desktops get 64 MB.
  */
 export function recommendedHashMb(capabilities: EngineCapabilities): number {
+  if (nativeRuntime) return Math.min(nativeRuntime.hash, 512)
   const memoryGb = capabilities.deviceMemoryGb
   const reported = typeof memoryGb === 'number' && Number.isFinite(memoryGb)
 
@@ -143,6 +166,7 @@ export function recommendedHashMb(capabilities: EngineCapabilities): number {
  * it and have that remembered.
  */
 export function recommendedMultiPv(capabilities: EngineCapabilities): number {
+  if (nativeRuntime) return 1
   if (capabilities.isMobile) return 1
   const memoryGb = capabilities.deviceMemoryGb
   const reported = typeof memoryGb === 'number' && Number.isFinite(memoryGb)
@@ -152,6 +176,7 @@ export function recommendedMultiPv(capabilities: EngineCapabilities): number {
 }
 
 export function recommendedThreadCount(profile: EngineProfile, capabilities: EngineCapabilities): number {
+  if (nativeRuntime) return nativeRuntime.threads
   if (!profile.requiresIsolation) return 1
   if (!canRunThreads(capabilities)) return 1
   if (capabilities.isMobile) return 1
@@ -171,6 +196,7 @@ export function recommendedThreadCount(profile: EngineProfile, capabilities: Eng
 }
 
 export function pickAutoProfile(capabilities: EngineCapabilities): EngineProfile {
+  if (nativeRuntime) return profileById('native')
   const canUseThreads = canRunThreads(capabilities)
   const lowMemory = typeof capabilities.deviceMemoryGb === 'number' && capabilities.deviceMemoryGb <= 4
   const lowCpu = capabilities.hardwareConcurrency <= 2
@@ -192,6 +218,7 @@ export function toAbsoluteAssetUrl(path: string, base = defaultUrlBase()): strin
 }
 
 export function profileById(id: Exclude<EngineProfileId, 'auto'>): EngineProfile {
+  if (nativeRuntime) return engineProfiles[0]!
   const profile = engineProfiles.find(item => item.id === id)
   if (!profile) throw new Error(`Unknown engine profile: ${id}`)
   return profile

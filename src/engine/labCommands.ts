@@ -1,3 +1,4 @@
+import { nativeRuntime } from './profiles'
 import { commandParts, hasUnboundedSearch, numericGoValue, parseGoParameters, SEARCHMOVES_TRAILING_LIMITS } from './labProtocol'
 export { ENGINE_CONSOLE_LINE_LIMIT, isEngineLabPerftDiagnostic, isUnboundedEngineLabSearch } from './labProtocol'
 import { Chess } from 'chess.js'
@@ -107,6 +108,15 @@ export function engineLabCommandBlockMessage(command: string): string | null {
   if (command.includes('\u0000')) return 'Command contains a null character. Retype it so Stockfish receives the complete command.'
   const parts = commandParts(command)
   const verb = parts[0]?.toLowerCase()
+  if (nativeRuntime) {
+    if (['bench', 'benchmark', 'export_net'].includes(verb)
+      || /^setoption\s+name\s+(syzygypath|evalfile|numapolicy|debug log file)\b/i.test(command.trim())) {
+      return 'Use npm run native:uci for host files, tuning and native benchmarks.'
+    }
+    if (!['go', 'position', 'd', 'eval', 'compiler', 'stop', 'uci', 'ucinewgame', 'isready', 'flip', 'help', 'license', 'setoption'].includes(verb)) {
+      return 'Use the direct native UCI console for this command.'
+    }
+  }
   if (verb === 'position') return validateLabPosition(parts)
   if (/^setoption\s+name\s+evalfile(?:\s|$)/i.test(command.trim())) return 'EvalFile is embedded. Select the network through the engine profile.'
   if (verb === 'quit') return QUIT_COMMAND_MESSAGE
@@ -120,6 +130,9 @@ export function engineLabCommandBlockMessage(command: string): string | null {
   if (verb === 'go') {
     const parsed = parseGoParameters(parts)
     if (parsed.issue) return parsed.issue
+    if (nativeRuntime && parsed.perft && ((parsed.limits.get('perft') ?? 0n) < 1n || (parsed.limits.get('perft') ?? 0n) > 7n)) {
+      return 'Choose perft depth 1–7 or run npm run native:uci for longer diagnostics.'
+    }
     // The pinned Emscripten build omits the native wait for ponderhit after
     // reaching a depth limit. Perft diagnostics bypass ordinary searching.
     if (parsed.ponder && !(parsed.limits.get('perft') ?? 0n)) return PONDER_COMMAND_MESSAGE

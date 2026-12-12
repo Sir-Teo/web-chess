@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  nativeRuntime,
   canRunThreads,
   detectEngineCapabilities,
   profileById,
@@ -20,6 +21,7 @@ import { evaluationEngine, type EvaluationEngine } from '../engine/evaluationSou
 type EngineStatus = 'loading' | 'ready' | 'analyzing' | 'unloaded' | 'error' | 'disabled'
 
 type EngineLine = {
+  positionCommand?: string
   fen?: string
   searchId?: number
   purpose?: AnalyzePurpose
@@ -681,6 +683,7 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
     )
   }, [])
 
+  const rawSearch = useRef(false)
   const sendRaw = useCallback(
     (command: string) => {
       const trimmed = command.trim()
@@ -701,6 +704,7 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
         if (parsed?.value !== undefined) recordSentOption(parsed.name, parsed.value)
         else if (!parsed) appliedOptionsRef.current.clear()
       }
+      if (firstWord(trimmed) === 'go') rawSearch.current = true
       send(trimmed)
     },
     [recordSentOption, send],
@@ -837,12 +841,32 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
     [recordSentOption, send, sendCommand],
   )
 
+  const positionCommandRef = useRef<string | undefined>(undefined)
   const startAnalysis = useCallback(
     (request: AnalyzeRequest) => {
       pendingAnalyzeRef.current = null
       wakeAnalyzeRef.current = null
       currentAnalysisRequestRef.current = request
       const built = buildAnalyzeCommand(request)
+      if (nativeRuntime) {
+        if (rawSearch.current) {
+          send('ucinewgame')
+          rawSearch.current = false
+        }
+        // The Lab can adjust strength and search semantics. A managed search
+        // must explicitly unwind those changes before looking up a result.
+        const defaults = {
+          'Skill Level': 20, UCI_LimitStrength: false, nodestime: 0, Ponder: false,
+          'Move Overhead': 10, Syzygy50MoveRule: true, SyzygyProbeDepth: 1, SyzygyProbeLimit: 7,
+        }
+        for (const [name, value] of Object.entries(defaults)) {
+          const current = appliedOptionsRef.current.get(optionKey(name))
+          if (current !== undefined && current !== String(value)) setOption(name, value)
+        }
+        for (const option of built.setOptions) {
+          if (option.name === 'Hash') option.value = Math.min(Number(option.value), nativeRuntime.hash)
+        }
+      }
       const searchMoves = normalizeUciMoves(request.searchMoves)
       currentAnalysisSearchMovesRef.current = searchMoves
       const searchId = currentSearchIdRef.current + 1
@@ -911,6 +935,7 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
       // Assign after changing options: `setOption` invalidates an in-flight
       // cache candidate so a Lab mutation cannot file a mixed-config search.
       currentAnalysisCacheKeyRef.current = cacheKey
+      positionCommandRef.current = built.position
       send(built.position)
       send(built.go)
       isSearchingRef.current = true
@@ -1119,7 +1144,7 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
     }
 
     const applyFallback = (reason: string, pendingRequest = pendingAnalyzeRef.current ?? visibilityResumeRequestRef.current) => {
-      if (profile.id !== 'lite-single-local') {
+      if (profile.source !== 'native' && profile.id !== 'lite-single-local') {
         // A requested Analyze/Auto pass waiting for startup still belongs to
         // the reader. Carry its exact request into the replacement handshake.
         // Other workflows handle their own failure/cancellation state.
@@ -1394,6 +1419,7 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
           liveLinesMapRef.current.set(parsed.multipv, {
             ...parsed,
             fen: currentAnalysisFenRef.current,
+            positionCommand: positionCommandRef.current,
             searchId: currentSearchIdRef.current,
             purpose: currentAnalysisPurposeRef.current,
             mode: currentAnalysisModeRef.current,

@@ -3,7 +3,7 @@ import { EngineBenchmark } from './EngineBenchmark'
 import { EngineDownloads } from './EngineDownloads'
 import { lazy, Suspense, useState, useId, type ComponentProps, type MutableRefObject, type RefObject } from 'react'
 import * as checks from '../engine/labCommands'
-import { engineProfiles, resolveProfile, type EngineCapabilities, type EngineProfileId } from '../engine/profiles'
+import { nativeRuntime, engineProfiles, resolveProfile, type EngineCapabilities, type EngineProfileId } from '../engine/profiles'
 import { EngineConsoleOutput } from './EngineConsoleOutput'
 import { EngineOptionControl } from './EngineOptionControl'
 import { IconPlay, IconSettings } from './icons'
@@ -94,7 +94,7 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
           <summary>Chess960 board</summary>
           {variantOpen && <Suspense fallback={<p>Loading Chess960…</p>}><Chess960Board /></Suspense>}
         </details>
-        <label className="engine-option-row profile-picker">
+        {!nativeRuntime && <label className="engine-option-row profile-picker">
           <span>Engine profile</span>
           <select
             aria-label="Engine profile in Engine Lab"
@@ -105,7 +105,7 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
-        </label>
+        </label>}
         <p className="panel-copy small">
           Isolation: {capabilities.crossOriginIsolated ? 'yes' : 'no'} / SharedArrayBuffer:{' '}
           {capabilities.sharedArrayBuffer ? 'yes' : 'no'} / Cores: {capabilities.hardwareConcurrency}

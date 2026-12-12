@@ -3,7 +3,7 @@ import { parseInfoLine, shouldReplaceLiveLine } from '../hooks/useStockfishEngin
 import type { EvalSnapshot } from './analysis'
 import { scoreToCp, snapshotLine } from './analysis'
 import type { BatchReviewTarget } from './batchReview'
-import type { EngineProfile } from './profiles'
+import { nativeRuntime, type EngineProfile } from './profiles'
 import { createEngineProcess, type EngineProcess } from './engineProcess'
 import { buildGoCommand, buildPositionCommand } from './uci'
 import { REVIEW_REGIME, type ReviewPoolPlan } from './reviewPool'
@@ -110,6 +110,7 @@ export function snapshotFromSearchLines(lines: string[], searchedAt: number, eng
     depth: best.depth,
     nodes: best.nodes,
     nps: best.nps,
+    tbhits: best.tbhits,
     time: best.time,
     mode: 'review',
     purpose: 'batch-review',
@@ -162,7 +163,9 @@ export function runReviewPool(input: {
     const name = engine.lines.find(line => line.startsWith('id name '))?.slice(8).trim() || 'Stockfish'
     const source = evaluationEngine(input.profile, name)
     const network = engine.lines.join('\n').match(/^option name EvalFile type string default (nn-[0-9a-f]{12})\.nnue$/m)?.[1]
-    if (network && network !== (input.profile.strength === 'lite' ? build.liteNet : build.fullNet)) {
+    const expected = nativeRuntime ? 'nn-' + nativeRuntime.network.slice(0, 12)
+      : input.profile.strength === 'lite' ? build.liteNet : build.fullNet
+    if ((network || nativeRuntime) && network !== expected) {
       throw new Error('Unexpected Stockfish network ' + network)
     }
     engine.send(`setoption name Threads value ${input.plan.threadsPerWorker}`)
@@ -186,13 +189,17 @@ export function runReviewPool(input: {
     engine.send('isready')
     await engine.await(line => line === 'readyok', SEARCH_TIMEOUT_MS, `readyok before ${target.fen}`)
     engine.lines.length = 0
-    engine.send(buildPositionCommand(target.fen, target.historyMoves, target.rootFen))
-    engine.send(buildGoCommand('custom', withSearchCap({ depth: input.depth }, REVIEW_SEARCH_CAP_MS)))
-    await engine.await(line => line.startsWith('bestmove '), SEARCH_TIMEOUT_MS, `bestmove for ${target.fen}`)
+    const positionCommand = buildPositionCommand(target.fen, target.historyMoves, target.rootFen)
+    engine.send(positionCommand)
+    // Native reports must reach the requested depth. The watchdog can
+    // interrupt a stuck worker but never turn a timeout into a graded score.
+    engine.send(buildGoCommand('custom', nativeRuntime ? { depth: input.depth } : withSearchCap({ depth: input.depth }, REVIEW_SEARCH_CAP_MS)))
+    await engine.await(line => line.startsWith('bestmove '), nativeRuntime ? 600_000 : SEARCH_TIMEOUT_MS, `bestmove for ${target.fen}`)
     const reading = snapshotFromSearchLines(engine.lines, Date.now(), source)
     if (reading) {
       if (network) reading.network = network
       reading.requestedDepth = input.depth
+      reading.positionCommand = positionCommand
     }
     return reading
   }

@@ -38,7 +38,7 @@ export const REVIEW_HASH_MB = 16
  * Raise it whenever a change here or in `reviewPoolRunner.ts` could change a
  * reading, so readings made the old way are searched again rather than reused.
  */
-export const REVIEW_REGIME = 1
+export const REVIEW_REGIME = 2
 
 export type ReviewPoolPlan = {
   /** How many engines to run, each on its own share of the positions. */

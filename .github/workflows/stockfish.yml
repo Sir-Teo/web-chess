@@ -9,6 +9,11 @@ on:
       - 'src/hooks/useStockfishEngine.ts'
       - 'public/engine/**'
       - 'scripts/test-native.js'
+      - 'scripts/native/**'
+      - 'src/App.tsx'
+      - 'src/hooks/useAiPlayer.ts'
+      - 'src/components/ReviewVerification.tsx'
+      - 'tests/engine/stockfish19-positions.txt'
       - 'tests/engine/perft19.json'
       - 'package-lock.json'
       - '.github/workflows/stockfish.yml'
@@ -38,3 +43,29 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build
           npm run test:full-offline
+
+  local-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run native:install
+      - run: npm run test:bridge -- --extended
+      - run: npm run test:local-ui
+      - name: Check development, host compiler and paired games
+        if: github.event_name != 'pull_request'
+        run: |
+          npm run native:upstream
+          npm run native:install -- --dev
+          npm run test:bridge -- --dev --extended
+          npm run native:build
+          npm run test:bridge -- --source
+          npm run test:throughput
+          npm run test:matches

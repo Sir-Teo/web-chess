@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Chessboard } from 'react-chessboard'
 import { chess960Start, command960, move960, position960 } from '../engine/chess960'
 import { createEngineProcess, type EngineProcess } from '../engine/engineProcess'
-import { profileById } from '../engine/profiles'
+import { nativeRuntime, profileById } from '../engine/profiles'
 
 export default function Chess960Board() {
   const [index, setIndex] = useState('518')
@@ -71,7 +71,7 @@ export default function Chess960Board() {
     }
   }
   return <div className="variant-board">
-    <p className="panel-copy small">Play both sides or ask Stockfish Lite to move. Castle by moving the king onto its rook. Export PGN before leaving Engine Lab.</p>
+    <p className="panel-copy small">Play both sides or ask {nativeRuntime?.name ?? 'Stockfish Lite'} to move. Castle by moving the king onto its rook. Export PGN before leaving Engine Lab.</p>
     <fieldset disabled={busy}>
       <label className="engine-option-row">Start number
         <input type="number" min={0} max={959} value={index} onChange={e => setIndex(e.target.value)} />

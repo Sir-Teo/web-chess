@@ -7,7 +7,7 @@ import { runReviewPool, type ReviewPoolRun } from '../engine/reviewPoolRunner'
 import { REVIEW_HASH_MB } from '../engine/reviewPool'
 import { REVIEW_SEARCH_CAP_MS } from '../engine/searchCaps'
 import { assetFor } from '../engine/installedEngine'
-import { deriveWasmPath, engineProfiles, profileById } from '../engine/profiles'
+import { nativeRuntime, deriveWasmPath, engineProfiles, profileById } from '../engine/profiles'
 import manifest from '../engine/localStockfishBuild.json'
 
 type Props = {
@@ -25,7 +25,7 @@ export function ReviewVerification({ report, nodes, history, rows, onLower }: Pr
   const [answers, setAnswers] = useState<string[]>([])
   useEffect(() => () => { running.current?.cancel(); running.current = null }, [])
   const costly = rows.filter(row => row.quality === 'mistake' || row.quality === 'blunder')
-  const selected = report.complete ? costly : rows.filter(row => row.quality === 'pending')
+  const selected = nativeRuntime ? rows : report.complete ? costly : rows.filter(row => row.quality === 'pending')
   const depth = Math.max(10, report.settings.depth)
 
   async function verify() {
@@ -34,7 +34,7 @@ export function ReviewVerification({ report, nodes, history, rows, onLower }: Pr
     const values = new Map<string, EvalSnapshot>()
     setBusy(true)
     setAnswers([])
-    setStatus('Starting Full Single…')
+    setStatus(nativeRuntime ? 'Starting native review…' : 'Starting Full Single…')
     let count = 0
     const run = runReviewPool({
       targets: queue, depth, showWdl: true, profile: profileById('full-single-cdn'),
@@ -56,7 +56,7 @@ export function ReviewVerification({ report, nodes, history, rows, onLower }: Pr
         const detail = check.quality === 'pending' ? 'no conclusive score' : `${check.quality} · best ${check.bestMoveSan ?? '—'}`
         return `${row.moveNumber}${row.sideToMove === 'w' ? '.' : '…'} ${row.san} · ${row.quality} → ${detail}`
       }))
-      setStatus(`Full Single · depth ${depth} · ${values.size}/${queue.length} accepted. Original grades and deck unchanged.`)
+      setStatus(`${nativeRuntime?.name ?? 'Full Single'} · depth ${depth} · ${values.size}/${queue.length} accepted. Original grades and deck unchanged.`)
     } catch (error) {
       if (running.current === run) setStatus(error instanceof Error ? error.message : 'Verification failed.')
     } finally {
@@ -72,14 +72,16 @@ export function ReviewVerification({ report, nodes, history, rows, onLower }: Pr
       settings: report.settings, complete: report.complete, incomplete: report.incomplete,
       startedAt: report.startedAt, finishedAt: report.finishedAt, reused: report.reused,
       root: nodes[0].fen, moves: nodes.slice(1).map(node => node.uci),
-      manifest: known ? {
+      manifest: nativeRuntime && engine.version === nativeRuntime.version ? {
+        network: nativeRuntime.network, binary: nativeRuntime.binary, tables: nativeRuntime.tables, commit: nativeRuntime.commit,
+      } : known ? {
         network: profile.strength === 'lite' ? manifest.liteNet : manifest.fullNet,
         wasm: assetFor(deriveWasmPath(profile.workerPath)).sha256,
         loader: assetFor(profile.workerPath).sha256,
       } : undefined,
       readings: [...report.evaluations.entries()].map(([fen, reading]) => ({
         fen, ...reading,
-        ...(reading.reviewRegime ? { threads: 1, multiPv: 1, hashMb: REVIEW_HASH_MB, capMs: REVIEW_SEARCH_CAP_MS } : {}),
+        ...(reading.reviewRegime ? { threads: 1, multiPv: 1, hashMb: REVIEW_HASH_MB, capMs: engine.profile === 'native' ? null : REVIEW_SEARCH_CAP_MS } : {}),
       })),
     }
     const anchor = document.createElement('a')
@@ -91,17 +93,17 @@ export function ReviewVerification({ report, nodes, history, rows, onLower }: Pr
 
   return <details className="engine-lab-card">
     <summary>Verify grades and inspect searches</summary>
-    {!report.complete && <p className="panel-copy small">Missing positions can result from the 10-second limit, a bound or an interruption. Resume the review or start again at a lower depth.</p>}
+    {!report.complete && <p className="panel-copy small">Missing positions can result from a bound, a time limit or an interruption. Resume the review or start again at a lower depth.</p>}
     {report.incomplete?.map(({ fen, reading }) => {
       const ply = nodes.findIndex(node => node.fen === fen)
       const reason = !reading ? 'No completed search' : reading.scoreBound ? reading.scoreBound + ' bound'
-        : (reading.time ?? 0) >= REVIEW_SEARCH_CAP_MS ? 'Time limit' : 'Below target'
+        : reading.engine?.profile !== 'native' && (reading.time ?? 0) >= REVIEW_SEARCH_CAP_MS ? 'Time limit' : 'Below target'
       return <p key={fen} className="panel-copy small">
         {ply > 0 ? 'After ' + ply + ' plies' : 'Start'} · {reason}{reading && ' · depth ' + (reading.depth ?? 'unknown')}
       </p>
     })}
     {selected.length > 0 && <>
-      <p className="panel-copy small">Check both positions around each {report.complete ? 'mistake or blunder' : 'pending move'} with Full Single. May download 99 MB. Results stay separate.</p>
+      {nativeRuntime ? <p className="panel-copy small">Recheck the whole line with native Stockfish. Results stay separate.</p> : <p className="panel-copy small">Check both positions around each {report.complete ? 'mistake or blunder' : 'pending move'} with Full Single. May download 99 MB. Results stay separate.</p>}
       <button type="button" onClick={() => {
         if (running.current) {
           running.current.cancel()
@@ -109,7 +111,7 @@ export function ReviewVerification({ report, nodes, history, rows, onLower }: Pr
           setBusy(false)
           setStatus('Verification cancelled.')
         } else void verify()
-      }}>{busy ? 'Cancel verification' : `Check ${selected.length} with Full`}</button>
+      }}>{busy ? 'Cancel verification' : nativeRuntime ? 'Check all with native Stockfish' : `Check ${selected.length} with Full`}</button>
     </>}
     <p role="status" className="panel-copy small">{status}</p>
     {answers.map((answer, index) => <p className="panel-copy small" key={index}>{answer}</p>)}

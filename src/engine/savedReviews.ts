@@ -116,13 +116,15 @@ function readingFrom(value: unknown, settings: ReviewSettings): EvalSnapshot | n
     if (!integer(w, 0, 1000) || !integer(d, 0, 1000) || !integer(l, 0, 1000) || w + d + l !== 1000) return null
     reading.wdl = { w, d, l }
   }
-  for (const key of ['nodes', 'nps', 'time', 'searchedAt'] as const) {
+  for (const key of ['nodes', 'nps', 'time', 'searchedAt', 'tbhits'] as const) {
     if (value[key] !== undefined) {
       if (!integer(value[key], 0, Number.MAX_SAFE_INTEGER)) return null
       reading[key] = value[key]
     }
   }
   if (typeof value.network === 'string' && /^nn-[0-9a-f]{12}$/.test(value.network)) reading.network = value.network
+  if (typeof value.positionCommand === 'string' && value.positionCommand.length <= 65536
+    && /^position fen [\x20-\x7e]+$/.test(value.positionCommand)) reading.positionCommand = value.positionCommand
   if (integer(value.requestedDepth, 1, 255)) reading.requestedDepth = value.requestedDepth
   if (value.reviewRegime !== undefined) {
     if (!integer(value.reviewRegime, 1, 1000)) return null

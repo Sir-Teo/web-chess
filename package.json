@@ -18,7 +18,16 @@
     "test:ui:browser": "node scripts/test-ui-browser.cjs",
     "preview": "vite preview",
     "test:native": "node scripts/test-native.js",
-    "test:full-offline": "node scripts/test-full-offline.js"
+    "test:full-offline": "node scripts/test-full-offline.js",
+    "native:install": "node scripts/native/install.js",
+    "native": "node scripts/native/server.js",
+    "native:uci": "node scripts/native/uci.js",
+    "test:bridge": "node scripts/native/test.js",
+    "test:matches": "node scripts/native/match.js",
+    "native:build": "node scripts/native/source.js",
+    "test:local-ui": "node scripts/native/ui.js",
+    "test:throughput": "node scripts/native/throughput.js",
+    "native:upstream": "node scripts/native/upstream.js"
   },
   "dependencies": {
     "@weshell/chess.js": "1.0.0",
@@ -27,7 +36,8 @@
     "react-chessboard": "^5.12.4",
     "react-dom": "~19.2.9",
     "stockfish": "19.0.2",
-    "ts-fsrs": "~5.4.2"
+    "ts-fsrs": "~5.4.2",
+    "ws": "8.23.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

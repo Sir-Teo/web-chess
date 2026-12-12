@@ -58,7 +58,7 @@ import {
   type OpeningSpeed,
 } from './engine/openingExplorer'
 import { parseCandidateMoveInput, describeBestMove } from './engine/candidateMoves'
-import { parseSetOptionCommand, type AnalyzeMode, type UciGoLimits } from './engine/uci'
+import { buildPositionCommand, parseSetOptionCommand, type AnalyzeMode, type UciGoLimits } from './engine/uci'
 import { exportAnnotatedPgn, flattenPgnMainLine, parsePgnMoveTree, pgnImportUserErrorMessage } from './engine/pgn'
 import { APP_PLACEHOLDER_HEADERS } from './engine/pgnPlaceholders'
 import { pgnDownloadFilename } from './engine/pgnFilename'
@@ -108,7 +108,7 @@ import {
   optionalIntegerInputToNullable,
   type NumericInputValue,
 } from './engine/numericInput'
-import type { EngineProfileId } from './engine/profiles'
+import { nativeRuntime, type EngineProfileId } from './engine/profiles'
 import { evaluationEngine, sameEvaluationEngine } from './engine/evaluationSource'
 import { createReviewSession, recordReviewResult, snapshotReviewSession, type ReviewSession, type ReviewSnapshot } from './engine/reviewSession'
 import { exportReviewPgn } from './engine/reviewPgn'
@@ -1748,7 +1748,7 @@ function App() {
   // cannot silently restore a different setting.
   const labOptions = useMemo(() => options.map(option => {
     const appliedValue = option.currentValue ?? option.defaultValue ?? ''
-    if (option.name === 'Hash') return { ...option, appliedValue, min: 16, max: 512, currentValue: String(hashMb) }
+    if (option.name === 'Hash') return { ...option, appliedValue, min: 16, max: Math.min(512, nativeRuntime?.hash ?? 512), currentValue: String(hashMb) }
     if (option.name === 'MultiPV') return { ...option, appliedValue, min: 1, max: 16, currentValue: String(multiPv) }
     if (option.name === 'UCI_ShowWDL') return { ...option, appliedValue, currentValue: String(showWdl) }
     return option
@@ -2063,6 +2063,11 @@ function App() {
         // graded. Handing the rest to the shared engine would grade them in
         // another regime, and the next Review Game searches only what is
         // missing, in this one.
+        if (nativeRuntime && !(failure instanceof ReviewEngineCrashed)) {
+          clearBatchReview()
+          announce('Native review stopped. Check the launcher and retry the review.', NOTICE_EXPLAIN_MS)
+          return
+        }
         if (failure instanceof ReviewEngineCrashed) {
           const graded = session.evaluations.size
           const total = session.total
@@ -2164,7 +2169,7 @@ function App() {
   useEffect(() => {
     if (aiEnabled) setAutoplay(false)
   }, [aiEnabled])
-  const aiPlayer = useAiPlayer(aiEnabled, enginePrefs.fullPlay && aiDifficulty === 8, enginePrefs.nativeClock)
+  const aiPlayer = useAiPlayer(aiEnabled, enginePrefs.fullPlay && aiDifficulty === 8, enginePrefs.nativeClock, enginePrefs.ponder && gameMode === 'human-vs-ai' && aiDifficulty === 8 && !paused && !isGameOver && !endedOffBoard)
   const aiPlayerStatus = aiPlayer.status
   const cancelAiRequest = aiPlayer.cancelRequest
   const requestAiMove = aiPlayer.requestMove
@@ -2694,10 +2699,15 @@ function App() {
    * the eval bar would sit at an even split under the mated king.
    */
   const currentEvaluation = useMemo<EvalSnapshot | undefined>(
-    () => boardEnding?.result === '1/2-1/2'
-      ? { cp: 0, wdl: { w: 0, d: 1000, l: 0 } }
-      : boardEnding ? terminalSnapshotForFen(fen) ?? undefined : evaluationsByFen.get(fen),
-    [boardEnding, evaluationsByFen, fen],
+    () => {
+      if (boardEnding?.result === '1/2-1/2') return { cp: 0, wdl: { w: 0, d: 1000, l: 0 } }
+      if (boardEnding) return terminalSnapshotForFen(fen) ?? undefined
+      const reading = evaluationsByFen.get(fen)
+      if (nativeRuntime && (reading?.engine?.profile !== 'native' || reading.engine.version !== nativeRuntime.version)) return
+      if (reading?.positionCommand && reading.positionCommand !== buildPositionCommand(fen, currentPathMovesKey.split(' '), currentRootFen)) return
+      return reading
+    },
+    [boardEnding, evaluationsByFen, fen, currentPathMovesKey, currentRootFen],
   )
   /**
    * The score to print where a number would be. The terminal snapshot above

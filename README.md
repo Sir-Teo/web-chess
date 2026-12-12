@@ -6,6 +6,10 @@ loaded.
 
 Live at <https://teozeng.dev/web-chess/>.
 
+## Native Stockfish on your computer
+
+Run the official Stockfish executable, with local Syzygy, native threading, optional pondering and history-aware reviews. With Node 24, curl and tar, run `npm ci`, `npm run build`, `npm run native:install` and `npm run native`. Open the local address printed by the launcher. The [native guide](docs/native.md) covers the development snapshot, CPU-specific source builds, larger tablebases, direct UCI access and verification. The hosted version runs the browser engines.
+
 See the [Stockfish guide](docs/stockfish.md) for offline Full engines, local-only mode,
 Maximum clock settings, grade verification, Chess960 and device benchmarks.
 

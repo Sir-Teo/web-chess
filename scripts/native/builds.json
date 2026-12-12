@@ -1,0 +1,32 @@
+{
+  "release": {
+    "tag": "sf_19",
+    "commit": "edb0d9db6731067ec50ce619ff372b463bc4dd5d",
+    "network": "1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2",
+    "bytes": 98511183,
+    "archives": {
+      "stockfish-android-arm64-universal.tar.gz": "ebb24051aa4a222b4daaf049b882ecf1163d370c128fe02316602643f4d5e426",
+      "stockfish-linux-arm64-universal.tar.gz": "fe26cfd1d9db4c8af3d21e24d9ff34cacb31c1f940085a7583da11796f2bac01",
+      "stockfish-linux-riscv64-universal.tar.gz": "d4b4d118c003bc669a939d9fb208e3ef6b367730fd79a70dbc278b18475df3d1",
+      "stockfish-linux-x86-64-universal.tar.gz": "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f",
+      "stockfish-macos-universal.tar.gz": "a1f0e3bcc5a6927a11fe6fc8e54a779754645f3c2bae2cf13420fd1957adaa77",
+      "stockfish-windows-arm64-universal.zip": "8372ad3f0d7276deb2c70f801f541ec7db463219fc6d9c7592864e542aa4f401",
+      "stockfish-windows-x86-64-universal.zip": "3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7"
+    }
+  },
+  "dev": {
+    "tag": "stockfish-dev-20261212-5266764b",
+    "commit": "5266764b104b532a17f1d6b0e0aa21f37ac21f5f",
+    "network": "6abd563d6cfaffd0d648c21bfd0417a90984907ea824c45cf21da6d211a708df",
+    "bytes": 138360528,
+    "archives": {
+      "stockfish-android-arm64-universal.tar.gz": "2c92fa394263eb6f926d4b46f114db76bb3316079cbc87c0bb2d2115363a4a51",
+      "stockfish-linux-arm64-universal.tar.gz": "d9dba72c54d1eca5dc06ce0e4546cb68e9cf94aace59edb0cdaa4909d338c728",
+      "stockfish-linux-riscv64-universal.tar.gz": "6bf7b5357e19e1c604dd3f8bee7d87de4826e4d85532d432c10a4442b304ceb6",
+      "stockfish-linux-x86-64-universal.tar.gz": "56d161cd09e98b428f14890148cf05abe12966476ad1df7012f7b32204c3dd10",
+      "stockfish-macos-universal.tar.gz": "f844508acb21b8c517ba8d1bae31c297e2d52b0c20186cc6564a6aae3d4890b5",
+      "stockfish-windows-arm64-universal.zip": "b9a80b1c23ad53eea6c6b74728ddffb1d0abd419459baafcf0e66a357a3ff61d",
+      "stockfish-windows-x86-64-universal.zip": "7e4576d271e726562360226fb020ebb414a9c5be572933fe4867962e6fb29410"
+    }
+  }
+}

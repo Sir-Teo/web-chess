@@ -1,5 +1,5 @@
 import localStockfishBuild from './localStockfishBuild.json'
-import { engineProfiles, type EngineProfile } from './profiles'
+import { nativeRuntime, engineProfiles, type EngineProfile } from './profiles'
 
 /** The producer of a score, independent of the engine selected now. */
 export type EvaluationEngine = {
@@ -11,9 +11,9 @@ export type EvaluationEngine = {
 export function evaluationEngine(profile: EngineProfile, name: string): EvaluationEngine {
   return {
     profile: profile.id,
-    version: profile.source === 'local'
+    version: nativeRuntime?.version ?? (profile.source === 'local'
       ? localStockfishBuild.version
-      : /stockfish@([^/]+)\//.exec(profile.workerPath)?.[1] ?? 'unknown',
+      : /stockfish@([^/]+)\//.exec(profile.workerPath)?.[1] ?? 'unknown'),
     name,
   }
 }

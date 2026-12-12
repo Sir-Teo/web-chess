@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useEnginePreferences } from '../engine/enginePreferences'
 import { installEngine, installed, removeEngine } from '../engine/installedEngine'
 import build from '../engine/localStockfishBuild.json'
-import { engineProfiles, type EngineProfile } from '../engine/profiles'
+import { nativeRuntime, engineProfiles, type EngineProfile } from '../engine/profiles'
 
 function Download({ profile, offline }: { profile: EngineProfile; offline: boolean }) {
   const [ready, setReady] = useState(false)
@@ -48,6 +48,12 @@ function Download({ profile, offline }: { profile: EngineProfile; offline: boole
 
 export function EngineDownloads() {
   const preferences = useEnginePreferences()
+  if (nativeRuntime) return <details className="engine-lab-card" open>
+    <summary>{nativeRuntime.name} · Native</summary>
+    <p className="panel-copy small">{nativeRuntime.tables}</p>
+    <p className="panel-copy small">NNUE nn-{nativeRuntime.network.slice(0, 12)} · {nativeRuntime.threads} threads · up to {nativeRuntime.hash} MB hash. Native only. No fallback.</p>
+    <a href={'https://github.com/official-stockfish/Stockfish/tree/' + nativeRuntime.commit} target="_blank" rel="noreferrer">Stockfish source · {nativeRuntime.commit.slice(0, 8)}</a>
+  </details>
   return <details className="engine-lab-card">
     <summary>Offline engines and networks</summary>
     <p className="panel-copy small">Keep this panel open during installation. Full Single works without threads. Full Multi needs isolation. Select the matching profile after installation. Removing files leaves running searches intact.</p>
@@ -62,6 +68,14 @@ export function EngineDownloads() {
 export function EnginePreferences() {
   const prefs = useEnginePreferences()
   const [failed, setFailed] = useState(false)
+  if (nativeRuntime) return <details className="engine-lab-card">
+    <summary>Native engine and privacy</summary>
+    <p className="panel-copy small">{nativeRuntime.name} runs locally. Online lookups are off. Maximum uses the game clocks.</p>
+    <label className="switch-control"><input type="checkbox" checked={prefs.ponder} onChange={event => {
+      try { prefs.set('ponder', event.target.checked); setFailed(false) } catch { setFailed(true) }
+    }} /><span>Think during my turn at Maximum (uses more CPU)</span></label>
+    {failed && <p role="alert">Could not save this setting.</p>}
+  </details>
   return <details className="engine-lab-card">
     <summary>Engine and privacy</summary>
     {([

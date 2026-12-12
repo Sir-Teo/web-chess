@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createEngineProcess, type EngineProcess } from '../engine/engineProcess'
 import { engineStartupTimeoutMs } from '../engine/engineStartup'
 import { parseInfoLine } from '../hooks/useStockfishEngine'
-import type { EngineProfile } from '../engine/profiles'
+import { nativeRuntime, type EngineProfile } from '../engine/profiles'
 import build from '../engine/localStockfishBuild.json'
 
 // Stockfish 19 benchmark.cpp, first three orthodox positions.
@@ -44,7 +44,7 @@ export function EngineBenchmark({ profile }: { profile: EngineProfile }) {
       }
       const nodes = readings.reduce((n, item) => n + item.nodes, 0)
       const time = readings.reduce((n, item) => n + item.time, 0)
-      setMessage(`${profile.name} · ${build.version} · ${navigator.hardwareConcurrency} logical cores · startup ${startup} ms · ${nodes.toLocaleString()} nodes in ${time} ms · ${Math.round(nodes * 1000 / time).toLocaleString()} nodes/s`)
+      setMessage(`${profile.name} · ${nativeRuntime?.version ?? build.version} · ${navigator.hardwareConcurrency} logical cores · startup ${startup} ms · ${nodes.toLocaleString()} nodes in ${time} ms · ${Math.round(nodes * 1000 / time).toLocaleString()} nodes/s`)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Benchmark failed.')
     } finally {
@@ -55,7 +55,7 @@ export function EngineBenchmark({ profile }: { profile: EngineProfile }) {
   }
   return <details>
     <summary>Device benchmark</summary>
-    <p className="panel-copy small">Three fixed positions, 100,000 nodes each or 10 seconds, one thread and a fresh 16 MB hash. Compare the same profile on other devices. Full may download 99 MB.</p>
+    <p className="panel-copy small">Three fixed positions, 100,000 nodes each or 10 seconds, one thread and a fresh 16 MB hash. Compare the same profile on other devices. {profile.source === 'cdn' ? 'Full may download 99 MB.' : ''}</p>
     <button type="button" onClick={() => running ? active.current?.terminate() : void benchmark()}>{running ? 'Stop benchmark' : 'Run device benchmark'}</button>
     <p role="status" className="panel-copy small">{message}</p>
   </details>

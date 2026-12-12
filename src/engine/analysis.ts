@@ -1,3 +1,4 @@
+import { nativeRuntime } from './profiles'
 import { Chess, type Move } from 'chess.js'
 import type { EngineLine } from '../hooks/useStockfishEngine'
 import type { AnalyzeMode, AnalyzePurpose } from './uci'
@@ -30,6 +31,7 @@ export type EvalSnapshot = {
   depth?: number
   nodes?: number
   nps?: number
+  tbhits?: number
   time?: number
   searchId?: number
   mode?: AnalyzeMode
@@ -42,6 +44,8 @@ export type EvalSnapshot = {
    * off an older reading as one of its own.
    */
   reviewRegime?: number
+  /** Exact UCI position including the moves needed for repetition claims. */
+  positionCommand?: string
 }
 
 /**
@@ -454,6 +458,11 @@ export function shouldReplaceEvaluationSnapshot(
 ): boolean {
   if (!isFiniteNumber(scoreToCp(next.cp, next.mate))) return false
   if (!current) return true
+  if (nativeRuntime) {
+    const pinned = (s: EvalSnapshot) => s.engine?.profile === 'native' && s.engine.version === nativeRuntime?.version
+    if (pinned(current) !== pinned(next)) return pinned(next)
+  }
+  if (next.positionCommand && next.positionCommand !== current.positionCommand) return true
   if (!isFiniteNumber(scoreToCp(current.cp, current.mate))) return true
 
   const currentShallow = isShallowEvaluation(current)
@@ -596,6 +605,7 @@ export function engineLineToSnapshot(
     snapshot: {
       cp,
       engine: line.engine,
+      positionCommand: line.positionCommand,
       mate: line.mate,
       scoreBound: line.scoreBound,
       bestMove: line.pv[0],
@@ -604,6 +614,7 @@ export function engineLineToSnapshot(
       depth: line.depth,
       nodes: line.nodes,
       nps: line.nps,
+      tbhits: line.tbhits,
       time: line.time,
       searchId: line.searchId,
       mode: line.mode,

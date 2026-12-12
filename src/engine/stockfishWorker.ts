@@ -1,6 +1,7 @@
 import { localOnly } from './enginePreferences'
 import { assetFor, engineCache } from './installedEngine'
 import {
+  nativeRuntime,
   deriveWasmPath,
   toAbsoluteAssetUrl,
   type EngineProfile,
@@ -130,6 +131,7 @@ export function engineWorkerBootstrapSource(profile: EngineProfile): string {
 }
 
 export function createStockfishWorker(profile: EngineProfile): StockfishWorkerHandle {
+  if (profile.source === 'native') return { worker: new Worker(profile.workerPath + '#' + nativeRuntime?.nonce) }
   const wasmPath = toAbsoluteAssetUrl(deriveWasmPath(profile.workerPath))
   const blobUrl = URL.createObjectURL(
     new Blob([engineWorkerBootstrapSource(profile)], { type: 'application/javascript' }),

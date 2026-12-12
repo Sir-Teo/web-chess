@@ -1,3 +1,4 @@
+import { buildPositionCommand } from './uci'
 import { Chess } from 'chess.js'
 import { describe, expect, it } from 'vitest'
 import { createReviewSession, recordReviewResult, snapshotReviewSession, type ReviewSettings } from './reviewSession'
@@ -15,13 +16,15 @@ const root = nodes[0].fen
 const full = { profile: 'full-single-cdn', version: '18.0.7', name: 'Stockfish 18' }
 const lite = { ...full, profile: 'lite-single-local', name: 'Stockfish 18 Lite' }
 const settings: ReviewSettings = { engine: full, depth: 16, hashMb: 64, showWdl: true }
-const reading = (over: Partial<EvalSnapshot> = {}): EvalSnapshot => ({ cp: 0, depth: 16, purpose: 'batch-review', engine: full, reviewRegime: REVIEW_REGIME, ...over })
+const reading = (over: Partial<EvalSnapshot> = {}, index = 0): EvalSnapshot => ({
+  positionCommand: buildPositionCommand(nodes[index]!.fen, nodes.slice(1, index + 1).map(node => node.uci), root),
+  cp: 0, depth: 16, purpose: 'batch-review', engine: full, reviewRegime: REVIEW_REGIME, ...over })
 
 describe('a review owns the readings it grades', () => {
   it('retains a completed shallow search without grading its moves, including book moves', () => {
     const shallowSettings = { ...settings, depth: 6 }
     const session = createReviewSession(nodes, root, shallowSettings, new Map(), null)
-    for (const node of nodes) expect(recordReviewResult(session, node.fen, reading({ depth: 6 }))).toBe(true)
+    for (const node of nodes) expect(recordReviewResult(session, node.fen, reading({ depth: 6 }, nodes.indexOf(node)))).toBe(true)
     const report = snapshotReviewSession(session)
     expect(report.complete).toBe(true)
     expect(report.evaluations.size).toBe(nodes.length)
@@ -54,7 +57,7 @@ describe('a review owns the readings it grades', () => {
     const live = new Map(nodes.map(node => [node.fen, earlier]))
     const session = createReviewSession(nodes, root, settings, live, null, 10)
     expect(session.queue).toHaveLength(nodes.length)
-    for (const node of nodes) expect(recordReviewResult(session, node.fen, reading())).toBe(true)
+    for (const node of nodes) expect(recordReviewResult(session, node.fen, reading({}, nodes.indexOf(node)))).toBe(true)
     const report = snapshotReviewSession(session, 20)
     expect(report).toMatchObject({ complete: true, startedAt: 10, finishedAt: 20, total: 4 })
     expect(report.evaluations.get(root)?.cp).toBe(0)
@@ -65,7 +68,7 @@ describe('a review owns the readings it grades', () => {
 
   it('can reuse its own completed report even when deeper foreign scores remain on the board', () => {
     const session = createReviewSession(nodes, root, settings, new Map(), null)
-    for (const node of nodes) recordReviewResult(session, node.fen, reading())
+    for (const node of nodes) recordReviewResult(session, node.fen, reading({}, nodes.indexOf(node)))
     const report = snapshotReviewSession(session)
     const live = new Map(nodes.map(node => [node.fen, reading({ cp: 900, depth: 40, engine: lite })]))
     expect(createReviewSession(nodes, root, settings, live, report).queue).toEqual([])
@@ -91,7 +94,7 @@ describe('a review owns the readings it grades', () => {
   })
 
   it('can explicitly re-search every position without discarding the prior report', () => {
-    const cached = new Map(nodes.map(node => [node.fen, reading()]))
+    const cached = new Map(nodes.map((node, i) => [node.fen, reading({}, i)]))
     const earlier = snapshotReviewSession(createReviewSession(nodes, root, settings, cached, null))
     const fresh = createReviewSession(nodes, root, settings, cached, earlier, 30, false)
     expect(fresh.queue).toHaveLength(nodes.length)

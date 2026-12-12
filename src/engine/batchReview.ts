@@ -9,6 +9,7 @@
  * Nothing here talks to an engine. It answers one question: given a line, what
  * is already known well enough, and what is left to look at.
  */
+import { buildPositionCommand } from './uci'
 import type { ImportSweepTarget } from './importSweep'
 import { type EvalSnapshot, isReviewEvaluationSufficient, isTerminalPositionFen } from './analysis'
 import { sameEvaluationEngine, type EvaluationEngine } from './evaluationSource'
@@ -82,6 +83,8 @@ export function planBatchReview(
     // reuses one grades the move as a fresh review would. Analysis searches
     // on more threads, from a warm table, and gives other answers.
     if (reading && reading.reviewRegime === REVIEW_REGIME && isReviewEvaluationSufficient(reading, minDepth)
+      && reading.positionCommand === buildPositionCommand(target.fen, target.historyMoves, target.rootFen)
+      && (engine?.profile !== 'native' || reading.requestedDepth === minDepth)
       && (!engine || sameEvaluationEngine(engine, reading.engine))) {
       reused.set(target.fen, reading)
       return false

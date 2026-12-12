@@ -178,7 +178,7 @@
     // cache with garbage and can serve a stale module after an edit. The old
     // registration avoided this by accident: it only ran when the page was
     // *not* already isolated, and the dev server sends the headers itself.
-    if (!import.meta.env.DEV && 'serviceWorker' in navigator && window.isSecureContext) {
+    if (!window.__webChessNative && !import.meta.env.DEV && 'serviceWorker' in navigator && window.isSecureContext) {
       // The worker is registered whether or not the page is already isolated:
       // on a host that sends the headers itself there is nothing to fix, but
       // the offline cache still wants filling. Only the reload-to-become-
