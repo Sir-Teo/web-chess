@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { AiSpeed } from './aiSpeed'
 import { IconSkipBack, IconChevronLeft, IconChevronRight, IconSkipForward, IconStepForward, IconPlay, IconPause } from './icons'
 
 type Props = {
+    onJump?: (toBoard: boolean) => void
     // playback
     canGoBack: boolean
     canGoForward: boolean
@@ -63,7 +64,24 @@ function revealControl(strip: HTMLElement, control: HTMLElement) {
     }
 }
 
+// Keep scroll updates local to this button, away from the game and engine.
+function BoardJump({ jump }: { jump: (toBoard: boolean) => void }) {
+    const [toBoard, setToBoard] = useState(false)
+    useLayoutEffect(() => {
+        const board = document.getElementById('chessboard-stage')
+        if (!board) return
+        const observer = new IntersectionObserver(([entry]) => setToBoard(entry.intersectionRatio < 0.5), { threshold: 0.5 })
+        observer.observe(board)
+        return () => observer.disconnect()
+    }, [])
+    return <button type="button" className="board-jump" onClick={() => jump(toBoard)}
+        aria-controls={toBoard ? 'chessboard-stage' : 'analysis-panel'}>
+        {toBoard ? '↑ Board' : '↓ Tools'}
+    </button>
+}
+
 export function WatchControls({
+    onJump,
     canGoBack,
     canGoForward,
     onFirst,
@@ -119,6 +137,7 @@ export function WatchControls({
                 </button>
             </div>
 
+            {onJump && <BoardJump jump={onJump} />}
             {/* ── Play / Pause / Step, or the human clock in Step mode ── */}
             {(aiActive || clockOffered) && !isGameOver && (
                 <div className="wc-play" role={clockOffered ? 'group' : undefined} aria-label={clockOffered ? 'Game clock' : undefined}>

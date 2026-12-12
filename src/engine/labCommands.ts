@@ -161,3 +161,29 @@ export function engineLabCommandBlockMessage(command: string): string | null {
   }
   return null
 }
+
+/** Keep console-only settings parsing out of the mobile startup bundle. */
+export function prepareLabCommand(
+  input: string,
+  expert: boolean,
+  options: Parameters<typeof validateLabOption>[1],
+  save: (name: string, value: string, send: false) => unknown,
+) {
+  const error = engineLabCommandBlockMessage(input) || (!expert && engineLabCommandSafetyMessage(input))
+  if (error) return { error }
+  let command = normalizeEngineLabCommand(input)
+  let settingNotice: string | undefined
+  const managed = input.match(/^setoption\s+name\s+(Hash|MultiPV|UCI_ShowWDL)\s+value\s+(.+)$/i)
+  if (managed) {
+    const name = options.find(option => option.name.toLowerCase() === managed[1].toLowerCase())?.name
+    const value = managed[2].trim().toLowerCase()
+    if (!name || (name === 'UCI_ShowWDL' ? !['true', 'false'].includes(value) : !Number.isFinite(Number(value)))) {
+      return { error: 'Use a number for Hash/MultiPV, or true/false for UCI_ShowWDL.' }
+    }
+    const applied = save(name, value, false)
+    command = `setoption name ${name} value ${String(applied)}`
+    settingNotice = `Saved analysis setting: ${name} = ${String(applied)}`
+  }
+  const checked = validateLabOption(command, options)
+  return 'error' in checked ? checked : { ...checked, settingNotice }
+}

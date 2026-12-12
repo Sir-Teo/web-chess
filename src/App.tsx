@@ -658,7 +658,7 @@ function App() {
     document.addEventListener('focusin', reveal)
     return () => document.removeEventListener('focusin', reveal)
   }, [])
-  const compactEngineStatus = compactDesktopChrome && typeof HTMLElement !== 'undefined'
+  const compactEngineStatus = (compactDesktopChrome || isLandscapePhoneViewport(viewport)) && typeof HTMLElement !== 'undefined'
     && typeof HTMLElement.prototype.showPopover === 'function'
   const leftPanelUnavailable = workspaceMode === 'play'
   const fittedPanels = sidePanelSizing(viewport, { left: leftPanelUnavailable ? 0 : leftWidth, right: rightWidth }, engineEnabled)
@@ -3251,7 +3251,6 @@ function App() {
 
   const runLabCommand = useCallback(
     async (command: string, checks: typeof import('./engine/labCommands')) => {
-      const { engineLabCommandBlockMessage, engineLabCommandSafetyMessage, normalizeEngineLabCommand } = checks
       labConsoleCopyVersionRef.current += 1
       labHistoryCursorRef.current = null
       if (!engineEnabled) {
@@ -3285,38 +3284,12 @@ function App() {
           : 'Stop the active search or wait for the pending command before sending another command.')
         return
       }
-      const blockMessage = engineLabCommandBlockMessage(trimmed)
-      if (blockMessage) {
-        setEngineLabError(blockMessage)
-        return
-      }
-      const safetyMessage = !expertModeEnabled ? engineLabCommandSafetyMessage(trimmed) : null
-      if (safetyMessage) {
-        setEngineLabError(safetyMessage)
-        return
-      }
-
-      let dispatchedCommand = normalizeEngineLabCommand(trimmed)
-      let settingNotice: string | undefined
-      const managedOption = trimmed.match(/^setoption\s+name\s+(Hash|MultiPV|UCI_ShowWDL)\s+value\s+(.+)$/i)
-      if (managedOption) {
-        const name = labOptions.find(option => option.name.toLowerCase() === managedOption[1].toLowerCase())?.name
-        const value = managedOption[2].trim().toLowerCase()
-        if (!name || (name === 'UCI_ShowWDL' ? !['true', 'false'].includes(value) : !Number.isFinite(Number(value)))) {
-          setEngineLabError('Use a number for Hash/MultiPV, or true/false for UCI_ShowWDL.')
-          return
-        }
-        const applied = setLabOption(name, value, false)
-        dispatchedCommand = `setoption name ${name} value ${String(applied)}`
-        settingNotice = `Saved analysis setting: ${name} = ${String(applied)}`
-      }
-
-      const checked = checks.validateLabOption(dispatchedCommand, labOptions)
+      const checked = checks.prepareLabCommand(trimmed, expertModeEnabled, labOptions, setLabOption)
       if ('error' in checked) {
         setEngineLabError(checked.error)
         return
       }
-      dispatchedCommand = checked.command
+      const { command: dispatchedCommand, settingNotice } = checked
       setLabCommandHistory(previous => [trimmed, ...previous.filter(item => item !== trimmed)].slice(0, 20))
       const startTime = performance.now()
       const draftVersion = labCommandDraftVersionRef.current
@@ -7831,16 +7804,6 @@ function App() {
     document.addEventListener('mouseup', onUp)
   }
 
-  const { rendered: renderedBoardWidth, notationFontSizePx } = boardSizing({
-    viewport,
-    stageHeight,
-    containerHeight,
-    leftPanelWidth: layoutLeftWidth,
-    rightPanelWidth: layoutRightWidth,
-    showEvalColumn: engineEnabled,
-    extraStackHeight: openingOnItsOwnRow ? openingRowHeight + viewport.rem * 0.55 : 0,
-  })
-  const notationFontSize = `${notationFontSizePx}px`
   // The strip says what the position is: once the game is over there is no
   // side to move, so it gives the result instead.
   // Use the same active-branch result as Coach and the play controls, including
@@ -8147,6 +8110,17 @@ function App() {
   const playEngineActive = workspaceMode === 'play' && gameMode !== 'human-vs-human'
   // The first screen: nothing chosen yet, whatever gameMode defaults to.
   const startCardShown = mainLineNodes.length <= 1 && !gameResultLabel && !playEngineActive && !gameStarted
+  const { rendered: renderedBoardWidth, notationFontSizePx } = boardSizing({
+    viewport,
+    stageHeight,
+    containerHeight,
+    leftPanelWidth: layoutLeftWidth,
+    rightPanelWidth: layoutRightWidth,
+    showEvalColumn: engineEnabled,
+    quickStart: workspaceMode === 'play' && startCardShown,
+    extraStackHeight: openingOnItsOwnRow ? openingRowHeight + viewport.rem * 0.55 : 0,
+  })
+  const notationFontSize = `${notationFontSizePx}px`
   // Keep the board still as the empty opening caption becomes useful.
   // Never expose move hints through the blindfold or a preview.
   const firstMoveTip = workspaceMode === 'play' && startCardShown && !opening && !blindfold && !boardInputLocked && !previewChess
@@ -9999,6 +9973,9 @@ function App() {
           <div className="panel-content">
             {/* Watch controls — playback nav + pause + speed */}
             <WatchControls
+              onJump={engineEnabled && isMobileLayout && !drawControlsInBottomBar
+                ? board => board ? requestBoardReveal('board') : setAnalysisPanelRevealTick(tick => tick + 1)
+                : undefined}
               canGoBack={canGoBack}
               canGoForward={canGoForward}
               onFirst={goFirst}

@@ -9,6 +9,7 @@ import {
   MIN_DESKTOP_BOARD_PX,
   MIN_TOUCH_BOARD_PX,
   boardChromeFor,
+  boardChromeWidth,
   boardHeightBudget,
   boardSizing,
   isLandscapePhoneViewport,
@@ -42,6 +43,8 @@ describe('layout breakpoints', () => {
 
   /** A short, wide phone is the one layout with no room to scroll. */
   it('recognises a phone on its side, and not a small desktop window', () => {
+    expect(isLandscapePhoneViewport({ width: 568, height: 320 })).toBe(true)
+    expect(isLandscapePhoneViewport({ width: 932, height: 430 })).toBe(true)
     expect(isLandscapePhoneViewport(phoneLandscape)).toBe(true)
     expect(isLandscapePhoneViewport(phone)).toBe(false)
     expect(isLandscapePhoneViewport({ width: 1200, height: 400 })).toBe(false)
@@ -165,6 +168,18 @@ describe('board sizing', () => {
       expect(roomy.rendered).toBe(normal.rendered)
       expect(roomy.rendered).toBeLessThanOrEqual(phone.width)
     })
+  })
+
+  it('reserves the quick start row only until play starts on short phones', () => {
+    const viewport = { ...phone, width: 320, height: 568 }
+    const input = { containerHeight: 386, showEvalColumn: false }
+    expect(size(viewport, 386, { ...input, quickStart: true }).rendered).toBe(232)
+    expect(size(viewport, 386, input).rendered).toBe(294)
+  })
+
+  it('leaves space for the tools beside the board on a short wide screen', () => {
+    const viewport = { ...phoneLandscape, width: 600, height: 500 }
+    expect(size(viewport, 390).rendered + boardChromeWidth(viewport, true)).toBeLessThanOrEqual(300)
   })
 
   it('fits a landscape phone to its measured budget when touch targets fit', () => {

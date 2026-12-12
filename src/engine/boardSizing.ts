@@ -18,7 +18,7 @@
 export const BOARD_CHROME = {
   desktop: { stagePadX: 1.25, stagePadY: 1.35, frame: 0.55 },
   mobile: { stagePadX: 0.5, stagePadY: 0.35, frame: 0.25 },
-  landscape: { stagePadX: 0.5, stagePadY: 0.5, frame: 0.25 },
+  landscape: { stagePadX: 0.5, stagePadY: 0.125, frame: 0.25 },
 } as const
 
 export const EVAL_COLUMN_REM = 1.625 + 0.5
@@ -41,7 +41,8 @@ export const LANDSCAPE_BOARD_STACK_REM = 1.875 + 0.25
 /** Below this the layout stacks; above it the board sits between two panels. */
 export const MOBILE_BREAKPOINT_PX = 900
 /** Match the landscape CSS: narrower windows need a scrolling stacked layout. */
-export const MIN_LANDSCAPE_PHONE_WIDTH_PX = 600
+export const MIN_LANDSCAPE_PHONE_WIDTH_PX = 540
+export const MAX_LANDSCAPE_PHONE_WIDTH_PX = 1000
 /** The desktop board never shrinks past this, however narrow the window. */
 export const MIN_DESKTOP_BOARD_PX = 260
 /** Nor grows past this, however wide. */
@@ -86,10 +87,12 @@ export type BoardSizingInput = {
   showEvalColumn: boolean
   /** Extra rows above the board, measured independently of its square size. */
   extraStackHeight?: number
+  quickStart?: boolean
 }
 
-export function isMobileViewport(viewport: Pick<BoardViewport, 'width'>): boolean {
+export function isMobileViewport(viewport: {width: number; height?: number}): boolean {
   return viewport.width <= MOBILE_BREAKPOINT_PX
+    || (viewport.width <= MAX_LANDSCAPE_PHONE_WIDTH_PX && (viewport.height ?? Infinity) <= 520)
 }
 
 /** Board beside the panels, with its own scroller when height is scarce. */
@@ -153,32 +156,24 @@ export function boardSizing({
   rightPanelWidth,
   showEvalColumn,
   extraStackHeight = 0,
+  quickStart = false,
 }: BoardSizingInput): { width: number; rendered: number; notationFontSizePx: number } {
   const mobile = isMobileViewport(viewport)
   const chromeWidth = boardChromeWidth(viewport, showEvalColumn)
   const heightBudget = boardHeightBudget(viewport, stageHeight, extraStackHeight)
 
-  // Mobile prefers finger-friendly squares while respecting narrow screens: a
-  // share of the viewport height, or the measured stage on its side. A short
-  // landscape stage scrolls rather than shrinking squares below the touch floor.
-  //
-  // The share is a preference and the container is the fact. `0.46 * height`
-  // with a 300px floor describes a phone whose bars leave room for it, and the
-  // narrowest ones do not: measured at 320x568, the top bar takes 236px of the
-  // screen and the bottom one 97, leaving 235 for a board the floor drew at
-  // 294. Three ranks opened below the fold of the scroller -- including both
-  // ranks of the reader's own pieces, so the first move of a game could not be
-  // made without scrolling first, on the narrowest width the app claims to
-  // support. Capping by the room fixes it at 216px there and changes nothing at
-  // 375px and up, where the width has always been the smaller cap.
   const roomForBoard = boardHeightBudget(viewport, containerHeight, extraStackHeight)
+  // On a short upright phone reserve a tappable first row under the board.
+  // Keep the full board preference when the controls already have room.
+  const portraitRoom = roomForBoard - (quickStart && viewport.height <= 720 ? 5.5 * viewport.rem : 0)
   const mobileWidth = Math.min(
     Math.max(0, viewport.width - viewport.scrollbar - chromeWidth),
     isLandscapePhoneViewport(viewport)
-      ? Math.max(MIN_TOUCH_BOARD_PX, heightBudget)
+      // Leave the other half for analysis tools in nearly square windows.
+      ? Math.max(MIN_TOUCH_BOARD_PX, Math.min(heightBudget, viewport.width / 2 - chromeWidth))
       : Math.max(
         MIN_TOUCH_BOARD_PX,
-        Math.min(Math.max(300, Math.round(viewport.height * 0.46)), roomForBoard),
+        Math.min(Math.max(300, Math.round(viewport.height * 0.46)), portraitRoom),
       ),
   )
 

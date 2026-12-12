@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { engineLabCommandBlockMessage, engineLabCommandSafetyMessage, engineLabSpinOptionValue, isEngineLabPerftDiagnostic, isHeavyEngineLabCommand, isUnboundedEngineLabSearch, normalizeEngineLabCommand, validateLabOption } from './labCommands'
+import { engineLabCommandBlockMessage, engineLabCommandSafetyMessage, engineLabSpinOptionValue, isEngineLabPerftDiagnostic, isHeavyEngineLabCommand, isUnboundedEngineLabSearch, normalizeEngineLabCommand, prepareLabCommand, validateLabOption } from './labCommands'
 
 describe('Engine Lab command safety', () => {
+  it('sends the managed setting actually applied by the device', () => {
+    const options = [{ name: 'Hash', type: 'spin', min: 1, max: 128 }]
+    const prepared = prepareLabCommand('setoption name hash value 128', true, options, () => 32)
+    expect(prepared).toEqual({ command: 'setoption name Hash value 32', settingNotice: 'Saved analysis setting: Hash = 32' })
+  })
+
   it('validates raw spin values before native stoi and option recording', () => {
     for (const value of [undefined, '', 'nope', '1.5', '0x10', '1e2', '0', '33', '2147483648']) {
       expect(engineLabSpinOptionValue(value, { min: 1, max: 32 }), String(value)).toBeNull()
