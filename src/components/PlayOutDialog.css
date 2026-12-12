@@ -24,16 +24,34 @@
 .play-out-lines button {
     font-size: inherit;
     padding: .3rem .5rem;
-    min-height: 36px;
+    min-height: 40px;
+    cursor: pointer;
+    font-weight: 550;
+    font-variant-numeric: tabular-nums;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-default);
     color: var(--text-primary);
     background: var(--bg-elevated);
 }
+@media (hover: hover) and (pointer: fine) {
+    .play-out-lines button:hover {
+        border-color: var(--border-accent);
+        background: var(--bg-card-hover);
+    }
+}
+
+@media (max-width: 900px) {
+    .play-out-lines button {
+        min-height: 44px;
+        min-width: 44px;
+    }
+}
+
 .play-out-lines button[aria-pressed="true"] {
     background: var(--accent-subtle);
     border-color: var(--accent);
     color: var(--accent-ink);
+    box-shadow: inset 0 -2px 0 var(--accent);
 }
 .play-out-results {
     display: grid;
@@ -42,7 +60,8 @@
     margin-bottom: 1rem;
 }
 .play-out-results > div {
-    border: 1px solid var(--border-default);
+    background: var(--accent-subtle);
+    border: 1px solid var(--border-accent);
     border-radius: var(--radius-sm);
     padding: .65rem;
 }

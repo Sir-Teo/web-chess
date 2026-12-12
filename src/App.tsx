@@ -241,7 +241,7 @@ import { useElementHeight } from './hooks/useElementWidth'
 import { useModalFocus } from './hooks/useModalFocus'
 import { useDisarmAfter } from './hooks/useDisarmAfter'
 import { useMoveSound } from './hooks/useMoveSound'
-import { IconClock, IconBot, IconDraw, IconBarChart, IconSearch, IconSwords, IconKing, IconRefresh, IconFlag, IconFlip, IconDownload, IconClipboard, IconUsers, IconZap, IconSettings, IconPlay, IconStop, IconTrendingUp } from './components/icons'
+import { IconClock, IconBot, IconDraw, IconBarChart, IconSearch, IconSwords, IconKnightMark, IconPlus, IconMoveList, IconChevronRight, IconRefresh, IconFlag, IconFlip, IconDownload, IconBooks, IconUsers, IconZap, IconSettings, IconPlay, IconStop, IconTrendingUp } from './components/icons'
 import { isCompositionKey, isPlainShortcut, isTypingTarget } from './components/shortcutKeys'
 import { CommandPaletteDialog } from './components/CommandPaletteDialog'
 import type { Command } from './components/commandPalette'
@@ -1642,10 +1642,8 @@ function App() {
   }, [settingsOpen, settingsControlsSettled])
   const settingsReady = settingsOpen && settingsControlsSettled
   useModalFocus(settingsReady, settingsBodyRef, closeSettings)
-  // "?" says "show these shortcuts", but the dialog's own first focus is its
-  // first enabled switch, below the list, and scrolling to it would carry the
-  // list out of view. Runs after the hook above, so it has the last word, and
-  // only for "?"; Tab from the heading still reaches the switches.
+  // The gear opens the compact settings list. "?" goes directly to the
+  // expanded shortcuts and leaves its summary ready to close with Space.
   useEffect(() => {
     if (!settingsReady) {
       // Closed before the controls came: the "?" is spent.
@@ -1655,7 +1653,11 @@ function App() {
     const forShortcuts = settingsOpenedForShortcutsRef.current
     settingsOpenedForShortcutsRef.current = false
     if (!forShortcuts) return
-    settingsBodyRef.current?.querySelector<HTMLElement>('.shortcut-heading')?.focus()
+    const shortcuts = settingsBodyRef.current?.querySelector<HTMLDetailsElement>('.settings-shortcuts')
+    if (shortcuts) {
+      shortcuts.open = true
+      shortcuts.querySelector('summary')?.focus()
+    }
   }, [settingsOpen, settingsReady])
 
   // No wheel-to-navigate; it conflicts with trackpads and touch.
@@ -8118,9 +8120,16 @@ function App() {
   const playEngineActive = workspaceMode === 'play' && gameMode !== 'human-vs-human'
   // The first screen: nothing chosen yet, whatever gameMode defaults to.
   const startCardShown = mainLineNodes.length <= 1 && !gameResultLabel && !playEngineActive && !gameStarted
-  // A game-mode pill is lit only for a game that was actually chosen: not
-  // beside the Start card, which offers its own answer, and not in Analysis,
-  // where there is no opponent at all.
+  // Keep the board still as the empty opening caption becomes useful.
+  // Never expose move hints through the blindfold or a preview.
+  const firstMoveTip = workspaceMode === 'play' && startCardShown && !opening && !blindfold && !boardInputLocked && !previewChess
+    ? selectedSquare
+      ? legalTargets.length
+        ? `${selectedSquare} selected · ${legalTargets.length} legal destination${legalTargets.length === 1 ? '' : 's'}`
+        : `No legal move from ${selectedSquare} · Choose another piece`
+      : 'Drag a piece or select two squares to move'
+    : null
+  // Only highlight a mode once a game has started.
   const gameModeChosen = workspaceMode === 'play' && !startCardShown
   const playEngineStatus = isAiThinking ? 'thinking' : aiPlayer.status
   const aiDifficultyLabel = DIFFICULTY_LABELS[aiDifficulty]
@@ -8387,7 +8396,7 @@ function App() {
                 phone with a clip-path rather than `display: none`, so the
                 document always has an h1. */}
             <h1 className="app-brand" aria-hidden={settingsOpen ? true : undefined}>
-              <span className="app-brand-icon"><IconKing /></span>
+              <span className="app-brand-icon"><IconKnightMark /></span>
               <span className="app-brand-text">Web Chess</span>
             </h1>
             <div
@@ -8396,7 +8405,7 @@ function App() {
               inert={settingsOpen ? true : undefined}
             >
               <button type="button" onClick={openNewGameDialog} aria-label="Start new game" aria-haspopup="dialog" aria-keyshortcuts="N" title="New game">
-                <span className="btn-icon"><IconRefresh /></span> <span className="btn-label">New game</span>
+                <span className="btn-icon"><IconPlus /></span> <span className="btn-label">New game</span>
               </button>
               <button type="button" onClick={flipBoard} aria-label="Flip board" aria-keyshortcuts="F" title="Flip board">
                 <span className="btn-icon"><IconFlip /></span> <span className="btn-label">Flip</span>
@@ -8405,7 +8414,7 @@ function App() {
                 <span className="btn-icon"><IconDownload /></span> <span className="btn-label">PGN</span>
               </button>
               <button type="button" onClick={openLibraryDialog} aria-label="Open saved games library" aria-haspopup="dialog" title="Library">
-                <span className="btn-icon"><IconClipboard /></span> <span className="btn-label">Library</span>
+                <span className="btn-icon"><IconBooks /></span> <span className="btn-label">Library</span>
               </button>
               {/* A button for the palette, because there is no Cmd+K on a touch
                   keyboard; its title names the chord. */}
@@ -8435,7 +8444,7 @@ function App() {
               <div className="top-mode-pills" data-mode-group="workspace" role="group" aria-label="Workspace mode">
                 {([
                   { id: 'play', label: 'Play', icon: <IconSwords /> },
-                  { id: 'analysis', label: 'Analysis', icon: <IconSearch /> },
+                  { id: 'analysis', label: 'Analysis', icon: <IconTrendingUp /> },
                 ] as const).map(({ id, label, icon }) => (
                   <button
                     key={id}
@@ -8972,8 +8981,9 @@ function App() {
               role="group"
               aria-label={opening ? `Opening ${opening.eco}: ${opening.name}` : undefined}
               title={opening ? `${opening.eco} ${opening.name}` : undefined}
-              aria-hidden={opening ? undefined : true}
+              aria-hidden={opening || firstMoveTip ? undefined : true}
             >
+              {firstMoveTip && <span className="first-move-tip">{firstMoveTip}</span>}
               <div className="opening-pill">
                 <strong>{opening ? opening.eco : ' '}</strong>
                 <span>{opening ? opening.name : ''}</span>
@@ -9425,7 +9435,7 @@ function App() {
                       and a returning one wants the game they had last time. */}
                   {startCardShown && (
                     <div className="start-card" data-testid="start-card">
-                      <h3><span className="section-icon"><IconPlay /></span> Start</h3>
+                      <h3>Quick start</h3>
                       <button
                         type="button"
                         className="btn-primary start-card-primary"
@@ -9433,31 +9443,47 @@ function App() {
                         aria-label={`Play Stockfish: ${quickStartSummary}`}
                         data-testid="quick-start"
                       >
-                        <IconBot /> Play Stockfish{' '}
-                        <span className="start-card-summary">{quickStartSummary}</span>
+                        <IconBot />
+                        <span>
+                          Play Stockfish{' '}
+                          <span className="start-card-summary">{quickStartSummary}</span>
+                        </span>
+                        <IconChevronRight aria-hidden="true" />
                       </button>
                       {/* A pending second decision can outlive today's quick queue. */}
                       {(deckDue > 0 || mistakeDeck.summary?.training) && (
                         <button type="button" className="start-card-deck" onClick={event => openDeckDialog(event, { kind: 'daily' })} data-testid="play-it-out">
-                          <IconPlay /> Play it out
-                          <span className="start-card-summary">
-                            {mistakeDeck.summary?.training === 'resume' ? 'Resume your follow-up'
-                              : deckDue ? 'Up to three positions · about five minutes' : 'Today’s practice'}
+                          <IconPlay />
+                          <span>
+                            Play it out{' '}
+                            <span className="start-card-summary">
+                              {mistakeDeck.summary?.training === 'resume' ? 'Resume your follow-up'
+                                : deckDue ? 'Up to three positions · about five minutes' : 'Today’s practice'}
+                            </span>
                           </span>
+                          <IconChevronRight aria-hidden="true" />
                         </button>
                       )}
                       {deckDue > 0 && (
                         <button type="button" className="start-card-deck" onClick={openDeckDialog} data-testid="deck-due">
-                          <IconRefresh /> Practise your mistakes
-                          <span className="start-card-summary">
-                            {deckDue} due today
-                            {(mistakeDeck.summary?.streak ?? 0) > 1 && ` · ${mistakeDeck.summary!.streak} days in a row`}
+                          <IconRefresh />
+                          <span>
+                            Practise your mistakes{' '}
+                            <span className="start-card-summary">
+                              {deckDue} due today
+                              {(mistakeDeck.summary?.streak ?? 0) > 1 && ` · ${mistakeDeck.summary!.streak} days in a row`}
+                            </span>
                           </span>
+                          <IconChevronRight aria-hidden="true" />
                         </button>
                       )}
                       <button type="button" className="start-card-deck" onClick={openBulkDialog} data-testid="bulk-review">
-                        <IconBarChart /> {bulkActivity ? 'Reviewing your games' : 'Review your recent games'}
-                        <span className="start-card-summary">{bulkActivity ?? 'From Lichess or Chess.com, in the background'}</span>
+                        <IconBarChart />
+                        <span>
+                          {bulkActivity ? 'Reviewing your games' : 'Review your recent games'}{' '}
+                          <span className="start-card-summary">{bulkActivity ?? 'From Lichess or Chess.com, in the background'}</span>
+                        </span>
+                        <IconChevronRight aria-hidden="true" />
                       </button>
                       <div className="inline-actions start-card-row">
                         <button type="button" onClick={openNewGameDialog} title="Choose the level, side and clock">
@@ -9479,7 +9505,7 @@ function App() {
                   )}
                   {blunderNudgeAboveMoves && blunderNudgeCard}
                   <div className="right-section play-moves-section">
-                    <h3><span className="section-icon"><IconSwords /></span> Moves</h3>
+                    <h3><span className="section-icon"><IconMoveList /></span> Moves</h3>
                     <MoveListTree
                       tree={gameTree}
                       onNavigate={navigateMoveListAndPause}
@@ -9824,7 +9850,7 @@ function App() {
                     />
                   )}
                   <div className="right-section">
-                    <h3><span className="section-icon"><IconSwords /></span> Moves</h3>
+                    <h3><span className="section-icon"><IconMoveList /></span> Moves</h3>
                     <p className="panel-copy small">Click any move to run a deeper local ponder at that position.</p>
                     <MoveListTree
                       tree={gameTree}
@@ -9901,6 +9927,7 @@ function App() {
       <section
         className={`panel bottom ${bottomPanelOpen ? '' : 'hidden'}`}
         data-compact-status={compactEngineStatus || undefined}
+        data-at-start={workspaceMode === 'play' && startCardShown || undefined}
         aria-hidden={backgroundUiHidden ? true : undefined}
         inert={backgroundUiHidden ? true : undefined}
       >

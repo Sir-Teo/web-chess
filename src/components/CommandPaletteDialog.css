@@ -16,7 +16,7 @@
        title shrink below its longest word. */
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-start;
+    align-items: center;
     gap: 0.5rem;
     padding: 0.75rem 1rem 0;
 }
@@ -40,13 +40,62 @@
     line-height: 1;
 }
 
+.command-search {
+    display: flex;
+    align-items: center;
+    background: var(--bg-input);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+}
+
+.command-search > svg {
+    margin-left: 0.75rem;
+    color: var(--text-tertiary);
+    flex: none;
+}
+
+.command-search:focus-within {
+    border-color: var(--accent-ink);
+    box-shadow: 0 0 0 3px var(--accent-subtle);
+}
+
+.command-clear {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    min-height: 44px;
+    flex: none;
+    cursor: pointer;
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-md);
+    font-size: 1rem;
+}
+
+.command-clear:hover { background: var(--glass-3); }
+
+.command-search:has(input:focus-visible) {
+    outline: 2px solid var(--accent-ink);
+    outline-offset: -1px;
+}
+
+.app-shell .command-palette .command-search .command-palette-input:focus-visible {
+    outline: none;
+}
+
+@container (max-width: 13rem) {
+    .command-search > svg { display: none; }
+}
+
 .command-palette-input {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     min-height: 44px;
     padding: 0.5rem 0.625rem;
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    background: var(--bg-inset);
+    border: none;
+    border-radius: var(--radius-md);
+    background: transparent;
     color: var(--text-primary);
     font: inherit;
     box-sizing: border-box;
@@ -68,6 +117,8 @@
     padding: 0;
     max-height: min(24rem, 50vh);
     max-height: min(24rem, 50dvh);
+    height: min(24rem, 50dvh);
+    overscroll-behavior: contain;
     overflow-y: auto;
 }
 
@@ -92,8 +143,9 @@
 }
 
 .command-palette-row[data-active='true'] .command-palette-button {
-    border-color: var(--accent, #4f9d78);
-    background: var(--glass-3);
+    border-color: var(--border-accent);
+    color: var(--accent-ink);
+    background: var(--accent-subtle);
 }
 
 .command-palette-row[aria-disabled='true'] .command-palette-button {
@@ -105,6 +157,8 @@
 }
 
 .command-palette-label {
+    font-size: 0.92rem;
+    font-weight: 550;
     grid-area: 1 / 1;
     min-width: 0;
     overflow-wrap: anywhere;
@@ -146,7 +200,7 @@
 .command-palette-count {
     margin: 0.5rem 0 0;
     font-size: 0.75rem;
-    opacity: 0.65;
+    color: var(--text-tertiary);
 }
 
 /*
@@ -162,15 +216,5 @@
 @media (max-width: 900px) {
     .command-palette-button {
         min-height: 44px;
-    }
-}
-
-/* On a phone the palette is a sheet anchored to the bottom, sized to its
-   list, so every keystroke that filtered the list moved the field being typed
-   in -- and "no match" dropped it to the foot of the screen. A floor keeps it
-   still while the list changes under it. */
-@media (max-width: 560px) {
-    .command-palette-list {
-        height: min(24rem, 50dvh);
     }
 }

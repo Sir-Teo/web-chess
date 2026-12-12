@@ -18,7 +18,7 @@ import {
 import type { LibraryWriteResult } from '../hooks/useGameLibrary'
 import type { HistoricalSampleGame } from '../assets/historicalSamples'
 import { HistoricalGames } from './HistoricalGames'
-import { IconClipboard, IconDownload, IconUpload, IconPlay, IconPencil, IconClose } from './icons'
+import { IconBooks, IconDownload, IconUpload, IconPlay, IconPencil, IconClose } from './icons'
 import './NewGameDialog.css'
 import './LibraryDialog.css'
 import { MAX_SEARCH_QUERY_LENGTH } from '../engine/searchTerms'
@@ -458,13 +458,13 @@ export function LibraryDialog({
                 onClick={event => event.stopPropagation()}
             >
                 <header className="dialog-header">
-                    <span className="dialog-icon"><IconClipboard /></span>
+                    <span className="dialog-icon"><IconBooks /></span>
                     <h2 id={titleId}>Library</h2>
                 </header>
 
                 <div className="dialog-body">
-                    <div className="dialog-section">
-                        {currentPgn ? <>
+                    {currentPgn && (
+                        <div className="dialog-section">
                             <label className="dialog-label" htmlFor={nameId}>{positionStudy ? 'Save the current position study' : 'Save the current game'}</label>
                             <form className="library-save-row" onSubmit={event => {
                                 event.preventDefault()
@@ -495,10 +495,8 @@ export function LibraryDialog({
                                     Save
                                 </button>
                             </form>
-                        </> : (
-                            <p className="library-hint">Play or import a game to have something to save.</p>
-                        )}
-                    </div>
+                        </div>
+                    )}
 
                     <div className="dialog-section">
                         {/* Nothing to search or sort until something is saved. */}
@@ -559,7 +557,12 @@ export function LibraryDialog({
 
                         {!loaded && <p className="library-hint">Loading…</p>}
                         {loaded && !games.length && (
-                            <p className="library-hint">Nothing saved yet.</p>
+                            <div className="library-empty">
+                                <strong>Nothing saved yet.</strong>{' '}
+                                {currentPgn
+                                    ? 'Use Save above to keep this in your library.'
+                                    : 'Play or import a game, then return here to save it.'}
+                            </div>
                         )}
                         {games.length > 0 && <span id={`${searchId}-keys`} className="visually-hidden">
                             Press Down Arrow to browse results. Within a row, Up and Down move between games;

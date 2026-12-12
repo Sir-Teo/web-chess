@@ -75,7 +75,7 @@ export function HistoricalGames({ loadingId, error, onLoad, openByDefault }: Pro
                         <li key={sample.id} className="historical-game">
                             <div className="historical-game-text">
                                 <strong>{sample.white} vs {sample.black}</strong>
-                                <span>{sample.event} · {sample.year}</span>
+                                <span>{sample.event}{!sample.event.includes(String(sample.year)) && ` · ${sample.year}`}</span>
                                 <span className="historical-game-opening">{sample.eco} · {sample.opening}</span>
                                 <span>{sample.format === 'classical' ? 'Classical' : 'Rapid/Blitz'} · {resultLabel(sample.result)}</span>
                             </div>

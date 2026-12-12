@@ -3,7 +3,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, 
 import { Chessboard, type PieceRenderObject } from 'react-chessboard'
 import { syncRenderedBoardAccessibility } from './boardAccessibilitySync'
 import { boardKeyboardDestination, isBoardSquare } from '../engine/boardAccessibility'
-import type { BoardTheme } from '../engine/boardThemes'
+import { notationHalo, type BoardTheme } from '../engine/boardThemes'
 import { attemptFromText, type DeckAttempt } from '../engine/deckSession'
 
 export type PracticeArt = { theme: BoardTheme; pieces?: PieceRenderObject }
@@ -133,6 +133,8 @@ export function PracticeBoard({ position, side, theme, pieces, enabled, highligh
         showAnimations: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
         ...(pieces ? { pieces } : {}),
         darkSquareStyle: { backgroundColor: theme.dark }, lightSquareStyle: { backgroundColor: theme.light },
+        darkSquareNotationStyle: { color: theme.ink, textShadow: notationHalo(theme.dark) },
+        lightSquareNotationStyle: { color: theme.ink, textShadow: notationHalo(theme.light) },
         squareStyles,
         onPieceDrop: ({ sourceSquare, targetSquare }) => {
           if (targetSquare && canMove && !play(sourceSquare, targetSquare)) onMove(null)

@@ -67,6 +67,18 @@
   --accent-chip-bg: #06110f;
   --accent-chip-text: #7defde;
 
+  /* Shared by the board frame, toolbar and lazy-loaded dialogs. */
+  --action-fill: #75dfc2;
+  --action-hover: #95ecd4;
+  --action-ink: #092922;
+  --action-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
+  --board-frame-fill: #262a2e;
+  --board-shadow: 0 2px 5px #0003, 0 16px 36px #0005;
+  --bar-fill: #111419;
+  --stage-fill: #101317;
+  --stage-edge: #0b0d11;
+  --font-display: Georgia, "Times New Roman", serif;
+
   /* ── Trend graph inks ───────────────────────────────
      White's line is white on the dark theme, which is the one ink that
      cannot survive a light one. */
@@ -179,7 +191,7 @@
   --border-subtle: rgba(15, 23, 42, 0.07);
   --border-default: rgba(15, 23, 42, 0.13);
   --border-strong: rgba(15, 23, 42, 0.24);
-  --border-accent: rgba(13, 148, 136, 0.42);
+  --border-accent: rgba(18, 100, 82, 0.36);
 
   --text-primary: #111827;
   --text-secondary: #374151;
@@ -205,7 +217,7 @@
   --accent-ink: #115e59;
   --accent-hover: #0f766e;
   --accent-muted: #99f6e4;
-  --accent-subtle: rgba(13, 148, 136, 0.12);
+  --accent-subtle: rgba(18, 100, 82, 0.09);
   --accent-glow: rgba(13, 148, 136, 0.22);
 
   --danger: #dc2626;
@@ -229,6 +241,15 @@
   --backdrop: rgba(15, 23, 42, 0.42);
   --accent-chip-bg: #ccfbf1;
   --accent-chip-text: #0f766e;
+  --action-fill: #126452;
+  --action-hover: #0a5143;
+  --action-ink: #fff;
+  --action-shadow: 0 2px 4px rgba(15, 72, 56, 0.14);
+  --board-frame-fill: #fffcf6;
+  --board-shadow: 0 2px 4px rgba(44, 33, 21, 0.09), 0 12px 26px rgba(44, 33, 21, 0.1);
+  --bar-fill: #fff;
+  --stage-fill: #faf9f6;
+  --stage-edge: #eeeee9;
 
   --graph-grid: rgba(15, 23, 42, 0.07);
   --graph-axis: rgba(15, 23, 42, 0.42);

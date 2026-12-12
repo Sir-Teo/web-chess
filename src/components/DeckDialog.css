@@ -48,6 +48,9 @@
     width: min(100%, 22rem);
     margin-inline: auto;
     aspect-ratio: 1;
+    border-radius: var(--radius-sm);
+    box-shadow: 0 0 0 1px var(--border-default);
+    overflow: hidden;
 }
 
 .deck-board [tabindex]:focus-visible {
@@ -71,19 +74,27 @@
 .deck-typed input {
     flex: 1 1 6rem;
     min-width: 0;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0.4rem 0.6rem;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-default);
     background: var(--bg-elevated);
     color: var(--text-primary);
     font: inherit;
-    font-size: 0.85rem;
+    font-size: 1rem;
 }
 
 .deck-typed button {
-    min-height: 40px;
+    min-height: 44px;
 }
+
+.deck-typed .deck-try:enabled {
+    color: var(--action-ink);
+    background: var(--action-fill);
+    border-color: transparent;
+}
+
+.deck-typed .deck-try:enabled:hover { background: var(--action-hover); }
 
 /* Kept a line high when empty, so the first message does not push the board. */
 .deck-status {
@@ -118,7 +129,7 @@
 }
 
 .deck-actions button {
-    min-height: 40px;
+    min-height: 44px;
 }
 
 /* Outlined like Close, but in the text colour: giving up on a card is a real

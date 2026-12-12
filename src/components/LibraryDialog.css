@@ -235,6 +235,19 @@
     white-space: normal;
 }
 
+.library-empty {
+    padding: 0.75rem 0.85rem;
+    border-radius: var(--radius-md);
+    background: var(--glass-2);
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    line-height: 1.5;
+}
+
+.library-empty strong {
+    color: var(--text-primary);
+}
+
 .library-hint {
     margin: 0.5rem 0 0;
     font-size: 0.74rem;

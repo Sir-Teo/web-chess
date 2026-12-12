@@ -121,8 +121,8 @@ export const BoardCanvas = memo(function BoardCanvas({
       boardStyle: {
         width: `${width}px`,
         maxWidth: '100%',
-        borderRadius: 12,
-        boxShadow: '0 8px 40px rgba(0, 0, 0, 0.60), 0 2px 8px rgba(0, 0, 0, 0.40)',
+        borderRadius: 6,
+        boxShadow: '0 0 0 1px var(--border-default)',
       },
     }} />
   )

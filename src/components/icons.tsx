@@ -1,5 +1,30 @@
 import * as React from 'react'
 
+export const IconKnightMark = () => (
+    <svg width="1em" height="1em" viewBox="0 0 36 36" aria-hidden="true" fill="currentColor">
+        <path fillRule="evenodd" d="M7 29c0-5 3-8 7-10 2-1 3-3 3-5l-6 3-2 3-5-2 1-5 6-6 1-5 6 3C28 6 31 15 29 29H7ZM11 11a1.45 1.45 0 1 0 2.9 0 1.45 1.45 0 0 0-2.9 0Zm8-3q7 5 6 18h2Q28 12 19 8Z" />
+        <path d="M5 31h26v3H5z" />
+    </svg>
+)
+
+export const IconPlus = () => (
+    <svg width="1em" height="1em" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        <path d="M5 12h14M12 5v14" />
+    </svg>
+)
+
+export const IconBooks = () => (
+    <svg width="1em" height="1em" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+        <path d="M3 4h5v16H3zM8 4h5v16H8zM14 5l4-1 4 15-4 1zM3 8h5M8 16h5" />
+    </svg>
+)
+
+export const IconMoveList = () => (
+    <svg width="1em" height="1em" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        <path d="M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1" />
+    </svg>
+)
+
 export const IconClose = (props: React.SVGProps<SVGSVGElement>) => (
     <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
         <path d="M6 6l12 12M18 6 6 18" />

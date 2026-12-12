@@ -12629,6 +12629,10 @@ async function checkSettingsGearToggle(browser) {
         const r = el.getBoundingClientRect()
         return r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1
       }), 'Settings dropdown extends outside the visible viewport')
+      const shortcuts = body.locator('.settings-shortcuts')
+      await shortcuts.waitFor({ state: 'attached' })
+      assert(await shortcuts.evaluate(el => !el.open), 'the gear opened every keyboard shortcut')
+      if (width === 1280) assert(await body.evaluate(el => el.scrollTop === 0), 'Settings opened partway down the panel')
       const close = page.getByRole('button', { name: 'Close settings', exact: true })
       const hit = await close.evaluate(el => {
         const r = el.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
@@ -12649,6 +12653,14 @@ async function checkSettingsGearToggle(browser) {
       await open.focus(); await page.keyboard.press('Space')
       await body.waitFor({ timeout: 5000 })
       await page.keyboard.press('Escape'); await body.waitFor({ state: 'detached' })
+      if (width === 1280) {
+        await page.keyboard.press('?')
+        await shortcuts.locator('summary').waitFor()
+        await frames()
+        assert(await shortcuts.evaluate(el => el.open && el.querySelector('summary') === document.activeElement),
+          'the ? shortcut did not expand and focus the keyboard guide')
+        await page.keyboard.press('Escape'); await body.waitFor({ state: 'detached' })
+      }
       const moveEntry = page.locator('.move-entry')
       await moveEntry.locator('summary').focus(); await page.keyboard.press('Space')
       assert(await moveEntry.getAttribute('open') !== null, 'Space on the move-entry disclosure toggled the app instead of opening the field')
@@ -26673,8 +26685,12 @@ async function checkCommandPaletteKeyboard(browser) {
       if (await startFresh.count()) await startFresh.first().click()
       // A move on the board, so that Home and End have somewhere to send it
       // if the search ever stops holding on to them. See below.
+      const tip = page.locator('.first-move-tip')
+      assert(await tip.isVisible() === (width === 1280), 'first move guidance did not fit the layout')
       await page.locator('#chessboard-square-e2').click()
+      if (width === 1280) assert((await tip.innerText()).includes('2 legal destinations'), 'the tip missed the pawn’s two moves')
       await page.locator('#chessboard-square-e4').click()
+      assert(!await tip.isVisible(), 'first move guidance remained after the move')
       await page.waitForFunction(() => document.querySelector('#chessboard-square-e4 [data-piece="wP"]'))
       const opener = page.getByTestId('command-palette-btn')
       await page.mouse.move(0, 0)
@@ -26725,7 +26741,11 @@ async function checkCommandPaletteKeyboard(browser) {
 
       // Typed in the field, a letter filters; Enter runs the highlighted row.
       const search = page.getByRole('combobox', { name: 'Search commands', exact: true })
-      await search.focus()
+      await search.fill('zzzzzzzzz')
+      assert((await page.locator('[data-command-count]').innerText()).startsWith('No matches.'), 'no feedback for an empty command search')
+      await page.getByRole('button', { name: 'Clear command search', exact: true }).click()
+      assert(await search.evaluate(el => el === document.activeElement && !el.value && document.getElementById(el.getAttribute('aria-activedescendant'))?.matches('[aria-selected=true]')),
+        'clearing a command search did not restore the field and selection')
       await page.keyboard.type('Flip board')
       const flipBoardIsHighlighted = await search.getAttribute('aria-activedescendant')
       assert(flipBoardIsHighlighted?.endsWith('-flip-board'), `typing "Flip board" highlighted ${flipBoardIsHighlighted}`)

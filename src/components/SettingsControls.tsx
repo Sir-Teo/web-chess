@@ -162,15 +162,17 @@ export function SettingsControls({
           Engine: <strong>{activeProfile.name}</strong>
         </p>
       )}
-      <h4 className="settings-subhead shortcut-heading pointer-fine-only" tabIndex={-1}>Keyboard shortcuts</h4>
-      <dl className="shortcut-list pointer-fine-only">
-        {KEYBOARD_SHORTCUTS.map(({ keys, action }) => (
-          <div key={action}>
-            <dt>{keys.map(key => <kbd key={key}>{key}</kbd>)}</dt>
-            <dd>{action}</dd>
-          </div>
-        ))}
-      </dl>
+      <details className="settings-shortcuts pointer-fine-only">
+        <summary>Keyboard shortcuts <kbd>?</kbd></summary>
+        <dl className="shortcut-list">
+          {KEYBOARD_SHORTCUTS.map(({ keys, action }) => (
+            <div key={action}>
+              <dt>{keys.map(key => <kbd key={key}>{key}</kbd>)}</dt>
+              <dd>{action}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
       <label
         className="switch-control"
         title={engineEnabled ? undefined : 'Switch to Analysis mode to analyze automatically.'}

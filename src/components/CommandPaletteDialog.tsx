@@ -3,7 +3,7 @@ import { useModalFocus } from '../hooks/useModalFocus'
 import { MAX_SEARCH_QUERY_LENGTH } from '../engine/searchTerms'
 import { type Command, rankCommands, readRecentCommandIds, rememberCommandId } from './commandPalette'
 import { isCompositionKey, isPlainShortcut } from './shortcutKeys'
-import { IconClose } from './icons'
+import { IconClose, IconSearch } from './icons'
 import './NewGameDialog.css'
 import './CommandPaletteDialog.css'
 
@@ -22,6 +22,7 @@ type Props = {
  */
 export function CommandPaletteDialog({ open, commands, onClose }: Props) {
     const panelRef = useRef<HTMLDivElement>(null)
+    const inputRef = useRef<HTMLInputElement>(null)
     const listRef = useRef<HTMLUListElement>(null)
     const [query, setQuery] = useState('')
     const [activeIndex, setActiveIndex] = useState(0)
@@ -100,24 +101,39 @@ export function CommandPaletteDialog({ open, commands, onClose }: Props) {
                 </header>
 
                 <div className="dialog-body">
-                    <input
-                        id={inputId}
-                        data-command-input
-                        aria-label="Search commands"
-                        className="command-palette-input"
-                        type="text"
-                        role="combobox"
-                        aria-autocomplete="list"
-                        aria-expanded="true"
-                        aria-controls={`${titleId}-list`}
-                        aria-activedescendant={ranked[activeIndex] ? `${titleId}-${ranked[activeIndex].id}` : undefined}
-                        autoComplete="off"
-                        placeholder="Type a command…"
-                        maxLength={MAX_SEARCH_QUERY_LENGTH}
-                        value={query}
-                        onKeyDown={onKeyDown}
-                        onChange={event => { setQuery(event.target.value); setActiveIndex(0) }}
-                    />
+                    <div className="command-search">
+                        <IconSearch aria-hidden="true" />
+                        <input
+                            ref={inputRef}
+                            id={inputId}
+                            data-command-input
+                            aria-label="Search commands"
+                            className="command-palette-input"
+                            type="text"
+                            role="combobox"
+                            aria-autocomplete="list"
+                            aria-expanded="true"
+                            aria-controls={`${titleId}-list`}
+                            aria-activedescendant={ranked[activeIndex] ? `${titleId}-${ranked[activeIndex].id}` : undefined}
+                            autoComplete="off"
+                            placeholder="Type a command…"
+                            maxLength={MAX_SEARCH_QUERY_LENGTH}
+                            value={query}
+                            onKeyDown={onKeyDown}
+                            onChange={event => { setQuery(event.target.value); setActiveIndex(0) }}
+                        />
+                        {query && (
+                            <button type="button" className="command-clear" aria-label="Clear command search"
+                                onMouseDown={event => event.preventDefault()}
+                                onClick={() => {
+                                    setQuery('')
+                                    setActiveIndex(0)
+                                    inputRef.current?.focus()
+                                }}>
+                                <IconClose aria-hidden="true" />
+                            </button>
+                        )}
+                    </div>
 
                     {/*
                       * Announced politely. Without this a screen-reader user
@@ -126,7 +142,7 @@ export function CommandPaletteDialog({ open, commands, onClose }: Props) {
                       */}
                     <p className="command-palette-count" aria-live="polite" data-command-count>
                         {ranked.length === 0
-                            ? 'No matches'
+                            ? 'No matches. Try “flip”, “new game” or “settings”.'
                             : `${ranked.length} command${ranked.length === 1 ? '' : 's'}`}
                     </p>
 

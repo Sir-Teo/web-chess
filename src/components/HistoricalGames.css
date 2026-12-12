@@ -1,7 +1,6 @@
 .historical-games > summary {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 0.5rem;
     min-height: 44px;
     cursor: pointer;
@@ -10,8 +9,22 @@
     font-weight: 600;
 }
 
+.historical-games > summary::after {
+    content: "";
+    width: 0.4rem;
+    height: 0.4rem;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(45deg);
+    margin-right: 0.35rem;
+}
+
+.historical-games[open] > summary::after { transform: rotate(225deg); }
+.historical-games > summary::-webkit-details-marker { display: none; }
+
 .historical-games-count {
-    color: var(--text-muted);
+    margin-left: auto;
+    color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: 0.72rem;
     font-weight: 400;
@@ -28,6 +41,8 @@
     min-width: 44px;
     min-height: 44px;
     font-size: 0.75rem;
+    padding-inline: 0.8rem;
+    border-radius: var(--radius-md);
 }
 
 .historical-games-list {
@@ -47,7 +62,7 @@
     padding: 0.5rem 0.6rem;
     border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle);
-    background: var(--bg-surface);
+    background: var(--glass-1);
 }
 
 .historical-game-text {
@@ -76,6 +91,8 @@
     min-height: 44px;
     padding: 0.3rem 0.75rem;
     font-size: 0.75rem;
+    padding-inline: 0.8rem;
+    border-radius: var(--radius-md);
 }
 
 @container (max-width: 380px) {

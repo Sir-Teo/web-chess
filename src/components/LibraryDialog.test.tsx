@@ -48,14 +48,16 @@ describe('LibraryDialog', () => {
 
     it('says why saving is unavailable with no game on the board', () => {
         const html = render()
-        expect(html).toContain('Play or import a game to have something to save')
+        expect(html).toContain('Play or import a game, then return here to save it.')
+        expect(html).not.toContain('Use Save above')
         expect(html).toContain('disabled=""')
     })
 
     it('enables saving once there is a game, and offers a name', () => {
         const html = render({ currentPgn: PGN, suggestedName: 'Anderssen vs Dufresne' })
         expect(html).toContain('placeholder="Anderssen vs Dufresne"')
-        expect(html).not.toContain('Play or import a game to have something to save')
+        expect(html).toContain('Use Save above')
+        expect(html).not.toContain('Play or import a game')
     })
 
     it('describes each saved game and labels its row actions', () => {
