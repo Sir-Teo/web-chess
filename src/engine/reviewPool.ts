@@ -82,6 +82,8 @@ export function planReviewPool(input: {
     ? Math.max(1, Math.min(MAX_POOL_WORKERS, Math.floor(input.maxWorkers!)))
     : MAX_POOL_WORKERS
 
+  // A Full instance also holds a ~99 MB network and compilation buffers.
+  if (input.profile.strength === 'full') return single
   if (input.queueLength < MIN_QUEUE_FOR_POOL) return single
   // A phone runs one engine at a time and is told so by `recommendedThreadCount`
   // already; a second WASM heap is the last thing it needs.

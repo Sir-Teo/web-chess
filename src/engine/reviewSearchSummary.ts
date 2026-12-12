@@ -35,10 +35,12 @@ export function summarizeReviewSearch(snapshots: Array<EvalSnapshot | undefined>
     ? searched.reduce((total, snapshot) => total + snapshot.nodes!, 0)
     : null
   // The lite builds' network is known only for the version this app ships.
-  const net = LITE_NET && searched.every(snapshot =>
-    snapshot.engine?.profile.startsWith('lite-') && snapshot.engine.version === localStockfishBuild.version)
-    ? LITE_NET
-    : null
+  const observed = searched[0].network
+  const knownLite = searched.every(snapshot => !snapshot.network
+    && snapshot.engine?.profile.startsWith('lite-') && snapshot.engine.version === localStockfishBuild.version)
+  const net = observed && searched.every(snapshot => snapshot.network === observed)
+    ? observed
+    : knownLite ? LITE_NET : null
   return { positions: searched.length, minDepth: depths[0]!, medianDepth, maxDepth: depths[depths.length - 1]!, nodes, net }
 }
 

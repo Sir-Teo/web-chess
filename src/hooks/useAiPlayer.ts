@@ -10,6 +10,7 @@ import {
 import { createStockfishWorker } from '../engine/stockfishWorker'
 import { engineStartupTimeoutMs } from '../engine/engineStartup'
 import {
+    exactTablebaseMove,
     fetchTablebase,
     isTablebaseEligible,
     type TablebaseResult,
@@ -62,6 +63,8 @@ export const AI_MIN_MOVETIME_MS = 50
 
 export type AiClockReading = {
     /** What the side about to move has left, in milliseconds. */
+    whiteMs?: number
+    blackMs?: number
     remainingMs: number
     incrementMs: number
 }
@@ -131,6 +134,14 @@ export function aiMultiPv(difficulty: AiDifficulty): number {
  * 5/30, 17%, and ended games twenty plies sooner -- gifts rather than games.
  */
 export const LEARNER_DEPTH = 1
+
+export function nativeClockCommand(fen: string, clock: AiClockReading, elapsed: number) {
+    if (clock.whiteMs === undefined || clock.blackMs === undefined || clock.remainingMs - elapsed < 1000) return null
+    const white = fen.split(' ')[1] === 'w'
+    const time = (ms: number, moving: boolean) => Math.max(1, Math.floor(ms - (moving ? elapsed + AI_MOVE_OVERHEAD_MS : 0)))
+    const inc = Math.max(0, Math.floor(clock.incrementMs))
+    return `go wtime ${time(clock.whiteMs, white)} btime ${time(clock.blackMs, !white)} winc ${inc} binc ${inc}`
+}
 
 /** The search request for one opponent move. */
 export function aiGoCommand(difficulty: AiDifficulty, movetimeMs: number): string {
@@ -287,7 +298,7 @@ export function readingForPlayedMove(
 }
 
 export function pickExactTablebaseMove(result: TablebaseResult | null): string | null {
-    return result?.moves[0]?.uci ?? null
+    return exactTablebaseMove(result)
 }
 
 function abortLinkedController(controller: AbortController, signal?: AbortSignal) {
@@ -336,7 +347,8 @@ export async function fetchExactTablebaseMove(
     }
 }
 
-export function useAiPlayer(enabled = true) {
+export function useAiPlayer(enabled = true, full = false, nativeClock = false) {
+    const requestedProfile = full ? 'full-single-cdn' : 'auto'
     const workerRef = useRef<Worker | null>(null)
     const isReadyRef = useRef(false)
     const resolveRef = useRef<((move: string | null) => void) | null>(null)
@@ -381,7 +393,8 @@ export function useAiPlayer(enabled = true) {
      * `lite-single-local` is the floor -- no isolation, no pthreads, nothing to
      * fail past -- so a failure there is a real failure and stops here.
      */
-    const [fallbackProfileId, setFallbackProfileId] = useState<'lite-single-local' | null>(null)
+    const [failedProfile, setFailedProfile] = useState<'auto' | 'full-single-cdn' | null>(null)
+    const fallbackProfileId = failedProfile === requestedProfile ? 'lite-single-local' : null
     const [bootRevision, setBootRevision] = useState(0)
     const [retrying, setRetrying] = useState(false)
     const retryPendingRef = useRef(false)
@@ -506,6 +519,7 @@ export function useAiPlayer(enabled = true) {
                 if (active) {
                     retryPendingRef.current = false
                     setRetrying(false)
+                    setFailedProfile(null)
                     setStatus('disabled')
                 }
             })
@@ -517,7 +531,7 @@ export function useAiPlayer(enabled = true) {
         const capabilities = detectEngineCapabilities()
         const profile = fallbackProfileId
             ? profileById(fallbackProfileId)
-            : resolveProfile('auto', capabilities)
+            : resolveProfile(requestedProfile, capabilities)
 
         try {
             const created = createStockfishWorker(profile)
@@ -530,7 +544,7 @@ export function useAiPlayer(enabled = true) {
                 retryPendingRef.current = false
                 setRetrying(false)
                 setStatus(canFallBack ? 'loading' : 'error')
-                if (canFallBack) setFallbackProfileId('lite-single-local')
+                if (canFallBack) setFailedProfile(requestedProfile)
             })
             return () => {
                 active = false
@@ -572,7 +586,7 @@ export function useAiPlayer(enabled = true) {
             } catch {
                 // Ignore shutdown errors from workers that are already gone.
             }
-            if (canFallBack) setFallbackProfileId('lite-single-local')
+            if (canFallBack) setFailedProfile(requestedProfile)
         }
 
         worker.onmessage = (event: MessageEvent<unknown>) => {
@@ -581,7 +595,7 @@ export function useAiPlayer(enabled = true) {
             const lines = event.data.split(/\r?\n/g).map(line => line.trim()).filter(Boolean)
 
             for (const line of lines) {
-                if (line.startsWith('__BOOT_ERROR__:')) {
+                if (line.startsWith('__BOOT_ERROR__:') || line.startsWith('info string CRITICAL ERROR')) {
                     failWorker()
                     return
                 }
@@ -635,7 +649,8 @@ export function useAiPlayer(enabled = true) {
                     // What the position is worth after the move actually
                     // played, by the engine's own account, for the nudge that
                     // compares one search with the next.
-                    const reading = readingForPlayedMove(searchLines, played)
+                    const matching = [...searchLinesRef.current.values()].find(line => line.pv[0] === played)
+                    const reading = matching && !matching.scoreBound ? readingForPlayedMove(searchLines, played) : null
                     lastSearchRef.current = reading
                         ? { fen: searchFenRef.current, cp: reading.cp, mate: reading.mate }
                         : null
@@ -668,7 +683,7 @@ export function useAiPlayer(enabled = true) {
             releaseReadyWaiters()
             if (workerBlobUrl) URL.revokeObjectURL(workerBlobUrl)
         }
-    }, [applyStrength, cancelTablebaseRequest, clearStopAckTimeout, enabled, fallbackProfileId, bootRevision, finishRequest, releaseReadyWaiters, settleRequest])
+    }, [applyStrength, cancelTablebaseRequest, clearStopAckTimeout, enabled, fallbackProfileId, requestedProfile, bootRevision, finishRequest, releaseReadyWaiters, settleRequest])
 
     const setDifficulty = useCallback((difficulty: AiDifficulty) => {
         difficultyRef.current = difficulty
@@ -678,10 +693,10 @@ export function useAiPlayer(enabled = true) {
         const capabilities = detectEngineCapabilities()
         const profile = fallbackProfileId
             ? profileById(fallbackProfileId)
-            : resolveProfile('auto', capabilities)
+            : resolveProfile(requestedProfile, capabilities)
         setThreadCount(aiThreadCount(profile, capabilities, difficulty))
         applyStrength(worker, difficulty, profile, capabilities)
-    }, [applyStrength, fallbackProfileId])
+    }, [applyStrength, fallbackProfileId, requestedProfile])
 
     const cancelRequest = useCallback(() => {
         const worker = workerRef.current
@@ -710,6 +725,7 @@ export function useAiPlayer(enabled = true) {
         setRetrying(true)
         cancelGenerationRef.current += 1
         setStatus('loading')
+        setFailedProfile(null)
         setBootRevision(revision => revision + 1)
     }, [enabled, status])
 
@@ -721,6 +737,7 @@ export function useAiPlayer(enabled = true) {
             difficulty: AiDifficulty,
             history?: AiSearchHistory,
             clock?: AiClockReading | null,
+            hint = false,
         ): Promise<string | null> => {
             if (!enabled) return Promise.resolve(null)
 
@@ -751,7 +768,7 @@ export function useAiPlayer(enabled = true) {
                     const capabilities = detectEngineCapabilities()
                     const activeProfile = fallbackProfileId
                         ? profileById(fallbackProfileId)
-                        : resolveProfile('auto', capabilities)
+                        : resolveProfile(requestedProfile, capabilities)
                     setThreadCount(aiThreadCount(activeProfile, capabilities, opponentDifficultyRef.current))
                     // A thread change is not safe to search behind: the pool is
                     // being rebuilt and an isready is outstanding. Wait here for
@@ -770,6 +787,8 @@ export function useAiPlayer(enabled = true) {
                     setStatus('thinking')
 
                     const movetime = Math.max(AI_MIN_MOVETIME_MS, Math.round(budgetMs - (Date.now() - startedAt)))
+                    const timedGo = !hint && nativeClock && difficulty === 8 && clock
+                        ? nativeClockCommand(fen, clock, Date.now() - startedAt) : null
                     requestTimeoutRef.current = setTimeout(() => {
                         ignoredBestMoveCountRef.current = addStoppedSearchBestMoveAck(ignoredBestMoveCountRef.current)
                         setStatus('stopping')
@@ -777,7 +796,7 @@ export function useAiPlayer(enabled = true) {
                         stopAckTimeoutRef.current = setTimeout(releaseStoppedSearch, STOPPED_SEARCH_ACK_TIMEOUT_MS)
                         try { worker.postMessage('stop') } catch { /* worker may already be gone */ }
                         settleRequest(null)
-                    }, movetime + 10_000)
+                    }, (timedGo ? Math.max(1, (clock?.remainingMs ?? 0) - (Date.now() - startedAt)) : movetime) + 10_000)
                     // With the moves that led here, not just the position: the
                     // engine builds its repetition history from them, and
                     // without it cannot see that a position has occurred before.
@@ -785,11 +804,11 @@ export function useAiPlayer(enabled = true) {
                     searchFenRef.current = fen
                     worker.postMessage(buildPositionCommand(fen, history?.moves, history?.rootFen))
                     // Per docs: "go movetime N" is the clean way to get a single best move
-                    worker.postMessage(aiGoCommand(difficulty, movetime))
+                    worker.postMessage(timedGo ?? aiGoCommand(difficulty, movetime))
                 })
             })()
         },
-        [applyStrength, cancelTablebaseRequest, clearStopAckTimeout, enabled, fallbackProfileId, releaseStoppedSearch, settleRequest],
+        [applyStrength, cancelTablebaseRequest, clearStopAckTimeout, enabled, fallbackProfileId, requestedProfile, nativeClock, releaseStoppedSearch, settleRequest],
     )
 
     /**

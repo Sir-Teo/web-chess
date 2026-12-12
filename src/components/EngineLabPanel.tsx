@@ -1,6 +1,9 @@
-import { useId, type ComponentProps, type MutableRefObject, type RefObject } from 'react'
-import { ENGINE_CONSOLE_LINE_LIMIT } from '../engine/labCommands'
-import { engineProfiles, type EngineCapabilities, type EngineProfileId } from '../engine/profiles'
+import * as diagnostics from '../engine/diagnostics'
+import { EngineBenchmark } from './EngineBenchmark'
+import { EngineDownloads } from './EngineDownloads'
+import { lazy, Suspense, useState, useId, type ComponentProps, type MutableRefObject, type RefObject } from 'react'
+import * as checks from '../engine/labCommands'
+import { engineProfiles, resolveProfile, type EngineCapabilities, type EngineProfileId } from '../engine/profiles'
 import { EngineConsoleOutput } from './EngineConsoleOutput'
 import { EngineOptionControl } from './EngineOptionControl'
 import { IconPlay, IconSettings } from './icons'
@@ -15,6 +18,8 @@ import { isCompositionKey, isPlainShortcut } from './shortcutKeys'
  * shown, as they always have.
  */
 
+const Chess960Board = lazy(() => import('./Chess960Board'))
+
 type EngineOption = ComponentProps<typeof EngineOptionControl>['option']
 
 export type EngineLabPanelProps = {
@@ -24,7 +29,7 @@ export type EngineLabPanelProps = {
   diagnosticsCopied: boolean
   /** The diagnostics to copy by hand, when the clipboard refused them. */
   diagnosticsText: string | null
-  onCopyDiagnostics: () => void
+  onCopyDiagnostics: (data: typeof diagnostics) => void
   status: 'loading' | 'ready' | 'analyzing' | 'unloaded' | 'error' | 'disabled'
   activeProfileName: string
   profileMessage: string
@@ -50,7 +55,7 @@ export type EngineLabPanelProps = {
   historyCursorRef: MutableRefObject<number | null>
   historyDraftRef: MutableRefObject<string>
   historySelectRef: MutableRefObject<boolean>
-  onRun: (command: string) => void
+  onRun: (command: string, validation: typeof checks) => void
   onDraftChange: (command: string) => void
   /** A command was recalled from the history: select it once it is in the field. */
   onRecall: () => void
@@ -77,11 +82,18 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
   } = props
   const errorId = useId()
   const helpId = useId()
+  const [variantOpen, setVariantOpen] = useState(false)
 
   return (
     <>
       <div className="engine-lab-card">
         <h3><span className="section-icon"><IconSettings /></span> Runtime</h3>
+        <EngineDownloads />
+        <EngineBenchmark key={engineProfile} profile={engineProfiles.find(p => p.name === activeProfileName) ?? resolveProfile(engineProfile, capabilities)} />
+        <details onToggle={e => { if (e.currentTarget.open) setVariantOpen(true) }}>
+          <summary>Chess960 board</summary>
+          {variantOpen && <Suspense fallback={<p>Loading Chess960…</p>}><Chess960Board /></Suspense>}
+        </details>
         <label className="engine-option-row profile-picker">
           <span>Engine profile</span>
           <select
@@ -99,7 +111,7 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
           {capabilities.sharedArrayBuffer ? 'yes' : 'no'} / Cores: {capabilities.hardwareConcurrency}
         </p>
         <div className="inline-actions">
-          <button type="button" className="copy-diagnostics-btn" onClick={onCopyDiagnostics}>
+          <button type="button" className="copy-diagnostics-btn" onClick={() => onCopyDiagnostics(diagnostics)}>
             {diagnosticsCopied ? 'Diagnostics copied' : 'Copy diagnostics'}
           </button>
         </div>
@@ -176,7 +188,7 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
           }}
           onSubmit={(e) => {
             e.preventDefault()
-            onRun(command)
+            onRun(command, checks)
           }}
         >
           <input
@@ -236,7 +248,7 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
             aria-label="Run display board command"
             disabled={Boolean(busyDisabledReason)}
             title={busyDisabledReason ?? undefined}
-            onClick={() => onRun('d')}
+            onClick={() => onRun('d', checks)}
           >
             d
           </button>
@@ -245,7 +257,7 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
             aria-label="Run static evaluation command"
             disabled={Boolean(busyDisabledReason)}
             title={busyDisabledReason ?? undefined}
-            onClick={() => onRun('eval')}
+            onClick={() => onRun('eval', checks)}
           >
             eval
           </button>
@@ -253,7 +265,7 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
             type="button"
             disabled={Boolean(busyDisabledReason)}
             title={busyDisabledReason ?? 'Search the current console position for five seconds (go movetime 5000).'}
-            onClick={() => onRun('go movetime 5000')}
+            onClick={() => onRun('go movetime 5000', checks)}
           >
             5s search
           </button>
@@ -262,7 +274,7 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
             className="danger-lite"
             disabled={!expertModeEnabled || Boolean(busyDisabledReason)}
             title={expertCommandDisabledReason ?? 'Count legal move paths three plies deep at the current console position (go perft 3).'}
-            onClick={() => onRun('go perft 3')}
+            onClick={() => onRun('go perft 3', checks)}
           >
             perft 3
           </button>
@@ -271,8 +283,8 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
             reannounce all 300 lines on each update. Search start/end
             remain announced by the separate status region. */}
         <EngineConsoleOutput lines={outputLines} session={session} />
-        {outputLines.length === ENGINE_CONSOLE_LINE_LIMIT && (
-          <p className="panel-copy small">Showing the latest {ENGINE_CONSOLE_LINE_LIMIT} output lines. Copy and Download use these visible lines.</p>
+        {outputLines.length === checks.ENGINE_CONSOLE_LINE_LIMIT && (
+          <p className="panel-copy small">Showing the latest {checks.ENGINE_CONSOLE_LINE_LIMIT} output lines. Copy and Download use these visible lines.</p>
         )}
         {history.length > 0 && (
           <div className="lab-history">
@@ -301,13 +313,13 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
             <EngineOptionControl
               key={option.name}
               option={option}
-              disabled={Boolean(busyDisabledReason)}
+              disabled={Boolean(busyDisabledReason) || option.name === 'EvalFile'}
               onSetOption={onSetOption}
             />
           ))}
         </div>
         <p className="panel-copy small">
-          Press Enter or leave a field to apply its value. Hash (16–512 MB), MultiPV (1–5), and UCI_ShowWDL share your saved analysis settings. Other options apply to this engine session.
+          Press Enter or leave a field to apply its value. Hash (16–512 MB), MultiPV (1–16), and UCI_ShowWDL share your saved analysis settings. Other options apply to this engine session.
           {status === 'analyzing' && ' Locked while a search is running.'}
         </p>
       </div>

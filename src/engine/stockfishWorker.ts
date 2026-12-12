@@ -1,3 +1,5 @@
+import { localOnly } from './enginePreferences'
+import { assetFor, engineCache } from './installedEngine'
 import {
   deriveWasmPath,
   toAbsoluteAssetUrl,
@@ -9,9 +11,56 @@ export type StockfishWorkerHandle = {
   blobUrl?: string
 }
 
+// A Full worker reads both files from the verified installation when available.
+// Hash before running any downloaded JS. Hold early UCI messages until the
+// loader installs its own listener. The worker lifetime owns the object URLs.
+function verifiedBootstrap(script: string, wasm: string, proxy: string) {
+  const files = [script, wasm].map(url => ({ url, ...assetFor(url) }))
+  return `
+const pending = [];
+const hold = event => pending.push(event.data);
+self.addEventListener('message', hold);
+(async () => {
+  const cache = await self.caches?.open(${JSON.stringify(engineCache)}).catch(() => null);
+  const files = ${JSON.stringify(files)};
+  const blobs = [];
+  for (const file of files) {
+    let response = await cache?.match(file.url);
+    if (!response) {
+      if (${localOnly()}) throw new Error('Full is not installed. Local-only mode prevents downloading it.');
+      response = await fetch(file.url, {credentials:'omit',referrerPolicy:'no-referrer'});
+    }
+    if (!response.ok) throw new Error('Stockfish download failed.');
+    const bytes = await response.arrayBuffer();
+    const hash = await crypto.subtle.digest('SHA-256', bytes);
+    const digest = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2,'0')).join('');
+    if (digest !== file.sha256 || bytes.byteLength !== file.size) throw new Error('Stockfish checksum mismatch.');
+    blobs.push(new Blob([bytes], {type: blobs.length ? 'application/wasm' : 'text/javascript'}));
+  }
+  const verifiedLoader = URL.createObjectURL(blobs[0]);
+  ${proxy}
+  // Release the extra 99 MB copy after Emscripten requests the module.
+  self.fetch = async () => {
+    if (!blobs[1]) throw new Error('Unexpected additional engine fetch.');
+    const response = new Response(blobs[1], {headers: {'Content-Type':'application/wasm'}});
+    blobs.length = 0;
+    return response;
+  };
+  self.removeEventListener('message', hold);
+  importScripts(verifiedLoader);
+  for (const data of pending) self.dispatchEvent(new MessageEvent('message', { data }));
+  pending.length = 0;
+})().catch(error => postMessage('__BOOT_ERROR__:' + error.message));
+`
+}
+
 function createBootstrapSource(workerPath: string, threaded: boolean): string {
   const scriptUrl = toAbsoluteAssetUrl(workerPath)
   const wasmUrl = toAbsoluteAssetUrl(deriveWasmPath(workerPath))
+  const remote = workerPath.startsWith('https://')
+  // Emscripten 19 starts named workers with the parent's script URL. Send
+  // them straight to the verified loader, or every pthread hashes another
+  // copy of the WASM. Older loaders mark the URL with a worker suffix.
   const pthreadProxy = threaded
     ? `
 var StockfishNativeWorker = self.Worker;
@@ -24,13 +73,13 @@ self.addEventListener('error', function (event) {
   event.preventDefault();
 });
 try {
-  importScripts(${JSON.stringify(scriptUrl)});
+  importScripts(${remote ? '${JSON.stringify(verifiedLoader)}' : JSON.stringify(scriptUrl)});
 } catch (error) {
   self.postMessage('__BOOT_ERROR__:' + (error && error.message ? error.message : String(error)));
 }
 \`], { type: 'application/javascript' }));
 self.Worker = function (url, options) {
-  if (String(url).includes(',worker')) {
+  if (options?.name === 'em-pthread' || String(url).includes(',worker')) {
     return new StockfishNativeWorker(StockfishPthreadWorkerUrl + '#' + ${JSON.stringify(encodeURIComponent(wasmUrl))} + ',worker', options);
   }
   return new StockfishNativeWorker(url, options);
@@ -40,7 +89,7 @@ self.Worker = function (url, options) {
 
   return `
 self.window = self;
-${pthreadProxy}
+${remote ? '' : pthreadProxy}
 self.addEventListener('error', function (event) {
   try {
     self.postMessage('__BOOT_ERROR__:' + (event && event.message ? event.message : 'Unknown worker bootstrap error'));
@@ -55,7 +104,7 @@ self.addEventListener('unhandledrejection', function (event) {
   event.preventDefault();
 });
 try {
-  importScripts(${JSON.stringify(scriptUrl)});
+  ${remote ? verifiedBootstrap(scriptUrl, wasmUrl, pthreadProxy) : `importScripts(${JSON.stringify(scriptUrl)});`}
 } catch (error) {
   self.postMessage('__BOOT_ERROR__:' + (error && error.message ? error.message : String(error)));
 }

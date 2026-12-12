@@ -1,3 +1,4 @@
+import { requireNetwork } from './enginePreferences'
 /**
  * "Log in with Lichess" for the opening explorer, by OAuth 2 with PKCE.
  *
@@ -96,6 +97,7 @@ export async function exchangeLichessCode(
 ): Promise<string> {
   let response: Response
   try {
+    requireNetwork()
     response = await fetcher(`${LICHESS_HOST}/api/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -134,6 +136,7 @@ export async function revokeLichessToken(
   options: { keepalive?: boolean } = {},
 ): Promise<void> {
   try {
+    requireNetwork()
     await fetcher(`${LICHESS_HOST}/api/token`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },

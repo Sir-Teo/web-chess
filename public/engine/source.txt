@@ -1,0 +1,22 @@
+Stockfish.js 19.0.2 (GPLv3)
+Copyright 2026 Chess.com, LLC and the Stockfish developers.
+License in Copying.txt alongside this file.
+
+Corresponding source, including the Emscripten wrapper and build scripts
+https://github.com/nmrugg/stockfish.js/archive/6ab3d63f7fe06d609b113f1caff2eac039542843.tar.gz
+https://github.com/nmrugg/stockfish.js/tree/v19.0.2
+Build instructions and tools
+https://github.com/nmrugg/stockfish.js/blob/v19.0.2/README.md
+https://github.com/nmrugg/stockfish.js/blob/v19.0.2/build.js
+Upstream source
+https://github.com/official-stockfish/Stockfish/tree/sf_19
+
+Embedded networks
+https://tests.stockfishchess.org/nns?network_name=nn-61e7af4bb97d
+https://tests.stockfishchess.org/nns?network_name=nn-1a298aa575a0
+Packaged JS and WASM files
+https://registry.npmjs.org/stockfish/-/stockfish-19.0.2.tgz
+
+Web Chess copies the unmodified Lite JS and WASM files from this package.
+Full profiles use the same package's unmodified Full binaries.
+Run npm ci and npm run sync:stockfish in the application checkout.

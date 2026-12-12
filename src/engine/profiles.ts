@@ -54,7 +54,7 @@ export const engineProfiles: EngineProfile[] = [
     id: 'lite-single-local',
     name: 'Lite Single (Local)',
     description: 'Fast startup, single-threaded, strongest no-header local option.',
-    workerPath: `${baseUrl}engine/stockfish-${stockfishMajor}-lite-single.js`,
+    workerPath: `${baseUrl}engine/stockfish-${stockfishMajor}-lite-single.js?v=${stockfishVersion}`,
     strength: 'lite',
     requiresIsolation: false,
     source: 'local',
@@ -63,7 +63,7 @@ export const engineProfiles: EngineProfile[] = [
     id: 'lite-multi-local',
     name: 'Lite Multi (Local)',
     description: 'Multi-thread lite profile. Requires cross-origin isolation.',
-    workerPath: `${baseUrl}engine/stockfish-${stockfishMajor}-lite.js`,
+    workerPath: `${baseUrl}engine/stockfish-${stockfishMajor}-lite.js?v=${stockfishVersion}`,
     strength: 'lite',
     requiresIsolation: true,
     source: 'local',
@@ -200,7 +200,7 @@ export function profileById(id: Exclude<EngineProfileId, 'auto'>): EngineProfile
 export function resolveProfile(selected: EngineProfileId, capabilities: EngineCapabilities): EngineProfile {
   const profile = selected === 'auto' ? pickAutoProfile(capabilities) : profileById(selected)
   if (profile.requiresIsolation && !canRunThreads(capabilities)) {
-    return profileById('lite-single-local')
+    return profileById(profile.strength === 'full' ? 'full-single-cdn' : 'lite-single-local')
   }
   return profile
 }

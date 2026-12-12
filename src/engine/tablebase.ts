@@ -1,3 +1,4 @@
+import { Chess } from 'chess.js'
 import { withBoundedMapEntry } from '../hooks/cacheLimit'
 import { fetchLichessResource, lichessRateLimitMessage, readLichessJson } from './lichessQueue'
 import { createStorageCache } from './storageCache'
@@ -136,6 +137,18 @@ export function tablebaseMoveCategoryForPlayer(category: TablebaseCategory): Tab
     case 'draw':
     case 'unknown':
       return category
+  }
+}
+
+// Move categories describe the position after the move, from the opponent's side.
+export function exactTablebaseMove(result: TablebaseResult | null): string | null {
+  const first = result?.moves[0]
+  if (!result || !first || !['win', 'draw', 'loss', 'cursed-win', 'blessed-loss'].includes(result.category)
+    || tablebaseMoveCategoryForPlayer(first.category) !== result.category) return null
+  try {
+    return new Chess(result.fen).moves({ verbose: true }).some(move => move.lan === first.uci) ? first.uci : null
+  } catch {
+    return null
   }
 }
 

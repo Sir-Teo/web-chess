@@ -1,3 +1,4 @@
+import { EnginePreferences } from './EngineDownloads'
 import type { Dispatch, SetStateAction } from 'react'
 import {
   CLOCK_INCREMENT_BOUNDS,
@@ -162,6 +163,7 @@ export function SettingsControls({
           Engine: <strong>{activeProfile.name}</strong>
         </p>
       )}
+      <EnginePreferences />
       <details className="settings-shortcuts pointer-fine-only">
         <summary>Keyboard shortcuts <kbd>?</kbd></summary>
         <dl className="shortcut-list">
@@ -416,7 +418,7 @@ export function SettingsControls({
               <input
                 type="range"
                 min={1}
-                max={5}
+                max={16}
                 step={1}
                 value={multiPv}
                 aria-label="MultiPV analysis lines"
@@ -497,6 +499,7 @@ export function SettingsControls({
                     min={1}
                     max={LIMIT_NODES_BOUNDS.max}
                     step={1000}
+                    disabled={analyzeMode === 'infinite'}
                     value={limitNodes}
                     onChange={e => setLimitNodes(parseIntegerInputValue(e.target.value))}
                     onBlur={() => setLimitNodes(value => normalizeOptionalIntegerInput(value, LIMIT_NODES_BOUNDS))}
@@ -527,22 +530,24 @@ export function SettingsControls({
                 <label className="switch-control">
                   <input
                     type="checkbox"
+                    disabled={analyzeMode === 'infinite'}
                     checked={useClockLimits}
                     onChange={e => setUseClockLimits(e.target.checked)}
                   />
                   <span>Use clock-style limits</span>
                 </label>
-                {useClockLimits && (
+                {analyzeMode === 'infinite' && <p className="panel-copy small">Infinite searches ignore nodes and clocks. Use Stop to finish.</p>}
+                {useClockLimits && analyzeMode !== 'infinite' && (
                   <>
                     <label className="engine-option-row">
                       <span>White time (ms)</span>
-                      <input type="number" min={0} max={CLOCK_TIME_BOUNDS.max} step={100} value={whiteTimeMs}
+                      <input type="number" min={CLOCK_TIME_BOUNDS.min} max={CLOCK_TIME_BOUNDS.max} step={1} value={whiteTimeMs}
                         onChange={e => setWhiteTimeMs(parseIntegerInputValue(e.target.value))}
                         onBlur={() => setWhiteTimeMs(value => normalizeRequiredIntegerInput(value, CLOCK_TIME_BOUNDS))} />
                     </label>
                     <label className="engine-option-row">
                       <span>Black time (ms)</span>
-                      <input type="number" min={0} max={CLOCK_TIME_BOUNDS.max} step={100} value={blackTimeMs}
+                      <input type="number" min={CLOCK_TIME_BOUNDS.min} max={CLOCK_TIME_BOUNDS.max} step={1} value={blackTimeMs}
                         onChange={e => setBlackTimeMs(parseIntegerInputValue(e.target.value))}
                         onBlur={() => setBlackTimeMs(value => normalizeRequiredIntegerInput(value, CLOCK_TIME_BOUNDS))} />
                     </label>

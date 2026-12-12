@@ -44,7 +44,7 @@ export function createEngineProcess(profile: EngineProfile): EngineProcess {
       const line = raw.trim()
       if (!line) continue
       lines.push(line)
-      if (line.startsWith('__BOOT_ERROR__:')) {
+      if (line.startsWith('__BOOT_ERROR__:') || line.startsWith('info string CRITICAL ERROR')) {
         failure = new Error(line.replace('__BOOT_ERROR__:', '').trim() || 'Engine bootstrap failed.')
         failWaiters(failure)
         continue

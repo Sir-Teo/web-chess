@@ -1,3 +1,4 @@
+import { localOnly } from '../engine/enginePreferences'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import {
   LICHESS_OAUTH_CHANNEL, LichessLoginError, exchangeLichessCode, lichessAuthorizeUrl, lichessRedirectUri,
@@ -31,6 +32,10 @@ export function useLichessLogin({ onToken, announce }: {
   const pendingRef = useRef<{ verifier: string; state: string; redirectUri: string } | null>(null)
 
   const start = useCallback(() => {
+    if (localOnly()) {
+      setLogin({ status: 'idle', error: 'Local-only mode is on. Allow online services in Settings to log in.' })
+      return
+    }
     // Opened inside the click, or the browser treats it as an unasked popup;
     // the address follows once the challenge is hashed.
     const popup = window.open('', 'webchess-lichess-login', 'popup,width=520,height=720')

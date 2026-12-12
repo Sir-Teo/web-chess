@@ -1,0 +1,40 @@
+name: Stockfish parity
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'
+  pull_request:
+    paths:
+      - 'src/engine/**'
+      - 'src/hooks/useStockfishEngine.ts'
+      - 'public/engine/**'
+      - 'scripts/test-native.js'
+      - 'tests/engine/perft19.json'
+      - 'package-lock.json'
+      - '.github/workflows/stockfish.yml'
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit
+      - name: Verify official Stockfish 19 and compare with both WASM builds
+        run: |
+          asset=stockfish-linux-x86-64-universal
+          curl --fail --location --retry 3 "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/$asset.tar.gz" -o "$RUNNER_TEMP/native.tar.gz"
+          echo "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f  $RUNNER_TEMP/native.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/native.tar.gz" -C "$RUNNER_TEMP" "stockfish/$asset"
+          STOCKFISH_NATIVE="$RUNNER_TEMP/stockfish/$asset" npm run test:native
+      - name: Test the Full download and offline browser flow
+        if: github.event_name != 'pull_request'
+        run: |
+          npx playwright install --with-deps chromium
+          npm run build
+          npm run test:full-offline

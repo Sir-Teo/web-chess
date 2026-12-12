@@ -6,6 +6,9 @@ import { MIN_WEIGHT, aggregateAccuracy, volatilityWeights } from './accuracyAggr
 import { sameEvaluationEngine, type EvaluationEngine } from './evaluationSource'
 
 export type EvalSnapshot = {
+  /** EvalFile reported by this worker at startup. Legacy and imported scores may lack it. */
+  network?: string
+  requestedDepth?: number
   cp: number
   engine?: EvaluationEngine
   mate?: number

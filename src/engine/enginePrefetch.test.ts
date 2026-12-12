@@ -50,8 +50,8 @@ describe('engine prefetch', () => {
   it('names the loader and the WebAssembly of a local profile, and nothing from a CDN', () => {
     const urls = engineFileUrls(profileById('lite-single-local'))
     expect(urls).toHaveLength(2)
-    expect(urls[0]).toMatch(/\/engine\/stockfish-\d+-lite-single\.js$/)
-    expect(urls[1]).toMatch(/\/engine\/stockfish-\d+-lite-single\.wasm$/)
+    expect(urls[0]).toMatch(/\/engine\/stockfish-\d+-lite-single\.js\?v=[\d.]+$/)
+    expect(urls[1]).toMatch(/\/engine\/stockfish-\d+-lite-single\.wasm\?v=[\d.]+$/)
     expect(engineFileUrls(profileById('full-single-cdn'))).toEqual([])
   })
 

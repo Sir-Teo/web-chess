@@ -113,9 +113,9 @@ export function buildGoCommand(
 
   if (limits.infinite) {
     parts.push('infinite')
-  } else if (toPositiveInt(limits.mate)) {
-    parts.push('mate', String(toPositiveInt(limits.mate)))
   } else {
+    const mate = toPositiveInt(limits.mate)
+    if (mate) parts.push('mate', String(mate))
     const depth = toPositiveInt(limits.depth)
     const movetime = toPositiveInt(limits.movetime)
     const nodes = toPositiveInt(limits.nodes)

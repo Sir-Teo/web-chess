@@ -227,7 +227,7 @@ describe('AI exact tablebase move selection', () => {
         })).toBe('e2f3')
     })
 
-    it('preserves tablebase ordering instead of re-ranking locally', () => {
+    it('declines an inconsistent first move instead of re-ranking locally', () => {
         expect(pickExactTablebaseMove({
             fen: '8/8/8/8/8/8/4K3/7k w - - 0 1',
             category: 'win',
@@ -239,7 +239,7 @@ describe('AI exact tablebase move selection', () => {
                 { uci: 'e2e3', san: 'Ke3', category: 'draw', dtz: 0 },
                 { uci: 'e2f3', san: 'Kf3', category: 'loss', dtz: -2 },
             ],
-        })).toBe('e2e3')
+        })).toBeNull()
     })
 
     it('returns null when no exact moves are available', () => {

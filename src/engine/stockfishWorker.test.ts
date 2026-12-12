@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createEngineProcess } from './engineProcess'
 import { createStockfishWorker, engineWorkerBootstrapSource } from './stockfishWorker'
 import { deriveWasmPath, engineProfiles, profileById, type EngineProfile } from './profiles'
 
@@ -46,6 +47,16 @@ afterEach(() => {
 })
 
 describe('Stockfish worker bootstrap', () => {
+  it('rejects an outstanding search immediately on Stockfish critical errors', async () => {
+    const profile = profileById('lite-single-local')
+    bootWithStubs(profile)
+    const engine = createEngineProcess(profile)
+    const best = engine.await(line => line.startsWith('bestmove'), 10000, 'bestmove')
+    engine.worker.onmessage?.(new MessageEvent('message', { data: 'info string CRITICAL ERROR: invalid position' }))
+    await expect(best).rejects.toThrow('invalid position')
+    engine.terminate()
+  })
+
   it('boots every profile through the bootstrap, never as a bare worker', () => {
     for (const profile of engineProfiles) {
       const { url, source } = bootWithStubs(profile)
@@ -64,7 +75,9 @@ describe('Stockfish worker bootstrap', () => {
    */
   it('proxies self.Worker for the builds that spawn pthreads', () => {
     for (const profile of engineProfiles.filter(item => item.requiresIsolation)) {
-      expect(bootWithStubs(profile).source).toContain('self.Worker = function')
+      const { source } = bootWithStubs(profile)
+      expect(source).toContain('self.Worker = function')
+      expect(source).toContain("options?.name === 'em-pthread'")
     }
   })
 

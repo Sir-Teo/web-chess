@@ -87,6 +87,10 @@ async function checkNativeConsoleLimits(page) {
   const submit = async text => { await command.fill(text); await command.press('Enter') }
   const ready = () => page.waitForFunction(() => document.querySelector('.bottom .status')?.textContent === 'ready')
   for (const [text, reason] of [
+    ['go btime 100', 'both'],
+    ['position startpos moves e2e4 e7e6 e4e6', 'Illegal move'],
+    ['position fen 4k3/8/8/8/8/P7/PPPPPPPP/4K3 w - - 0 1', 'eight pawns'],
+    ['setoption name EvalFile value alternate.nnue', 'EvalFile is embedded'],
     ['go DEPTH 1', 'lowercase UCI keywords'], ['go depth 0x10', 'whole decimal integer'],
     ['go nodes 0b10', 'whole decimal integer'], ['go depth nope movetime 20', 'whole decimal integer'],
     ['go depth 1 depth 0', 'Enable expert mode'],

@@ -17,6 +17,7 @@ export type DiagnosticsInput = {
   capabilities: EngineCapabilities
   serviceWorker: 'controlling' | 'registered, not controlling' | 'not registered' | 'unsupported'
   engine: {
+    options?: string[]
     chosenProfile: string
     loadedProfile: string
     status: string
@@ -63,6 +64,7 @@ export function formatDiagnostics(input: DiagnosticsInput): string {
     `Engine profile: chosen ${engine.chosenProfile} · loaded ${engine.loadedProfile} · status ${engine.status}`,
     `Engine: ${engine.name}${engine.message ? ` · ${engine.message}` : ''}`,
     `Threads: ${engine.threads ?? 'not set'} · Hash: ${engine.hashMb} MB · Review engines: up to ${engine.reviewEngines}`,
+    ...(engine.options?.length ? ['Engine settings · ' + engine.options.join(' · ')] : []),
     storageLine(input.storage),
     `View: ${input.view === 'beginner' ? 'Coach' : 'Pro'}`,
   ].join('\n')

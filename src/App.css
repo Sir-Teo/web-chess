@@ -7803,3 +7803,42 @@ button.hint-btn {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.variant-board fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.variant-board textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin-block: 0.75rem;
+}
+
+.variant-board .inline-actions {
+  flex-wrap: wrap;
+  margin-block: 0.5rem;
+}
+
+.variant-board form .inline-actions button {
+  flex-basis: 7rem;
+}
+
+.variant-board textarea {
+  padding: 0.46rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  resize: vertical;
+}
+
+.engine-lab-card summary {
+  cursor: pointer;
+  padding-block: 0.4rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

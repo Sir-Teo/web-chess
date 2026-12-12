@@ -6,6 +6,9 @@ loaded.
 
 Live at <https://teozeng.dev/web-chess/>.
 
+See the [Stockfish guide](docs/stockfish.md) for offline Full engines, local-only mode,
+Maximum clock settings, grade verification, Chess960 and device benchmarks.
+
 ## Features
 
 **Play**
@@ -96,8 +99,8 @@ With a dev server on port 4324 (`npm run dev -- --host 127.0.0.1 --port 4324`):
 
 ## How it works
 
-React 19, TypeScript and Vite; `chess.js` for rules; Stockfish 19 lite (about
-1.8 MB) in Web Workers. GitHub Pages cannot send the COOP/COEP headers that
+React 19, TypeScript and Vite; `chess.js` for rules; Stockfish.js 19.0.2 in Web Workers.
+Lite is bundled and Full is an optional download. GitHub Pages cannot send the COOP/COEP headers that
 threads need, so `public/sw.js` adds them and the page reloads once to become
 isolated. The site must be served over `https://` for that, for offline mode,
 and for Lichess login. See [docs/architecture.md](docs/architecture.md).
@@ -123,5 +126,5 @@ browser suite in four shards plus the real engine in Chromium and WebKit.
 
 ## License
 
-MIT; see [LICENSE](LICENSE). The bundled Stockfish builds are GPL-3.0; see
-`public/engine/Copying.txt`.
+The application uses the [MIT license](LICENSE). Stockfish uses [GPLv3](public/engine/Copying.txt).
+See [engine sources](public/engine/source.txt) and the [Chess960 library license](public/engine/chess960-license.txt).

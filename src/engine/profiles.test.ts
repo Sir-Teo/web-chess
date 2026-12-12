@@ -125,7 +125,7 @@ describe('choosing an engine for the machine', () => {
     const safari = { ...capable, appleWebKit: true }
     expect(canRunThreads(safari)).toBe(false)
     expect(resolveProfile('lite-multi-local', safari).id).toBe('lite-single-local')
-    expect(resolveProfile('full-multi-cdn', safari).id).toBe('lite-single-local')
+    expect(resolveProfile('full-multi-cdn', safari).id).toBe('full-single-cdn')
     expect(recommendedThreadCount(profileById('lite-multi-local'), safari)).toBe(1)
   })
 

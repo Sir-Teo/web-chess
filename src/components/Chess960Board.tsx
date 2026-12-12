@@ -1,0 +1,133 @@
+import { useEffect, useRef, useState } from 'react'
+import { Chessboard } from 'react-chessboard'
+import { chess960Start, command960, move960, position960 } from '../engine/chess960'
+import { createEngineProcess, type EngineProcess } from '../engine/engineProcess'
+import { profileById } from '../engine/profiles'
+
+export default function Chess960Board() {
+  const [index, setIndex] = useState('518')
+  const [game, setGame] = useState(() => position960(chess960Start(518)))
+  const [square, setSquare] = useState('')
+  const [typed, setTyped] = useState('')
+  const [text, setText] = useState('')
+  const [notice, setNotice] = useState('')
+  const [promotion, setPromotion] = useState('q')
+  const [busy, setBusy] = useState(false)
+  const running = useRef<EngineProcess | null>(null)
+  const [flipped, setFlipped] = useState(false)
+  const end = game.isGameOver()
+  const side = game.turn() === 'w' ? 'White' : 'Black'
+  const moves = game.moves({ verbose: true })
+  useEffect(() => () => { running.current?.terminate(); running.current = null }, [])
+
+  function replace(input: string) {
+    try {
+      setGame(position960(input))
+      setSquare('')
+      setNotice('')
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Invalid position.') }
+  }
+  function play(input: string) {
+    const move = moves.find(m => move960(m) === input || m.san === input)
+    if (!move) { setNotice('Choose a legal move. To castle, move the king onto the rook.'); return }
+    const next = position960(game.pgn())
+    next.move(move.san)
+    next.setHeader('Result', next.isCheckmate() ? (next.turn() === 'w' ? '0-1' : '1-0') : next.isDraw() ? '1/2-1/2' : '*')
+    setGame(next)
+    setNotice('')
+    setSquare('')
+    setTyped('')
+  }
+  function drop(from: string, to: string) {
+    const pair = from + to
+    play(moves.some(move => move960(move) === pair + promotion) ? pair + promotion : pair)
+  }
+  async function ask(playMove: boolean) {
+    setBusy(true)
+    setNotice('')
+    try {
+      const engine = createEngineProcess(profileById('lite-single-local'))
+      running.current = engine
+      engine.send('uci')
+      await engine.await(line => line === 'uciok', 30000, 'Stockfish')
+      engine.send('setoption name UCI_Chess960 value true')
+      engine.send('isready')
+      await engine.await(line => line === 'readyok', 5000, 'ready')
+      engine.send(command960(game))
+      engine.send('go movetime 800')
+      await engine.await(line => line.startsWith('bestmove '), 6000, 'reply')
+      if (running.current !== engine) return
+      const uci = engine.lines.find(line => line.startsWith('bestmove '))?.split(' ')[1]
+      const candidate = moves.find(move => move960(move) === uci)
+      if (!candidate) throw new Error('No legal reply received.')
+      if (playMove) play(move960(candidate))
+      else setNotice(`Stockfish suggests ${candidate.san} (${uci}).`)
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Engine unavailable.')
+    } finally {
+      running.current?.terminate()
+      running.current = null
+      setBusy(false)
+    }
+  }
+  return <div className="variant-board">
+    <p className="panel-copy small">Play both sides or ask Stockfish Lite to move. Castle by moving the king onto its rook. Export PGN before leaving Engine Lab.</p>
+    <fieldset disabled={busy}>
+      <label className="engine-option-row">Start number
+        <input type="number" min={0} max={959} value={index} onChange={e => setIndex(e.target.value)} />
+      </label>
+      <div className="inline-actions">
+        <button type="button" onClick={() => {
+          try { replace(chess960Start(index === '' ? NaN : Number(index))) } catch { setNotice('Choose a number from 0 to 959.') }
+        }}>Start position</button>
+        <button type="button" onClick={() => {
+          const n = Math.floor(Math.random() * 960)
+          setIndex(String(n))
+          replace(chess960Start(n))
+        }}>Random start</button>
+        <button type="button" onClick={() => setFlipped(!flipped)}>Flip</button>
+      </div>
+      <p role="status">{game.isCheckmate() ? `${side} is checkmated` : end ? 'Draw' : `${side} to move${game.inCheck() ? ' · Check' : ''}`} {busy ? ' · Thinking…' : notice}</p>
+      <Chessboard options={{
+        id: 'chess960', position: game.fen(), boardOrientation: flipped ? 'black' : 'white',
+        allowDragging: !busy && !end, allowDrawingArrows: false, showAnimations: false,
+        squareStyles: square ? { [square]: { backgroundColor: '#d8c646' } } : {},
+        onPieceDrop: ({ sourceSquare, targetSquare }) => {
+          if (!busy && !end && targetSquare) drop(sourceSquare, targetSquare)
+          return false
+        },
+        onSquareClick: ({ square: to }) => {
+          if (busy || end) return
+          if (square && moves.some(move => move960(move).startsWith(square + to))) drop(square, to)
+          else setSquare(square === to ? '' : to)
+        },
+      }} />
+      <p className="panel-copy small">{game.history().join(' ')}</p>
+      <form onSubmit={e => { e.preventDefault(); if (!busy && !end) play(typed.trim()) }}>
+        <label className="engine-option-row">Chess960 move<input value={typed} placeholder="e4 or O-O" onChange={e => setTyped(e.target.value)} /></label>
+        <label className="engine-option-row">Promote to<select value={promotion} onChange={e => setPromotion(e.target.value)}>
+          {['Queen', 'Rook', 'Bishop', 'Knight'].map((name,i) => <option key={name} value={'qrbn'[i]}>{name}</option>)}
+        </select></label>
+        <div className="inline-actions">
+          <button type="submit" disabled={end}>Play move</button>
+          <button type="button" disabled={!game.history().length} onClick={() => {
+            const next = position960(game.pgn())
+            next.undo()
+            next.setHeader('Result', '*')
+            setGame(next)
+            setSquare('')
+            setNotice('')
+          }}>Undo</button>
+          <button type="button" disabled={end} onClick={() => void ask(false)}>Hint</button>
+          <button type="button" disabled={end} onClick={() => void ask(true)}>Stockfish move</button>
+        </div>
+      </form>
+      <textarea aria-label="Chess960 FEN or PGN" rows={4} value={text} onChange={e => setText(e.target.value)} />
+      <div className="inline-actions">
+        <button type="button" onClick={() => replace(text)}>Load FEN or PGN</button>
+        <button type="button" onClick={() => setText(game.pgn())}>Export PGN</button>
+        <button type="button" onClick={() => setText(game.fen())}>Export FEN</button>
+      </div>
+    </fieldset>
+  </div>
+}

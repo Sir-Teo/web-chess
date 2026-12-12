@@ -13,7 +13,7 @@ import { createStockfishWorker } from '../engine/stockfishWorker'
 import { engineStartupTimeoutMs } from '../engine/engineStartup'
 import { buildAnalyzeCommand, buildNewGameCommands, changedSetOptions, engineOptionValueToString, normalizeUciMoves, optionKey, parseBestMoveLine, parseSetOptionCommand, type AnalyzeMode, type AnalyzePurpose, type AnalyzeRequest, type UciGoLimits } from '../engine/uci'
 import { RESUMED_AFTER_CRASH, engineFailureDecision } from '../engine/engineCrash'
-import { ENGINE_CONSOLE_LINE_LIMIT, isEngineLabPerftDiagnostic, isUnboundedEngineLabSearch } from '../engine/labCommands'
+import { ENGINE_CONSOLE_LINE_LIMIT, isEngineLabPerftDiagnostic, isUnboundedEngineLabSearch } from '../engine/labProtocol'
 import { withBoundedMapEntry } from './cacheLimit'
 import { evaluationEngine, type EvaluationEngine } from '../engine/evaluationSource'
 
@@ -901,6 +901,10 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
       currentAnalysisLimitsRef.current = request.limits
       setActiveGoCommand(built.go)
 
+      // A Chess960 Lab command must not change the encoding of a standard game.
+      if (appliedOptionsRef.current.get(optionKey('UCI_Chess960'))?.toLowerCase() === 'true') {
+        setOption('UCI_Chess960', false)
+      }
       for (const option of changedSetOptions(built.setOptions, appliedOptionsRef.current)) {
         setOption(option.name, option.value)
       }
@@ -1122,11 +1126,11 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
         if (pendingRequest?.purpose === 'manual' || pendingRequest?.purpose === 'auto') {
           wakeAnalyzeRef.current = pendingRequest
         }
-        const fallback = resolveProfile('lite-single-local', capabilities)
+        const fallback = resolveProfile(profile.id === 'full-multi-cdn' ? 'full-single-cdn' : 'lite-single-local', capabilities)
         const message = `${reason} Falling back to ${fallback.name}.`
         setFallbackOverride({
           selected: selectedProfile,
-          profile: 'lite-single-local',
+          profile: fallback.id,
           reason: message,
         })
         setActiveProfile(fallback)
@@ -1276,6 +1280,28 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
       for (const line of lines) {
         const rawWork = rawWorkRef.current
         dispatchQueuedLine(line)
+
+        if (line.startsWith('info string CRITICAL ERROR')) {
+          const detail = line.split('Reason: ').at(-1) ?? line
+          const message = `Stockfish rejected the command. ${detail}`
+          // Stockfish exits immediately. Never replay a rejected command.
+          pendingAnalyzeRef.current = null
+          currentAnalysisRequestRef.current = null
+          visibilityResumeRequestRef.current = null
+          rejectQueuedCommands(message)
+          worker?.terminate()
+          workerRef.current = null
+          clearTimeout(startupTimer)
+          isReadyRef.current = false
+          isSearchingRef.current = false
+          preserveReadingsOnBootRef.current = true
+          crashNoticeRef.current = message
+          setActiveGoCommand('')
+          setProfileMessage(message)
+          setStatus('loading')
+          setRetryCount(value => value + 1)
+          return
+        }
 
         if (line.startsWith('__BOOT_ERROR__:')) {
           const message = line.replace('__BOOT_ERROR__:', '').trim()

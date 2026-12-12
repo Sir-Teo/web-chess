@@ -1,4 +1,5 @@
 import fs from 'fs'
+import { createHash } from 'node:crypto'
 import path from 'path'
 import { fileURLToPath } from 'url'
 
@@ -44,12 +45,27 @@ for (const file of files) {
 copyFile(path.join(stockfishRoot, 'Copying.txt'), path.join(publicEngine, 'Copying.txt'))
 
 // The lite builds name their embedded NNUE network in their header comment.
-// Recorded so a review can say which network graded it; the full builds load
-// theirs at run time and do not say, so nothing is claimed for them.
+// Recorded so a review can say which network graded it; verify each WASM
+// file contains its expected network name before writing the manifest.
 const liteHeader = fs.readFileSync(path.join(stockfishBin, `stockfish-${major}-lite-single.js`), 'utf8').slice(0, 4096)
 const liteNet = /network_name=(nn-[0-9a-f]+)/.exec(liteHeader)?.[1]
 
+const fullFiles = ['-single.js', '-single.wasm', '.js', '.wasm'].map(ext => `stockfish-${major}${ext}`)
+const assets = Object.fromEntries([...files, ...fullFiles].map(file => {
+  const bytes = fs.readFileSync(path.join(stockfishBin, file))
+  return [file, { size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }]
+}))
+function network(file) {
+  const names = fs.readFileSync(path.join(stockfishBin, file)).toString('latin1').match(/nn-[a-f0-9]{12}\.nnue/g)
+  if (!names?.length || new Set(names).size !== 1) throw new Error(`Check embedded NNUE in ${file}`)
+  return names[0].split('.')[0]
+}
+const fullNet = network(fullFiles[1])
+if (network(fullFiles[3]) !== fullNet || !liteNet || network(files[1]) !== liteNet || network(files[3]) !== liteNet) {
+  throw new Error('Single and threaded networks must agree.')
+}
+
 // Track the build actually copied into public/, even if node_modules changes later.
 fs.writeFileSync(path.join(repoRoot, 'src', 'engine', 'localStockfishBuild.json'),
-  `${JSON.stringify(liteNet ? { version: packageJson.version, liteNet } : { version: packageJson.version }, null, 2)}\n`)
+  `${JSON.stringify({ version: packageJson.version, liteNet, fullNet, assets }, null, 2)}\n`)
 console.log(`Synced Stockfish ${packageJson.version} assets to public/engine.`)

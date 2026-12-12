@@ -122,6 +122,8 @@ function readingFrom(value: unknown, settings: ReviewSettings): EvalSnapshot | n
       reading[key] = value[key]
     }
   }
+  if (typeof value.network === 'string' && /^nn-[0-9a-f]{12}$/.test(value.network)) reading.network = value.network
+  if (integer(value.requestedDepth, 1, 255)) reading.requestedDepth = value.requestedDepth
   if (value.reviewRegime !== undefined) {
     if (!integer(value.reviewRegime, 1, 1000)) return null
     reading.reviewRegime = value.reviewRegime

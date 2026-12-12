@@ -1,3 +1,4 @@
+import { requireNetwork } from './enginePreferences'
 /**
  * Fetching a player's own games from Lichess or chess.com.
  *
@@ -72,7 +73,7 @@ export function archiveTimedOutMessage(source: ArchiveSource): string {
 
 const defaultRequesters: Record<ArchiveSource, ArchiveRequester> = {
   lichess: (url, init) => fetchLichessResource(url, init, 'Lichess'),
-  chesscom: (url, init) => fetch(url, init),
+  chesscom: (url, init) => { requireNetwork(); return fetch(url, init) },
 }
 
 /** The sibling of `lichessUnreachableMessage`, for the host that has none. */

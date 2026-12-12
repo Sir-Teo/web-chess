@@ -434,7 +434,10 @@ const SCENARIO = ${JSON.stringify(scenario)};
         this.send('option name UCI_ShowWDL type check default false');
         if (SCENARIO === 'console-search' && window.__testSpinOptions) this.send('option name Move Overhead type spin default 10 min 0 max 5000');
         if (SCENARIO === 'console-search' && window.__testConfigurationOptions) this.send('option name Clear Hash type button');
-        if (SCENARIO === 'console-search' && window.__testTextOptions) this.send('option name EvalFile type string default default.nnue');
+        if (SCENARIO === 'console-search' && window.__testTextOptions) {
+          this.send('option name EvalFile type string default default.nnue');
+          this.send('option name TestFile type string default default.txt');
+        }
         this.send('uciok');
         return;
       }
@@ -18171,7 +18174,8 @@ async function checkEngineOptionEntry(browser) {
       const command = page.getByRole('textbox', { name: 'UCI command', exact: true })
       await command.fill('go depth 4')
       const hash = page.getByRole('spinbutton', { name: 'Hash', exact: true })
-      const file = page.getByRole('textbox', { name: 'EvalFile', exact: true })
+      assert(await page.getByRole('textbox', { name: 'EvalFile', exact: true }).isDisabled(), 'the embedded NNUE network was editable')
+      const file = page.getByRole('textbox', { name: 'TestFile', exact: true })
       const count = text => page.evaluate(text => window.__uciCommands.filter(item => item === text).length, text)
       const hold = () => page.evaluate(() => { window.__holdConsoleReady = true; window.__releaseConsoleReady = null })
       const release = async () => {
@@ -18202,7 +18206,7 @@ async function checkEngineOptionEntry(browser) {
       await apply(page.getByRole('spinbutton', { name: 'Move Overhead', exact: true }), '12.6', 'setoption name Move Overhead value 13', '13')
 
       await file.fill('my network.nnue')
-      const textCommand = 'setoption name EvalFile value my network.nnue'
+      const textCommand = 'setoption name TestFile value my network.nnue'
       const beforeComposition = await count(textCommand)
       for (const options of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }]) {
         await file.evaluate((el, options) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...options })), options)

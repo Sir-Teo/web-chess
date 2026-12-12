@@ -16,14 +16,17 @@
     "sync:stockfish": "node scripts/sync-stockfish-assets.js",
     "test:ui:install": "playwright install chromium",
     "test:ui:browser": "node scripts/test-ui-browser.cjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:native": "node scripts/test-native.js",
+    "test:full-offline": "node scripts/test-full-offline.js"
   },
   "dependencies": {
+    "@weshell/chess.js": "1.0.0",
     "chess.js": "^1.4.0",
     "react": "~19.2.9",
     "react-chessboard": "^5.12.4",
     "react-dom": "~19.2.9",
-    "stockfish": "^19.0.1",
+    "stockfish": "19.0.2",
     "ts-fsrs": "~5.4.2"
   },
   "devDependencies": {

@@ -158,10 +158,28 @@ export function fenCounterInputError(fenText: string): string | null {
   const fields = fenText.trim().split(/\s+/)
   for (const [name, value] of [['halfmove clock', fields[4]], ['fullmove number', fields[5]]]) {
     if (value === undefined) continue
-    if (parseFenCounterValue(value) !== null) continue
+    const counter = parseFenCounterValue(value)
+    const max = name === 'halfmove clock' ? 32767 : 100000
+    if (counter !== null) {
+      if (counter > max) return `Invalid FEN: ${name} is too large for Stockfish (maximum ${max}).`
+      continue
+    }
     return /^\d+$/.test(value)
       ? `Invalid FEN: ${name} is too large to read accurately.`
       : `Invalid FEN: ${name} must be a whole decimal number.`
+  }
+  return null
+}
+
+// Mirror Stockfish's Position::set checks before starting a worker search.
+export function stockfishMaterialError(board: string): string | null {
+  for (const side of ['White', 'Black']) {
+    const count = (piece: string) => board.split(side === 'White' ? piece : piece.toLowerCase()).length - 1
+    const pawns = count('P')
+    if (pawns > 8) return `Invalid FEN: ${side} has more than eight pawns.`
+    const promotions = ['R', 'N', 'B', 'Q'].reduce((sum, type) =>
+      sum + Math.max(0, count(type) - (type === 'Q' ? 1 : 2)), 0)
+    if (pawns + promotions > 8) return `Invalid FEN: ${side} has too few missing pawns for those promoted pieces.`
   }
   return null
 }
@@ -223,6 +241,8 @@ export function validateFenForAnalysis(fenText: string, { allowAbbreviated = fal
   if (counterError) return { ok: false, error: counterError }
 
   try {
+    const material = stockfishMaterialError(fields[0])
+    if (material) return { ok: false, error: material }
     const position = new Chess(input)
     // An invalid EP probe can invent/replace a pawn while undoing a capture.
     // Check its raw pieces before fen() or any legal-move generation.

@@ -22,6 +22,7 @@
  * is reported, but does not fail the check: it is a setting ("Enforce HTTPS")
  * rather than a broken deploy.
  */
+import { createHash } from 'node:crypto'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -39,9 +40,11 @@ export type LiveSiteReport = {
 
 type Fetcher = (url: string, init?: RequestInit) => Promise<Response>
 
-const STOCKFISH_MAJOR = (JSON.parse(readFileSync(new URL('../src/engine/localStockfishBuild.json', import.meta.url), 'utf8')) as {
+const STOCKFISH_BUILD = JSON.parse(readFileSync(new URL('../src/engine/localStockfishBuild.json', import.meta.url), 'utf8')) as {
   version: string
-}).version.split('.')[0]
+  assets: Record<string, { size: number; sha256: string }>
+}
+const STOCKFISH_MAJOR = STOCKFISH_BUILD.version.split('.')[0]
 
 /** Files outside assets/ the app cannot work without, and the type each must be served as. */
 export const REQUIRED_FILES: ReadonlyArray<readonly [path: string, type: RegExp]> = [
@@ -65,7 +68,7 @@ const describeError = (error: unknown) => (error instanceof Error ? error.messag
 
 export async function checkLiveSite(
   address: string,
-  { build, fetcher = fetch, nonce = Date.now().toString(36) }: { build?: string; fetcher?: Fetcher; nonce?: string } = {},
+  { build, fetcher = fetch, nonce = Date.now().toString(36), verifyEngines = false }: { build?: string; fetcher?: Fetcher; nonce?: string; verifyEngines?: boolean } = {},
 ): Promise<LiveSiteReport> {
   const problems: string[] = []
   const warnings: string[] = []
@@ -148,6 +151,21 @@ export async function checkLiveSite(
   // A HEAD is enough to see the status and type, without the 1.8 MB engine.
   const responses = await Promise.all(checks.map(([path]) => request(path, { method: 'HEAD' })))
   checks.forEach(([path, type], index) => expectOk(path, responses[index], type))
+  if (verifyEngines) {
+    for (const [name, asset] of Object.entries(STOCKFISH_BUILD.assets)) {
+      if (!name.includes('-lite')) continue
+      const response = await request('engine/' + name + '?v=' + STOCKFISH_BUILD.version)
+      if (!response) continue
+      try {
+        const body = Buffer.from(await response.arrayBuffer())
+        if (body.length !== asset.size || createHash('sha256').update(body).digest('hex') !== asset.sha256) {
+          problems.push('Unexpected size or SHA-256 for ' + name)
+        }
+      } catch (error) {
+        problems.push(name + ' could not be read: ' + describeError(error))
+      }
+    }
+  }
   return report()
 }
 
@@ -173,7 +191,7 @@ async function main() {
 
   let result: LiveSiteReport | null = null
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    result = await checkLiveSite(address, { build: values.build })
+    result = await checkLiveSite(address, { build: values.build, verifyEngines: true })
     if (!result.problems.length || attempt === attempts) break
     console.log(`Attempt ${attempt} of ${attempts}: ${result.problems.length} problem(s), trying again in ${interval}s.`)
     await new Promise(resolve => setTimeout(resolve, interval * 1000))

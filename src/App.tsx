@@ -1,3 +1,5 @@
+import { useEnginePreferences } from './engine/enginePreferences'
+import { exactTablebaseMove } from './engine/tablebase'
 import { Chess, DEFAULT_POSITION, type Move, type Square } from 'chess.js'
 import { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { flushSync } from 'react-dom'
@@ -5,7 +7,6 @@ import type { PieceDropHandlerArgs } from 'react-chessboard'
 import { BoardCanvas } from './components/BoardCanvas'
 import { PinnedReviewBoard } from './components/PinnedReviewBoard'
 import type { PlayOutRequest } from './engine/playOut'
-import { formatDiagnostics, serviceWorkerState, storageState } from './engine/diagnostics'
 import { coachNotes as readCoachNotes, countCoachNotes, type CoachNote } from './engine/coachNotes'
 import { useLichessLogin } from './hooks/useLichessLogin'
 import { EngineDetails } from './components/EngineDetails'
@@ -92,7 +93,6 @@ import {
   readAutoSavedGame,
   writeAutoSavedGame,
 } from './engine/autoSave'
-import { AutoSaveRecoveryDialog } from './components/AutoSaveRecoveryDialog'
 import { AutoSaveStatus } from './components/AutoSaveStatus'
 import { AnalysisGuide, GraphEstimateGuide } from './components/AnalysisGuide'
 import { type LibraryWriteResult, useGameLibrary } from './hooks/useGameLibrary'
@@ -195,7 +195,7 @@ import {
   judgeDrillMove,
   opponentMovesFrom,
 } from './engine/lineDrill'
-import { ENGINE_CONSOLE_LINE_LIMIT, engineLabCommandBlockMessage, engineLabCommandSafetyMessage, engineLabSpinOptionValue, normalizeEngineLabCommand } from './engine/labCommands'
+import { ENGINE_CONSOLE_LINE_LIMIT } from './engine/labProtocol'
 import { aiSearchHistory, defaultOrientationForGameMode, describePlayEngine, hintDisabledReason, sideToMoveColor, takebackDisabledReason, takebackPlyCount, judgeMoveBetweenSearches, type AiSearchReading, type MoveJudgement } from './engine/playMode'
 import { useStockfishEngine } from './hooks/useStockfishEngine'
 import { DIFFICULTY_LABELS, useAiPlayer, type AiDifficulty } from './hooks/useAiPlayer'
@@ -297,6 +297,7 @@ const KeyMoments = reviewTabChunk.part(parts => parts.KeyMoments)
 const SavedReviews = reviewTabChunk.part(parts => parts.SavedReviews)
 const ReviewReport = reviewTabChunk.part(parts => parts.ReviewReport)
 const ReviewBookCard = reviewTabChunk.part(parts => parts.ReviewBookCard)
+const ReviewVerification = reviewTabChunk.part(parts => parts.ReviewVerification)
 const ReviewRunNotes = reviewTabChunk.part(parts => parts.ReviewRunNotes)
 const ReviewMoveList = reviewTabChunk.part(parts => parts.ReviewMoveList)
 const DeckReviewNote = reviewTabChunk.part(parts => parts.DeckReviewNote)
@@ -311,6 +312,9 @@ const AnalyzeTab = analyzeTabChunk.part(parts => parts.AnalyzeTab)
 const settingsChunk = lazyChunk(() => import('./components/SettingsControls'))
 const loadSettingsControls = settingsChunk.load
 const SettingsControls = settingsChunk.part(parts => parts.SettingsControls)
+const AutoSaveRecoveryDialog = lazy(() =>
+  import('./components/AutoSaveRecoveryDialog').then(module => ({ default: module.AutoSaveRecoveryDialog })),
+)
 const LibraryDialog = lazy(() =>
   import('./components/LibraryDialog').then(module => ({ default: module.LibraryDialog })),
 )
@@ -536,6 +540,7 @@ function App() {
   const persistedSettings = useMemo(() => loadPersistedSettings(), [])
   const initialWorkspaceMode: WorkspaceMode = sharedInitialFen ? 'analysis' : persistedSettings.workspaceMode
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(initialWorkspaceMode)
+  const enginePrefs = useEnginePreferences()
   const engineEnabled = workspaceMode === 'analysis'
 
   // ── Layout ───────────────────────────────────────────
@@ -1365,7 +1370,7 @@ function App() {
     speeds: openingRequestSpeeds,
     ratings: openingRequestRatings,
     authToken: openingAuthToken,
-    enabled: workspaceMode === 'analysis'
+    enabled: !enginePrefs.privateMode && workspaceMode === 'analysis'
       && (analysisTab === 'analyze' || (analysisTab === 'engine-lab' && hasOpeningExplorerToken)),
   })
   const isImportSweepActive = importSweepProgress.total > 0 && importSweepProgress.done < importSweepProgress.total
@@ -1396,7 +1401,7 @@ function App() {
   const promotionDialogOpen = pendingPromotion !== null
   const topChromeHidden = appModalOpen || promotionDialogOpen
   const backgroundUiHidden = appModalOpen || settingsOpen || promotionDialogOpen
-  const dialogLoadingLabel = showNewGameDialog
+  const dialogLoadingLabel = autoSaveRecovery ? 'Loading game recovery…' : showNewGameDialog
     ? 'Loading new game…'
     : showLibraryDialog
       ? 'Loading library…'
@@ -1744,7 +1749,7 @@ function App() {
   const labOptions = useMemo(() => options.map(option => {
     const appliedValue = option.currentValue ?? option.defaultValue ?? ''
     if (option.name === 'Hash') return { ...option, appliedValue, min: 16, max: 512, currentValue: String(hashMb) }
-    if (option.name === 'MultiPV') return { ...option, appliedValue, min: 1, max: 5, currentValue: String(multiPv) }
+    if (option.name === 'MultiPV') return { ...option, appliedValue, min: 1, max: 16, currentValue: String(multiPv) }
     if (option.name === 'UCI_ShowWDL') return { ...option, appliedValue, currentValue: String(showWdl) }
     return option
   }), [hashMb, multiPv, options, showWdl])
@@ -1839,7 +1844,7 @@ function App() {
   const cloudEvalStatusRef = useRef<HTMLParagraphElement>(null)
   const tablebase = useTablebase({
     fen,
-    enabled: workspaceMode === 'analysis',
+    enabled: !enginePrefs.privateMode && workspaceMode === 'analysis',
   })
   const {
     error: cloudEvalError,
@@ -1850,7 +1855,7 @@ function App() {
   } = useCloudEvaluation({
     fen,
     multiPv,
-    enabled: shouldFetchCloudEvaluation({
+    enabled: !enginePrefs.privateMode && shouldFetchCloudEvaluation({
       engineEnabled,
       isBatchReviewing,
       isImportingGame,
@@ -2159,7 +2164,7 @@ function App() {
   useEffect(() => {
     if (aiEnabled) setAutoplay(false)
   }, [aiEnabled])
-  const aiPlayer = useAiPlayer(aiEnabled)
+  const aiPlayer = useAiPlayer(aiEnabled, enginePrefs.fullPlay && aiDifficulty === 8, enginePrefs.nativeClock)
   const aiPlayerStatus = aiPlayer.status
   const cancelAiRequest = aiPlayer.cancelRequest
   const requestAiMove = aiPlayer.requestMove
@@ -2189,6 +2194,8 @@ function App() {
     const side = searchFen.split(/\s+/)[1] === 'b' ? 'b' : 'w'
     return {
       remainingMs: remainingMs(clock, side, Date.now()),
+      whiteMs: remainingMs(clock, 'w', Date.now()),
+      blackMs: remainingMs(clock, 'b', Date.now()),
       incrementMs: clock.control.incrementMs,
     }
   }, [])
@@ -2290,7 +2297,7 @@ function App() {
     // The clock is passed here too: a hint asked with eight seconds left
     // should answer in well under eight seconds, and it is your clock running
     // while it thinks.
-    void requestAiMove(askedFor, HINT_DIFFICULTY, history, readClockForSearch(askedFor))
+    void requestAiMove(askedFor, HINT_DIFFICULTY, history, readClockForSearch(askedFor), true)
       .then(uci => {
         setIsHinting(false)
         // The board may have moved on while the engine was looking.
@@ -2727,7 +2734,7 @@ function App() {
     )
   })()
 
-  const tablebaseTopMove = tablebase.result?.moves[0]?.uci ?? null
+  const tablebaseTopMove = useMemo(() => exactTablebaseMove(tablebase.result), [tablebase.result])
   const coachBestMove = boardEnding ? null : selectCoachBestMove({
     engine: coachLine?.pv[0],
     cloud: currentCloudEval?.pvs[0]?.moves[0],
@@ -2891,7 +2898,7 @@ function App() {
     coachBestMove,
     currentFenLines,
     openingTopBookMove?.uci,
-    tablebaseTopMove,
+    tablebaseTopMove ?? undefined,
   )
 
   const toggleOpeningSpeed = useCallback((speed: OpeningSpeed) => {
@@ -3230,7 +3237,8 @@ function App() {
   }, [analyzeCandidateMoves, openingTopMoves])
 
   const runLabCommand = useCallback(
-    async (command: string) => {
+    async (command: string, checks: typeof import('./engine/labCommands')) => {
+      const { engineLabCommandBlockMessage, engineLabCommandSafetyMessage, engineLabSpinOptionValue, normalizeEngineLabCommand } = checks
       labConsoleCopyVersionRef.current += 1
       labHistoryCursorRef.current = null
       if (!engineEnabled) {
@@ -3402,7 +3410,7 @@ function App() {
 
 
 
-  const copyDiagnostics = useCallback(async () => {
+  const copyDiagnostics = useCallback(async ({ formatDiagnostics, serviceWorkerState, storageState }: typeof import('./engine/diagnostics')) => {
     const text = formatDiagnostics({
       build: import.meta.env.VITE_WEB_CHESS_BUILD || 'development',
       page: { origin: location.origin, pathname: location.pathname },
@@ -3418,6 +3426,8 @@ function App() {
         threads: reviewThreadBudget,
         hashMb,
         reviewEngines: reviewMaxWorkers,
+        options: labOptions.filter(option => option.type !== 'button' && (option.type !== 'string' || option.name === 'EvalFile'))
+          .map(option => option.name + '=' + (option.currentValue ?? option.defaultValue)),
       },
       storage: await storageState(),
       view: analysisExperience,
@@ -3432,7 +3442,7 @@ function App() {
       setDiagnosticsCopied(false)
       setDiagnosticsText(text)
     }
-  }, [activeProfile.name, analysisExperience, announce, capabilities, engineName, engineProfile, hashMb, profileMessage, reviewMaxWorkers, reviewThreadBudget, status])
+  }, [activeProfile.name, analysisExperience, announce, capabilities, engineName, engineProfile, hashMb, labOptions, profileMessage, reviewMaxWorkers, reviewThreadBudget, status])
 
   const downloadLabConsole = useCallback(() => {
     if (!engineLabOutputLines.length) return
@@ -9831,6 +9841,11 @@ function App() {
                         headers={{ ...pgnHeaders, Result: reviewsAVariation ? '*' : pgnHeaders.Result ?? '*' }}
                         qualities={reviewRows.map(row => row.quality)} busy={isBatchReviewing} onOpen={openSavedReview} onNavigate={navigateReviewNode} />
                     )}
+                    {currentReviewReport && !isBatchReviewing && (
+                      <ReviewVerification key={currentReviewReport.startedAt} report={currentReviewReport}
+                        nodes={reviewLineNodes} history={reviewLineMoves} rows={reviewRows}
+                        onLower={() => startBatchReview({ depth: 10, fresh: true })} />
+                    )}
                     <ReviewRunNotes
                       report={currentReviewReport}
                       busy={isBatchReviewing}
@@ -9908,7 +9923,7 @@ function App() {
                       capabilities={capabilities}
                       diagnosticsCopied={diagnosticsCopied}
                       diagnosticsText={diagnosticsText}
-                      onCopyDiagnostics={() => void copyDiagnostics()}
+                      onCopyDiagnostics={diagnostics => void copyDiagnostics(diagnostics)}
                       status={status}
                       activeProfileName={activeProfile.name}
                       profileMessage={profileMessage}
@@ -9936,7 +9951,7 @@ function App() {
                       historyCursorRef={labHistoryCursorRef}
                       historyDraftRef={labHistoryDraftRef}
                       historySelectRef={labHistorySelectRef}
-                      onRun={command => void runLabCommand(command)}
+                      onRun={runLabCommand}
                       onDraftChange={updateLabCommandDraft}
                       onRecall={recallLabCommand}
                       onStop={stop}

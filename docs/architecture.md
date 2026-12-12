@@ -74,6 +74,8 @@ instead of the part.
 
 ## Engine
 
+[Stockfish setup and verification](stockfish.md) covers engine selection, privacy and offline operation. Full profiles use a separate versioned Cache Storage namespace. The worker verifies JS and WASM before starting. Emscripten helper threads receive the verified loader and share the compiled module. Engine Lab loads the Chess960 rules library only when its separate board opens.
+
 - `useStockfishEngine` is a UCI client with a command queue. `info` lines are
   parsed by `parseInfoLine` and flushed to React every 100 ms.
 - Builds are declared in `engine/profiles.ts`, versioned from
@@ -98,7 +100,7 @@ instead of the part.
   `engineRestarts` moves. A second crash before the restarted engine has
   finished a search is reported as a failure, with Retry.
 - A review runs on engines of its own (`engine/reviewPool.ts`,
-  `engine/reviewPoolRunner.ts`): one, or for 12 or more positions on a desktop
+  `engine/reviewPoolRunner.ts`): one, or for Lite reviews of 12 or more positions on a desktop
   one per usable thread up to 4, taking positions from one queue as each comes
   free. Each searches on one thread with a fixed 16 MB table, cleared before
   every position, so the grades do not depend on the device or on how many
@@ -207,8 +209,7 @@ headers itself, where the page never reloads, still gets a cache), keeps the
 current and previous builds' chunks and deletes the rest. Only the app's own
 document (the scope root or `index.html`) is stored as the shell; other pages in
 scope, such as `lichess-callback.html`, go to the network. Lookups ignore
-`Vary`. Engine files are named by Stockfish major version, and storing one
-version evicts the others.
+`Vary`. Lite asset names include the Stockfish major version. A full package version in the query string prevents stale loader reuse on patch upgrades. Storing a new major version evicts older majors.
 
 ## Invariants
 

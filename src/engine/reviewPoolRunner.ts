@@ -1,3 +1,4 @@
+import build from './localStockfishBuild.json'
 import { parseInfoLine, shouldReplaceLiveLine } from '../hooks/useStockfishEngine'
 import type { EvalSnapshot } from './analysis'
 import { scoreToCp, snapshotLine } from './analysis'
@@ -151,7 +152,7 @@ export function runReviewPool(input: {
   }
 
   /** Start an engine and bring it to the review's settings. Null if the run was cancelled meanwhile. */
-  const boot = async (): Promise<{ engine: EngineProcess; source: EvaluationEngine } | null> => {
+  const boot = async (): Promise<{ engine: EngineProcess; source: EvaluationEngine; network?: string } | null> => {
     const engine = create(input.profile)
     engines.push(engine)
     if (cancelled) { engine.terminate(); return null }
@@ -160,6 +161,10 @@ export function runReviewPool(input: {
     await engine.await(line => line === 'uciok', engineStartupTimeoutMs(input.profile), 'uciok')
     const name = engine.lines.find(line => line.startsWith('id name '))?.slice(8).trim() || 'Stockfish'
     const source = evaluationEngine(input.profile, name)
+    const network = engine.lines.join('\n').match(/^option name EvalFile type string default (nn-[0-9a-f]{12})\.nnue$/m)?.[1]
+    if (network && network !== (input.profile.strength === 'lite' ? build.liteNet : build.fullNet)) {
+      throw new Error('Unexpected Stockfish network ' + network)
+    }
     engine.send(`setoption name Threads value ${input.plan.threadsPerWorker}`)
     engine.send(`setoption name Hash value ${input.plan.hashMbPerWorker}`)
     engine.send('setoption name MultiPV value 1')
@@ -170,10 +175,10 @@ export function runReviewPool(input: {
     engine.lines.length = 0
     engine.send('isready')
     await engine.await(line => line === 'readyok', engineStartupTimeoutMs(input.profile), 'readyok')
-    return { engine, source }
+    return { engine, source, network }
   }
 
-  const search = async (engine: EngineProcess, source: EvaluationEngine, target: BatchReviewTarget) => {
+  const search = async (engine: EngineProcess, source: EvaluationEngine, target: BatchReviewTarget, network?: string) => {
     // A table that still holds the last position's search would make this
     // reading depend on which engine took which positions.
     engine.lines.length = 0
@@ -184,7 +189,12 @@ export function runReviewPool(input: {
     engine.send(buildPositionCommand(target.fen, target.historyMoves, target.rootFen))
     engine.send(buildGoCommand('custom', withSearchCap({ depth: input.depth }, REVIEW_SEARCH_CAP_MS)))
     await engine.await(line => line.startsWith('bestmove '), SEARCH_TIMEOUT_MS, `bestmove for ${target.fen}`)
-    return snapshotFromSearchLines(engine.lines, Date.now(), source)
+    const reading = snapshotFromSearchLines(engine.lines, Date.now(), source)
+    if (reading) {
+      if (network) reading.network = network
+      reading.requestedDepth = input.depth
+    }
+    return reading
   }
 
   /**
@@ -201,9 +211,10 @@ export function runReviewPool(input: {
     while (current && target && !cancelled) {
       let snapshot: EvalSnapshot | null
       try {
-        snapshot = await search(current.engine, current.source, target)
+        snapshot = await search(current.engine, current.source, target, current.network)
       } catch (error) {
         if (cancelled) throw error
+        if (error instanceof Error && error.message.includes('CRITICAL ERROR')) throw new ReviewEngineCrashed(error.message)
         const decision = engineFailureDecision({
           profileName: input.profile.name,
           raw: error instanceof Error ? error.message : String(error),

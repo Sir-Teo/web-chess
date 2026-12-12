@@ -36,3 +36,6 @@ own licences, which are served with the app from public/pieces:
 - Firi, by James Faure, under Creative Commons Attribution 4.0 International
   (public/pieces/firi/LICENSE.txt).
 See src/assets/pieces/README.md for their sources.
+
+The Chess960 rules library @weshell/chess.js is redistributed under the
+BSD 2-Clause license. See public/engine/chess960-license.txt.

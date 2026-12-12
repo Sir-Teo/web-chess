@@ -16,6 +16,7 @@ export type ReviewSnapshot = {
   startedAt: number
   finishedAt: number
   total: number
+  incomplete?: Array<{ fen: string; reading?: EvalSnapshot }>
   complete: boolean
   reused: number
 }
@@ -24,6 +25,7 @@ export type ReviewSession = {
   lineEndId: string
   rootFen: string
   nodes: Array<{ fen: string; uci: string }>
+  partial?: Map<string, EvalSnapshot>
   targetFens: Set<string>
   queue: BatchReviewTarget[]
   settings: ReviewSettings
@@ -64,17 +66,25 @@ export function createReviewSession(
 
 /** Accept finished results from this producer; never silently fill gaps from other analysis. */
 export function recordReviewResult(session: ReviewSession, fen: string, reading: EvalSnapshot): boolean {
-  if (!session.targetFens.has(fen) || !sameEvaluationEngine(session.settings.engine, reading.engine)
-    || !isReviewEvaluationSufficient(reading, session.settings.depth)) return false
+  if (!session.targetFens.has(fen) || !sameEvaluationEngine(session.settings.engine, reading.engine)) return false
+  if (!isReviewEvaluationSufficient(reading, session.settings.depth)) {
+    session.partial ??= new Map()
+    session.partial.set(fen, reading)
+    return false
+  }
+  session.partial?.delete(fen)
   session.evaluations.set(fen, reading)
   return true
 }
 
 export function snapshotReviewSession(session: ReviewSession, now = Date.now()): ReviewSnapshot {
+  const incomplete = [...session.targetFens].filter(fen => !session.evaluations.has(fen))
+    .map(fen => ({ fen, reading: session.partial?.get(fen) }))
   return {
     lineEndId: session.lineEndId, evaluations: new Map(session.evaluations), settings: session.settings,
     startedAt: session.startedAt, finishedAt: now, total: session.total,
-    complete: [...session.targetFens].every(fen => session.evaluations.has(fen)),
+    complete: !incomplete.length,
+    ...(incomplete.length ? { incomplete } : {}),
     reused: session.reused,
   }
 }

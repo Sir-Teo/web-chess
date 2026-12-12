@@ -28,17 +28,19 @@ slip at +9 is not called a blunder.
 | Inaccuracy | At most 140 centipawns or 12.6%. |
 | Mistake | At most 260 centipawns or 22.3%. |
 | Blunder | More than that. |
-| Pending | Not yet searched to depth 10. The 70 ms pass that runs when a game is imported fills the graph but never grades a move. |
+| Pending | No conclusive reading at the grading depth yet. The 70 ms pass that runs when a game is imported fills the graph but never grades a move. |
 
 The winning-chances thresholds are the centipawn thresholds measured from a
 level position on the curve above, so the two ladders are one ladder.
 
 Each position is searched to the review depth (16 by default) or for 10
-seconds, whichever comes first. A search that hits the time limit keeps the
-deepest reading it reached, which still grades from depth 10. The limit exists
+seconds, whichever comes first. A search that hits the time limit can show its
+last reading on the board. A review accepts only scores at the requested
+depth without a lower or upper bound. Missing readings leave the affected
+moves pending, even if the search reached depth 10. The limit exists
 because some positions never finish a fixed-depth search.
 
-## The same game gets the same grades on any device
+## What makes reviews reproducible
 
 Every review search is made the same way: on one thread, with a 16 MB table
 that is cleared before the position, by the review's own engines rather than
@@ -61,9 +63,8 @@ Three things can still make a review differ:
 - A reading reused from an earlier review at a greater depth. A review reuses
   a reading only if a review made it, the same way; **Fresh review** searches
   every position again.
-- The 10-second limit, on a device slow enough to reach it. Then the reading
-  is the depth that device reached in the time. At depth 16 a desktop finishes
-  each position in well under a second.
+- The 10-second limit, on a device slow enough to reach it. A timed-out position can leave a review incomplete on any device.
+  Use [Full verification](stockfish.md#analysis-and-review) to check the affected moves separately.
 - Review engines that will not start at all. Then the analysis engine reviews
   the game instead, with your settings, and those readings are not reused by
   a later review. A review engine that crashes is restarted once and asked the

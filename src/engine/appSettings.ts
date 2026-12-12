@@ -229,7 +229,7 @@ export const MATE_TARGET_BOUNDS = { min: 1, max: 30, fallback: DEFAULT_PERSISTED
 
 export const LIMIT_NODES_BOUNDS = { min: 1, max: 1_000_000_000 }
 
-export const CLOCK_TIME_BOUNDS = { min: 0, max: 86_400_000, fallback: DEFAULT_PERSISTED_SETTINGS.whiteTimeMs }
+export const CLOCK_TIME_BOUNDS = { min: 1, max: 86_400_000, fallback: DEFAULT_PERSISTED_SETTINGS.whiteTimeMs }
 
 export const CLOCK_INCREMENT_BOUNDS = { min: 0, max: 60_000, fallback: DEFAULT_PERSISTED_SETTINGS.whiteIncMs }
 
@@ -336,7 +336,7 @@ export function loadPersistedSettings(): PersistedAppSettings {
         QUICK_MOVETIME_BOUNDS.fallback,
       ),
       mateTarget: normalizeInteger(parsed.mateTarget, MATE_TARGET_BOUNDS.min, MATE_TARGET_BOUNDS.max, MATE_TARGET_BOUNDS.fallback),
-      multiPv: normalizeInteger(parsed.multiPv, 1, 5, defaultMultiPv()),
+      multiPv: normalizeInteger(parsed.multiPv, 1, 16, defaultMultiPv()),
       hashMb: normalizeInteger(parsed.hashMb, 16, 512, defaultHashMb()),
       reviewMaxWorkers: normalizeInteger(parsed.reviewMaxWorkers, 1, 4, DEFAULT_PERSISTED_SETTINGS.reviewMaxWorkers),
       showWdl: typeof parsed.showWdl === 'boolean' ? parsed.showWdl : DEFAULT_PERSISTED_SETTINGS.showWdl,

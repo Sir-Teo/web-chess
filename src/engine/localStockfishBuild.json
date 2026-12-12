@@ -1,4 +1,39 @@
 {
-  "version": "19.0.1",
-  "liteNet": "nn-61e7af4bb97d"
+  "version": "19.0.2",
+  "liteNet": "nn-61e7af4bb97d",
+  "fullNet": "nn-1a298aa575a0",
+  "assets": {
+    "stockfish-19-lite-single.js": {
+      "size": 28360,
+      "sha256": "2ecba87750dc4dbd47085c1975610980f0cedba87ebab2e47a91f43ba5c3404c"
+    },
+    "stockfish-19-lite-single.wasm": {
+      "size": 1845971,
+      "sha256": "ee4f115bdb2d32cadf96cada104a05b5ec257d7ad6f57582190b49bc71f096de"
+    },
+    "stockfish-19-lite.js": {
+      "size": 33556,
+      "sha256": "c62ed7bfadfe35a86b2402dae866f5e172fd4cf6847f13a2b90e5ef69b992b68"
+    },
+    "stockfish-19-lite.wasm": {
+      "size": 1697617,
+      "sha256": "ddf06cdaf0b8e35c11b40530e44db96c2a99c9029c8d621dd9fca97e4872770c"
+    },
+    "stockfish-19-single.js": {
+      "size": 28260,
+      "sha256": "e0e7d840d43fdd3070ff90390573dc75f89ff36798ac94b9daf1e5a83343fd08"
+    },
+    "stockfish-19-single.wasm": {
+      "size": 99169054,
+      "sha256": "991bede2f253ebb08ff01fcc48270f4b9c8e66b12d5bd5f8d6f52eb3e3b3a740"
+    },
+    "stockfish-19.js": {
+      "size": 33456,
+      "sha256": "1993ee6a1735c302c635c8e51882553bc38b5b801cd8f47ff3b6d703188252e9"
+    },
+    "stockfish-19.wasm": {
+      "size": 99076105,
+      "sha256": "a599d78d72e0722d8895be84aca8b492d12e8bba3cdfcbcbc4a64017888c6667"
+    }
+  }
 }

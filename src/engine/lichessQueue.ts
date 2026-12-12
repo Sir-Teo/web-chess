@@ -1,3 +1,4 @@
+import { requireNetwork } from './enginePreferences'
 let lichessFetchQueue: Promise<void> = Promise.resolve()
 let lichessBackoffUntilMs = 0
 
@@ -176,6 +177,7 @@ export function fetchLichessResource(
     let response: Response
     // Its own controller, so the timeout can cancel the request in flight while
     // the caller's own abort still passes through untouched.
+    requireNetwork()
     const controller = new AbortController()
     const abortFromCaller = () => controller.abort()
     signal?.addEventListener('abort', abortFromCaller)

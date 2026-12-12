@@ -49,7 +49,7 @@ describe('Engine Lab command safety', () => {
       expect(isHeavyEngineLabCommand(command), command).toBe(true)
       expect(isUnboundedEngineLabSearch(command), command).toBe(true)
     }
-    for (const command of ['go depth 0 depth 1', 'go depth 1 depth 0 movetime 20', 'go wtime 100 wtime 0 btime 100']) {
+    for (const command of ['go depth 0 depth 1', 'go depth 1 depth 0 movetime 20', 'go wtime 100 wtime 5 btime 100']) {
       expect(engineLabCommandBlockMessage(command), command).toBeNull()
       expect(isHeavyEngineLabCommand(command), command).toBe(false)
       expect(isUnboundedEngineLabSearch(command), command).toBe(false)
@@ -105,8 +105,8 @@ describe('Engine Lab command safety', () => {
     expect(isHeavyEngineLabCommand('go nodes 10000')).toBe(false)
     expect(isHeavyEngineLabCommand('go wtime 60000 btime 60000')).toBe(false)
     expect(isHeavyEngineLabCommand('go depth 12 searchmoves e2e4')).toBe(false)
-    expect(isHeavyEngineLabCommand('go wtime 60000 winc 1000')).toBe(false)
-    expect(isHeavyEngineLabCommand('go wtime 60000 movestogo 20')).toBe(false)
+    expect(isHeavyEngineLabCommand('go wtime 60000 winc 1000')).toBe(true)
+    expect(isHeavyEngineLabCommand('go wtime 60000 movestogo 20')).toBe(true)
     expect(isHeavyEngineLabCommand('d')).toBe(false)
     expect(isHeavyEngineLabCommand('eval')).toBe(false)
   })

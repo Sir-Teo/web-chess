@@ -46,7 +46,7 @@ const DIFFICULTY_DESCRIPTIONS: Record<AiDifficulty, string> = {
     5: 'Expert · about 2100 Elo',
     6: 'Master strength · about 2300 Elo',
     7: 'Grandmaster strength · about 2600 Elo',
-    8: 'Full strength, every core the machine can spare',
+    8: 'Unrestricted strength · Lite by default, Full in Settings',
 }
 
 import * as React from 'react'

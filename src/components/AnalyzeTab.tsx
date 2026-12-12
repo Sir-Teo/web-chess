@@ -1,3 +1,5 @@
+import { TablebaseLine } from './TablebaseLine'
+import { exactTablebaseMove } from '../engine/tablebase'
 import type { Chess } from 'chess.js'
 import type { ReactNode, RefObject, SetStateAction, Dispatch, SyntheticEvent } from 'react'
 import { formatWhitePovEvaluation, pvLineMoves, pvToSan, type EvalSnapshot, type PvMove } from '../engine/analysis'
@@ -357,7 +359,7 @@ export function AnalyzeTab({
                 {engineBookAgreement !== null && (
                   <span>Book {engineBookAgreement ? 'match' : 'differs'}</span>
                 )}
-                {tablebase.result?.moves[0]?.uci === coachBestMove && <span>TB exact</span>}
+                {coachBestMove && exactTablebaseMove(tablebase.result) === coachBestMove && <span>TB exact</span>}
               </div>
             )}
           </div>
@@ -418,6 +420,7 @@ export function AnalyzeTab({
               endgame, the answer at the top of a list. */}
           {tablebase.result?.moves.length && !drillAwaitingAnswer ? (
             <div className="tablebase-move-list">
+              <TablebaseLine key={tablebase.result.fen} result={tablebase.result} />
               <p className="panel-copy small">Choose a move to focus engine analysis.</p>
               {tablebase.result.moves.slice(0, 4).map(move => (
                 <button
