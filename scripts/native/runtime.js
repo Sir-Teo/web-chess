@@ -44,6 +44,7 @@ function limits() {
   const threads = bounded(process.env.STOCKFISH_THREADS, Math.max(1, Math.min(1024, Math.floor(cores * .75))), Math.min(1024, cores))
   const hash = bounded(process.env.STOCKFISH_HASH, Math.max(16, Math.min(256, Math.floor(memory / (64 * 1048576)))), Math.max(16, Math.floor(memory / (8 * 1048576))))
   if (hash < 16) throw Error('Set STOCKFISH_HASH to at least 16 MB for review compatibility.')
+  if (process.argv.includes('--eco')) return { threads: Math.min(threads, 2), hash: Math.min(hash, 64) }
   return { threads, hash }
 }
 

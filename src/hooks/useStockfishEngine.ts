@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   nativeRuntime,
   canRunThreads,
+  constrainedDevice,
   detectEngineCapabilities,
   profileById,
   recommendedThreadCount,
@@ -547,8 +548,8 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
     linesMapFlushTimerRef.current = setTimeout(() => {
       linesMapFlushTimerRef.current = null
       setLinesMap(new Map(liveLinesMapRef.current))
-    }, ENGINE_STATE_FLUSH_INTERVAL_MS)
-  }, [])
+    }, constrainedDevice(capabilities) ? 200 : ENGINE_STATE_FLUSH_INTERVAL_MS)
+  }, [capabilities])
 
   const resetLinesMap = useCallback(() => {
     clearLinesMapFlushTimer()

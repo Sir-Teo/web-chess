@@ -108,7 +108,7 @@ import {
   optionalIntegerInputToNullable,
   type NumericInputValue,
 } from './engine/numericInput'
-import { nativeRuntime, type EngineProfileId } from './engine/profiles'
+import { constrainedDevice, nativeRuntime, type EngineProfileId } from './engine/profiles'
 import { evaluationEngine, sameEvaluationEngine } from './engine/evaluationSource'
 import { createReviewSession, recordReviewResult, snapshotReviewSession, type ReviewSession, type ReviewSnapshot } from './engine/reviewSession'
 import { exportReviewPgn } from './engine/reviewPgn'
@@ -1727,8 +1727,11 @@ function App() {
    * Analysis is on screen.
    */
   useEffect(() => {
+    // Keep optional chunks on demand when parsing them competes with board input.
+    if (constrainedDevice(capabilities) || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return
     const analysisShown = workspaceMode === 'analysis'
     const preload = () => {
+      if (document.hidden) return
       void loadTrendGraphs().catch(() => undefined)
       void loadAnalyzeTab().catch(() => undefined)
       loadSettingsControls().then(() => setSettingsControlsSettled(true), () => undefined)
@@ -1742,7 +1745,7 @@ function App() {
     }
     const timer = window.setTimeout(preload, 1500)
     return () => window.clearTimeout(timer)
-  }, [workspaceMode])
+  }, [workspaceMode, capabilities])
   // These three UCI options are also inputs to every app analysis request.
   // Show and edit their persisted values in both places so a later search
   // cannot silently restore a different setting.

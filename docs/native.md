@@ -2,6 +2,14 @@
 
 The local launcher serves the app from this computer and starts an official Stockfish executable for each engine worker. Open the printed loopback URL on **the machine running Node**. An ordinary browser tab on a static site cannot spawn an operating-system process. The static build keeps its existing offline WASM profiles. The native launcher never changes to WASM after a crash, missing file or loss of connection.
 
+## Device performance
+
+For laptops on battery, run `start.cmd --eco` on Windows, `sh start.command --eco` on macOS or `sh start.sh --eco` on Linux. This limits each native engine to two threads and 64 MB of hash or less. It skips the extra table download and full scan while retaining installed tables. Use the normal launcher for full speed. The hash limit covers only the search table. Stockfish also uses memory for the neural network and other data.
+
+For phones and tablets, use the static site served over HTTPS under `/web-chess/`. It uses local Stockfish Lite WASM. The native launcher only serves the machine running it. Keep engine selection on Auto. Phones and tablets start with one thread, one analysis line and 16 MB hash. Manually saved settings take precedence. On mobile, two-core or low-memory devices the board publishes intermediate analysis up to five times per second and displays final results immediately. Optional panels load when requested.
+
+Run `node scripts/device-smoke.js` after a production build with Playwright Chromium installed. Set CHROMIUM_PATH for a system Chromium. This checks emulated device budgets and layout, not physical device battery life.
+
 ## Expanded launcher
 
 Use Node 24, curl and tar. Extract the upgraded ZIP into a writable directory. Run `start.cmd` on Windows, `sh start.command` on macOS or `sh start.sh` on Linux. Open the local address printed by the launcher. The first run downloads roughly 2 GB. Keep 3 GB free. Later launches verify the cached files and work offline. Add `--dev` to choose the pinned development build.

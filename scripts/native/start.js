@@ -12,12 +12,13 @@ if (!process.env.STOCKFISH_NATIVE && !args.includes('--source') && !existsSync(j
   console.log('Installing the pinned official Stockfish executable and local tables…')
   await import('./install.js')
 }
-if (args.includes('--expanded')) {
+if (args.includes('--expanded') && !args.includes('--eco')) {
   execFileSync(process.execPath,['scripts/native/extra-tables.js'],{stdio:'inherit'})
 }
 const { launch }=await import('./server.js')
 const config=configuration()
 const app=await launch(config)
 console.log(config.meta.name,config.meta.version,config.meta.tables)
+console.log('Per engine limits', config.meta.threads, 'threads,', config.meta.hash, 'MB hash')
 console.log('Local Web Chess',app.url)
 for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>app.close())

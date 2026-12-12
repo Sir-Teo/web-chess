@@ -119,7 +119,7 @@ export function detectEngineCapabilities(): EngineCapabilities {
     crossOriginIsolated: Boolean(globalThis.crossOriginIsolated),
     hardwareConcurrency: globalNavigator.hardwareConcurrency || 1,
     deviceMemoryGb: globalNavigator.deviceMemory,
-    isMobile: /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent),
+    isMobile: /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent) || (/Macintosh/.test(userAgent) && globalNavigator.maxTouchPoints > 1),
     appleWebKit: APPLE_WEBKIT_USER_AGENT.test(userAgent),
   }
 }
@@ -166,13 +166,11 @@ export function recommendedHashMb(capabilities: EngineCapabilities): number {
  * it and have that remembered.
  */
 export function recommendedMultiPv(capabilities: EngineCapabilities): number {
-  if (nativeRuntime) return 1
-  if (capabilities.isMobile) return 1
-  const memoryGb = capabilities.deviceMemoryGb
-  const reported = typeof memoryGb === 'number' && Number.isFinite(memoryGb)
-  if (reported && memoryGb <= 4) return 1
-  if (capabilities.hardwareConcurrency <= 2) return 1
-  return 2
+  return nativeRuntime || constrainedDevice(capabilities) ? 1 : 2
+}
+
+export function constrainedDevice(device: EngineCapabilities): boolean {
+  return device.isMobile || device.hardwareConcurrency <= 2 || (device.deviceMemoryGb ?? Infinity) <= 4
 }
 
 export function recommendedThreadCount(profile: EngineProfile, capabilities: EngineCapabilities): number {
@@ -198,10 +196,7 @@ export function recommendedThreadCount(profile: EngineProfile, capabilities: Eng
 export function pickAutoProfile(capabilities: EngineCapabilities): EngineProfile {
   if (nativeRuntime) return profileById('native')
   const canUseThreads = canRunThreads(capabilities)
-  const lowMemory = typeof capabilities.deviceMemoryGb === 'number' && capabilities.deviceMemoryGb <= 4
-  const lowCpu = capabilities.hardwareConcurrency <= 2
-
-  if (canUseThreads && !lowMemory && !lowCpu && !capabilities.isMobile) return profileById('lite-multi-local')
+  if (canUseThreads && !constrainedDevice(capabilities)) return profileById('lite-multi-local')
   return profileById('lite-single-local')
 }
 

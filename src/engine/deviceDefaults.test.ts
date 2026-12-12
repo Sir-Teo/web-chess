@@ -50,6 +50,14 @@ describe('a first visit on a device that is not a desktop', () => {
     expect(mod.defaultPersistedSettings()).toMatchObject({ hashMb: 16, multiPv: 1 })
   })
 
+  it('uses phone budgets on iPadOS requesting desktop websites', async () => {
+    const mod = await freshSettings({
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15',
+      maxTouchPoints: 5, hardwareConcurrency: 8,
+    })
+    expect(mod.defaultPersistedSettings()).toMatchObject({ hashMb: 16, multiPv: 1 })
+  })
+
   it('leaves a capable desktop on the constants', async () => {
     const mod = await freshSettings({
       userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
