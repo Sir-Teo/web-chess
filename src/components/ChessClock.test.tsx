@@ -34,6 +34,10 @@ describe('ChessClock', () => {
     expect(showsPaused(render(flagged, true))).toBe(false)
     // A checkmate stops the clock without pausing the session.
     expect(showsPaused(render(pauseClock(running, 5_000), false))).toBe(false)
+    // Even if paused is true (e.g. after switching Play -> Analysis -> Play), an ended game is not paused.
+    expect(showsPaused(renderToStaticMarkup(
+      <ChessClock state={pauseClock(running, 5_000)} paused ended orientation="white" />,
+    ))).toBe(false)
   })
 
   it('draws both faces and marks the side to move as running', () => {

@@ -140,6 +140,7 @@ describe('asking for a hint', () => {
     expect(hintDisabledReason({ ...ready, gameOver: true })).toBe('This game is already over.')
     expect(hintDisabledReason({ ...ready, turn: 'black' })).toBe('Wait for your turn.')
     expect(hintDisabledReason({ ...ready, engineReady: false })).toMatch(/starting up/)
+    expect(hintDisabledReason({ ...ready, engineReady: false, engineFailed: true })).toMatch(/unavailable/)
     expect(hintDisabledReason({ ...ready, busy: true })).toBe('Already looking.')
   })
 
@@ -174,6 +175,13 @@ describe('describePlayEngine', () => {
     expect(report.failed).toBe(true)
     expect(report.message).toContain('nobody to play against')
     expect(report.message).toContain('Human vs Human')
+  })
+
+  it('tailors the error message for AI vs AI mode', () => {
+    const report = describePlayEngine({ ...base, status: 'error', aiVsAi: true })
+    expect(report.failed).toBe(true)
+    expect(report.message).toContain('engines cannot play')
+    expect(report.message).not.toContain('nobody to play against')
   })
 
   it('is not a failure while the engine is merely busy or starting', () => {

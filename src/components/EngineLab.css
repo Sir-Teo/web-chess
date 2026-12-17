@@ -90,6 +90,7 @@
   .runtime-metrics div + div {border:none}
 }
 .variant-history {font-variant-numeric:tabular-nums; padding:.4rem; background:var(--bg-input); border-radius:var(--radius-sm)}
+.variant-board.blindfold [data-piece] {opacity:0}
 .lab-tools .variant-board textarea {font-size:.82rem; margin:.1rem 0}
 @media (pointer:coarse) {
   .app-shell .panel.right .engine-lab-card:is(.runtime-panel,.lab-support,.lab-tools) :is(button,select) {min-height:44px}

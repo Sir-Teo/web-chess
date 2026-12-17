@@ -226,7 +226,7 @@ export function WatchControls({
             )}
 
             {/* ── Paused indicator ── */}
-            {paused && aiActive && (
+            {paused && aiActive && !stepMode && !isGameOver && (
                 <span className="wc-paused-label" role="status"><IconPause /> AI paused</span>
             )}
         </div>

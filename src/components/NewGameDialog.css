@@ -438,6 +438,7 @@
     color: var(--text-secondary);
     font-size: 0.72rem;
     font-weight: 700;
+    white-space: nowrap;
     cursor: pointer;
     user-select: none;
 }
@@ -449,8 +450,21 @@
     accent-color: var(--accent);
 }
 
-.pgn-dialog {
+.dialog-panel.new-game-dialog {
+    max-width: 496px;
+}
+
+.dialog-panel.pgn-dialog {
     max-width: 560px;
+}
+
+.pgn-dialog .mode-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.2rem), 1fr));
+}
+
+.pgn-dialog .dialog-actions button {
+    padding: 0.5rem 0.8rem;
+    white-space: nowrap;
 }
 
 .pgn-dialog .fen-textarea {
@@ -503,6 +517,7 @@
     min-height: 0;
     max-height: min(74vh, 720px);
     max-height: min(74dvh, 720px);
+    padding-bottom: 0.85rem;
     overflow-y: auto;
     overscroll-behavior: contain;
     scroll-padding-block: 0.65rem;
@@ -668,16 +683,18 @@
 /* ── Color picker ──────────────────────────────────── */
 .color-picker {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.45rem;
 }
 
 .color-btn {
-    flex: 1;
+    flex: 1 1 5.2rem;
+    min-width: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 0.4rem;
-    padding: 0.55rem 1rem;
+    gap: 0.35rem;
+    padding: 0.55rem 0.6rem;
     border-radius: var(--radius-md);
     border: 1.5px solid var(--border-subtle);
     background: var(--bg-elevated);
@@ -777,6 +794,15 @@
     transform: scale(1.4);
 }
 
+.difficulty-endpoints {
+    display: flex;
+    justify-content: space-between;
+    margin: -0.15rem 0 0.35rem;
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: var(--text-tertiary);
+}
+
 .difficulty-desc {
     margin: 0;
     font-size: 0.73rem;
@@ -789,8 +815,8 @@
     display: flex;
     gap: 0.5rem;
     justify-content: flex-end;
-    padding: 1.1rem 1.4rem 1.2rem;
-    margin-top: 0.75rem;
+    padding: 1rem 1.4rem 1.15rem;
+    margin-top: 0;
     background: var(--glass-1);
     border-top: 1px solid var(--border-default);
 }
@@ -900,7 +926,9 @@
         padding: 0;
     }
 
-    .dialog-panel {
+    .dialog-panel,
+    .dialog-panel.new-game-dialog,
+    .dialog-panel.pgn-dialog {
         max-width: none;
         width: 100%;
         max-height: calc(100dvh - env(safe-area-inset-top) - 0.5rem);
@@ -927,11 +955,26 @@
     }
 
     .pgn-dialog .mode-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.2rem), 1fr));
     }
 
     .new-game-dialog .mode-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.2rem), 1fr));
+    }
+
+    .color-picker {
+        gap: 0.35rem;
+    }
+
+    .color-btn {
+        flex: 1 1 auto;
+        padding: 0.48rem 0.45rem;
+        gap: 0.25rem;
+        font-size: 0.75rem;
+    }
+
+    .pgn-dialog .dialog-actions button {
+        white-space: normal;
     }
 
     .mode-card {

@@ -1,4 +1,4 @@
-import { Chess, type Square } from 'chess.js'
+import type { Square } from 'chess.js'
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const
 const RANKS = ['1', '2', '3', '4', '5', '6', '7', '8'] as const
@@ -54,8 +54,15 @@ export function boardKeyboardDestination(square: Square, key: string, orientatio
   return `${String.fromCharCode(97 + Math.max(0, Math.min(7, file)))}${Math.max(0, Math.min(7, rank)) + 1}` as Square
 }
 
+export type BoardPieceReader = {
+  get(square: Square): { color: string; type: string } | null | undefined
+  turn(): string
+  isCheck?: () => boolean
+  inCheck?: () => boolean
+}
+
 export function describeBoardSquare(
-  chess: Chess,
+  chess: BoardPieceReader,
   square: Square,
   { selectedSquare = null, legalTargets = [], premove = false, queuedPremove = null, hidePiece = false }: BoardSquareDescriptionOptions = {},
 ): string {
@@ -77,7 +84,7 @@ export function describeBoardSquare(
   if (queuedPremove?.to === square) stateLabels.push(`premove queued from ${queuedPremove.from}`)
   // The board paints the checked king red; a screen reader moving square by
   // square should meet the same fact on the same square.
-  if (piece?.type === 'k' && piece.color === chess.turn() && chess.isCheck()) {
+  if (piece?.type === 'k' && piece.color === chess.turn() && (chess.isCheck?.() ?? chess.inCheck?.())) {
     stateLabels.push('in check')
   }
 

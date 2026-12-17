@@ -108,8 +108,8 @@ export const BoardCanvas = memo(function BoardCanvas({
       arrowOptions: ARROW_OPTIONS,
       darkSquareNotationStyle: { color: theme.ink, textShadow: notationHalo(theme.dark) },
       lightSquareNotationStyle: { color: theme.ink, textShadow: notationHalo(theme.light) },
-      alphaNotationStyle: { ...NOTATION_STYLE, bottom: 2, right: 3, fontSize: notationFontSize },
-      numericNotationStyle: { ...NOTATION_STYLE, top: 2, left: 3, fontSize: notationFontSize },
+      alphaNotationStyle: { ...NOTATION_STYLE, bottom: 1, right: 2, zIndex: 1, fontSize: notationFontSize },
+      numericNotationStyle: { ...NOTATION_STYLE, top: 1, left: 2, zIndex: 1, fontSize: notationFontSize },
       allowDrawingArrows,
       allowDragging,
       // A finger can drift before it intends to drag; preserve the tested

@@ -540,3 +540,5 @@ export const MoveTimesGraph = memo(function MoveTimesGraph({ points, positionLab
     </div>
   )
 })
+
+export { GraphEstimateGuide } from './AnalysisGuide'

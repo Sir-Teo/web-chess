@@ -23,6 +23,8 @@ type Props = {
   nextQuality?: ReviewLabel | null
   /** Whether it rides at the top of the scroller; the caller measures room. */
   sticky?: boolean
+  /** Hide pieces when Blindfold mode is on so the preview does not leak the position. */
+  blindfold?: boolean
   ref?: Ref<HTMLDivElement>
 }
 
@@ -62,7 +64,7 @@ function CaptionRow({ label, quality, prefix, className }: {
 }
 
 export const PinnedReviewBoard = memo(function PinnedReviewBoard({
-  fen, orientation, lastMove, theme, pieceArt = null, moveLabel, quality, nextMoveLabel = null, nextQuality = null, sticky = true, ref,
+  fen, orientation, lastMove, theme, pieceArt = null, moveLabel, quality, nextMoveLabel = null, nextQuality = null, sticky = true, blindfold = false, ref,
 }: Props) {
   const pieces = piecesFromFen(fen)
   const ranks = orientation === 'white' ? [8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8]
@@ -87,7 +89,7 @@ export const PinnedReviewBoard = memo(function PinnedReviewBoard({
               className="pinned-review-square"
               style={{ backgroundColor: dark ? theme.dark : theme.light, ...(moved ? LAST_MOVE : {}) }}
             >
-              {piece && pieceImage(pieceArt, piece as PieceCode)}
+              {!blindfold && piece && pieceImage(pieceArt, piece as PieceCode)}
             </span>
           )
         }))}

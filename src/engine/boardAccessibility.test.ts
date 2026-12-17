@@ -30,6 +30,15 @@ describe('board accessibility helpers', () => {
     expect(describeBoardSquare(new Chess(), 'e1')).toBe('e1, White king')
   })
 
+  it('supports readers exposing inCheck() instead of isCheck()', () => {
+    const reader = {
+      get: (square: Square) => (square === 'e1' ? { color: 'w', type: 'k' } : null),
+      turn: () => 'w',
+      inCheck: () => true,
+    }
+    expect(describeBoardSquare(reader, 'e1')).toBe('e1, White king, in check')
+  })
+
   it('recognizes only real board squares', () => {
     expect(BOARD_SQUARES).toHaveLength(64)
     expect(isBoardSquare('a1')).toBe(true)

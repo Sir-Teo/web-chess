@@ -1,5 +1,5 @@
-import type { Chess, Square } from 'chess.js'
-import { BOARD_SQUARES, describeBoardSquare } from '../engine/boardAccessibility'
+import type { Square } from 'chess.js'
+import { BOARD_SQUARES, describeBoardSquare, type BoardPieceReader } from '../engine/boardAccessibility'
 
 /**
  * How many frames to keep looking for a board that has not mounted yet.
@@ -30,7 +30,7 @@ export const BOARD_FOCUS_HANDOFF_MS = 1500
  * the one state from which it cannot produce the interaction that would fix it.
  */
 export function syncRenderedBoardAccessibility(
-  chess: Chess,
+  chess: BoardPieceReader,
   selectedSquare: Square | null,
   legalTargets: Square[],
   blindfold = false,

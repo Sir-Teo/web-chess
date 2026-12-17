@@ -143,7 +143,14 @@ export function PracticeBoard({ position, side, theme, pieces, enabled, highligh
         onSquareClick: ({ square }) => chooseSquare(square),
       }} />
     </div>
-    {promotion && enabled && <div className="deck-typed" role="group" ref={promotionChoices} aria-label="Promote pawn">
+    {promotion && enabled && <div className="deck-typed" role="group" ref={promotionChoices} aria-label="Promote pawn"
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.nativeEvent.isComposing) {
+          event.preventDefault()
+          event.stopPropagation()
+          cancelPromotion()
+        }
+      }}>
       {['Queen', 'Rook', 'Bishop', 'Knight'].map((name, i) => <button type="button" key={name} className="btn-cancel"
         onClick={() => submit(promotion + 'qrbn'[i])}>{name}</button>)}
       <button type="button" className="btn-cancel" onClick={cancelPromotion}>Cancel</button>

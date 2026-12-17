@@ -184,6 +184,7 @@ export function PgnDialog({ open, initialTab = 'import', initialArchive = null, 
     const archiveAbortRef = useRef<AbortController | null>(null)
     const importRequestRef = useRef(0)
     const panelRef = useRef<HTMLDivElement>(null)
+    const databaseOfferRef = useRef<HTMLDivElement>(null)
     const fenTextRef = useRef<HTMLTextAreaElement>(null)
     const exportTextRef = useRef<HTMLTextAreaElement>(null)
     const downloadFailureRef = useRef<HTMLDivElement>(null)
@@ -560,6 +561,12 @@ export function PgnDialog({ open, initialTab = 'import', initialArchive = null, 
             : null),
         [importContentError, importText, onImportManyToLibrary],
     )
+    const databaseCount = databaseGames && databaseGames.length > 1 ? databaseGames.length : 0
+    useEffect(() => {
+        if (open && tab === 'import' && databaseCount > 1) {
+            databaseOfferRef.current?.scrollIntoView?.({ block: 'nearest' })
+        }
+    }, [databaseCount, open, tab])
     // A database can be added to the Library, so explain that route without
     // marking its text invalid. Keep draft guidance when other controls reset
     // transient feedback, and preserve actual import failures.
@@ -746,7 +753,7 @@ export function PgnDialog({ open, initialTab = 'import', initialArchive = null, 
 
                 <div className="dialog-body">
                     <div className="dialog-section mode-selector" style={{ paddingBottom: '0.4rem' }}>
-                        <div className="mode-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+                        <div className="mode-grid">
                             <button
                                 type="button"
                                 className={`mode-card ${tab === 'import' ? 'selected' : ''}`}
@@ -957,7 +964,7 @@ export function PgnDialog({ open, initialTab = 'import', initialArchive = null, 
                             {importTextError && <p id={`${importTextId}-error`} className="dialog-error" role="alert">{importTextError}</p>}
                             {databaseImportHint && <p id={`${importTextId}-database-help`} className="dialog-note pgn-database-hint">{databaseImportHint}</p>}
                             {databaseGames && databaseGames.length > 1 && (
-                                <div className="dialog-database-offer">
+                                <div className="dialog-database-offer" ref={databaseOfferRef}>
                                     <button
                                         type="button"
                                         className="btn-start"
@@ -1307,9 +1314,9 @@ export function PgnDialog({ open, initialTab = 'import', initialArchive = null, 
                                     href={chessComPositionUrl(currentFen)}
                                     target="_blank"
                                     rel="noreferrer"
-                                    title="Open this position on the chess.com analysis board"
+                                    title="Open this position on the Chess.com analysis board"
                                 >
-                                    Open in chess.com ↗
+                                    Open in Chess.com ↗
                                 </a>
                             </p>
                         </div>

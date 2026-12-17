@@ -45,6 +45,12 @@ describe('board mark colours', () => {
       expect(engineColours).not.toContain(colour.toLowerCase())
     }
   })
+
+  it('keeps the tertiary mark readable on every theme light square', () => {
+    for (const theme of BOARD_THEMES) {
+      expect(contrastRatio(MARK_COLORS.tertiary, theme.light), `${theme.id} light`).toBeGreaterThanOrEqual(2.5)
+    }
+  })
 })
 
 describe('toggling square marks', () => {

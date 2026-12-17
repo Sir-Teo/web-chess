@@ -102,7 +102,8 @@ body.resizing * {
 }
 
 .panel-content {
-  padding: var(--space-md);
+  padding: var(--space-md) var(--space-md) 1.5rem;
+  scroll-padding-bottom: 1rem;
 }
 
 .panel-copy {
@@ -740,12 +741,15 @@ input[type="checkbox"] {
 
 .board-meta-strip {
   width: 100%;
+  max-width: 100%;
   min-height: 2.25rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.34rem 0.46rem;
+  box-sizing: border-box;
+  overflow: hidden;
   color: var(--text-secondary);
   font-size: 0.82rem;
   font-weight: 600;
@@ -765,6 +769,7 @@ input[type="checkbox"] {
   gap: 0.5rem;
   flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
 }
 
 .board-meta-flow>span {
@@ -778,12 +783,14 @@ input[type="checkbox"] {
    they absorb the squeeze. */
 .board-meta-flow>.turn-pill,
 .board-meta-flow>.board-meta-move,
-.board-meta-flow>.board-meta-status {
+.board-meta-flow>.board-meta-status,
+.board-meta-flow>.board-quality-pill,
+.board-meta-flow>.board-blindfold-pill {
   flex: none;
 }
 
 .board-meta-flow>.board-meta-game {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   justify-content: flex-end;
 }
 
@@ -1824,7 +1831,8 @@ button.board-meta-opening {
 }
 
 .settings-body {
-  padding: 0 0.65rem 0.65rem;
+  padding: 0 0.65rem 1.25rem;
+  scroll-padding-bottom: 1rem;
 }
 
 .settings-header {
@@ -6316,7 +6324,7 @@ button.mtree-chip {
   margin-top: 0.5rem;
 }
 
-.coach-threat-btn {
+.panel button.coach-threat-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -6327,18 +6335,18 @@ button.mtree-chip {
   border: 1px solid rgba(167, 139, 250, 0.34);
   border-radius: var(--radius-md);
   background: rgba(167, 139, 250, 0.08);
-  color: #a78bfa;
+  color: var(--threat-ink);
   font-size: 0.72rem;
   font-weight: 600;
   cursor: pointer;
 }
 
-.coach-threat-btn:hover:not(:disabled) {
+.panel button.coach-threat-btn:hover:not(:disabled) {
   border-color: rgba(167, 139, 250, 0.6);
   background: rgba(167, 139, 250, 0.14);
 }
 
-.coach-threat-btn:disabled {
+.panel button.coach-threat-btn:disabled {
   opacity: 0.65;
   cursor: default;
 }
@@ -6351,7 +6359,7 @@ button.mtree-chip {
 
 /* Matches the violet of the arrow drawn for the same move. */
 .coach-threat-answer strong {
-  color: #a78bfa;
+  color: var(--threat-ink);
 }
 
 .mtree-branch-actions {
@@ -6935,7 +6943,7 @@ button.takeback-btn {
 }
 
 @media (pointer: coarse) {
-  .pointer-fine-only {
+  .pointer-fine-only:not([open]) {
     display: none;
   }
 
@@ -7343,10 +7351,16 @@ button.hint-btn {
   min-height: 44px;
   line-height: 1.3;
   gap: 0.35rem;
-  padding: 0.55rem 0.32rem;
-  font-size: 0.76rem;
+  padding: 0.5rem 0.45rem;
+  font-size: 0.74rem;
   font-weight: 550;
-  white-space: normal;
+  white-space: nowrap;
+}
+
+@container (max-width: 17rem) {
+  .start-card .start-card-row button {
+    white-space: normal;
+  }
 }
 
 .start-card-row button svg {
@@ -7550,10 +7564,10 @@ button.hint-btn {
 
   /* The switch wears the colour it draws in, so the mode and its marks are
      plainly the same thing. */
-  .board-draw-toggle.active {
+  .board-draw-controls .board-draw-toggle.active {
     border-color: rgba(59, 130, 246, 0.85);
     background: rgba(59, 130, 246, 0.16);
-    color: #93c5fd;
+    color: var(--draw-toggle-ink);
   }
 
   /* Sideways on a phone the pair lives in the bottom bar's single row (see

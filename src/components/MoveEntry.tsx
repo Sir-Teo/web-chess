@@ -4,11 +4,12 @@ import { moveEntryExplanation, parseMoveEntry } from '../engine/moveEntry'
 import { isCompositionKey, isPlainShortcut } from './shortcutKeys'
 import './MoveEntry.css'
 
-export function MoveEntry({ fen, onMove, disabled = false, disabledReason = 'The board is not taking moves right now.' }: {
+export function MoveEntry({ fen, onMove, disabled = false, disabledReason = 'The board is not taking moves right now.', browsingHistory = false }: {
   fen: string
   onMove: (move: Move) => boolean
   disabled?: boolean
   disabledReason?: string
+  browsingHistory?: boolean
 }) {
   const id = useId()
   const input = useRef<HTMLInputElement>(null)
@@ -89,6 +90,7 @@ export function MoveEntry({ fen, onMove, disabled = false, disabledReason = 'The
         {error && <p id={`${id}-error`} className="error-copy" role="alert">{error}</p>}
         {disabled && <p id={`${id}-unavailable`} role="status">{disabledReason}</p>}
         <p id={`${id}-help`} className="move-entry-help">
+          {browsingHistory && !disabled ? 'Viewing an earlier move — entering a move here plays from this position. ' : ''}
           Press <kbd>Enter</kbd> to play or <kbd>Esc</kbd> to clear.
           {' '}Castle with <strong>O-O</strong>. Promote with {promotionSquare}=Q or {promotionUci}.
         </p>

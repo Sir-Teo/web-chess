@@ -48,6 +48,8 @@
   --success-subtle: rgba(16, 185, 129, 0.12);
   --info: #3b82f6;
   --info-subtle: rgba(59, 130, 246, 0.12);
+  --threat-ink: #a78bfa;
+  --draw-toggle-ink: #93c5fd;
 
   /* ── Glass and depth ────────────────────────────────
      The highlights, scrims and insets App.css used to write as literals.
@@ -228,6 +230,8 @@
   --success-subtle: rgba(4, 120, 87, 0.10);
   --info: #1d4ed8;
   --info-subtle: rgba(29, 78, 216, 0.10);
+  --threat-ink: #6d28d9;
+  --draw-toggle-ink: #1d4ed8;
 
   --glass-1: rgba(15, 23, 42, 0.03);
   --glass-2: rgba(15, 23, 42, 0.045);
@@ -333,7 +337,7 @@ body {
   padding: 1rem;
   background:
     radial-gradient(circle at 50% 0%, rgba(45, 212, 191, 0.12), transparent 34rem),
-    linear-gradient(180deg, #101218 0%, var(--bg-base) 100%);
+    linear-gradient(180deg, var(--bg-surface) 0%, var(--bg-base) 100%);
 }
 
 .app-error-card {

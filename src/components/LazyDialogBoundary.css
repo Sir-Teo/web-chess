@@ -1,9 +1,9 @@
 .dialog-chunk-error {
   position: fixed;
   left: 50%;
-  bottom: 1.25rem;
+  bottom: 3.4rem;
   transform: translateX(-50%);
-  z-index: 60;
+  z-index: 2100;
   /* Fixed, so `100%` is the initial containing block; `100vw` would add a
      classic scrollbar's width to the room this toast thinks it has. */
   max-width: min(30rem, calc(100% - 2rem));

@@ -115,6 +115,15 @@ describe('LibraryDialog', () => {
         expect(render()).toMatch(/Export backup/)
         expect(render()).toContain('disabled=""')
     })
+
+    it('marks the current game as already saved when it is already in the library', () => {
+        const html = render({
+            games: [createLibraryGame('Evergreen', PGN, 1)],
+            currentPgn: PGN,
+            suggestedName: 'Anderssen vs Dufresne',
+        })
+        expect(html).toContain('disabled="" title="This game is already in the library. Type a name to save another copy.">Save</button>')
+    })
 })
 
 describe('when the browser will not store anything', () => {

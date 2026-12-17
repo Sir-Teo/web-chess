@@ -28,7 +28,7 @@ export const MARK_COLORS = {
   /** Shift. For the second idea in a position — the reply, the other plan. */
   alternate: '#e879f9',
   /** Control or Option. A third, for anything the first two are already saying. */
-  tertiary: '#f8fafc',
+  tertiary: '#0891b2',
 } as const
 
 export type MarkColor = (typeof MARK_COLORS)[keyof typeof MARK_COLORS]

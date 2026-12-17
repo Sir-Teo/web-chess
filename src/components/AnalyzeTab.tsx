@@ -32,6 +32,7 @@ import type { LichessLoginState } from '../hooks/useLichessLogin'
 import type { OpeningExplorerState } from '../hooks/useOpeningExplorer'
 import type { EngineLine } from '../hooks/useStockfishEngine'
 import type { useTablebase } from '../hooks/useTablebase'
+import { AnalysisGuide } from './AnalysisGuide'
 import { HorizontalWdlBar } from './HorizontalWdlBar'
 import { IconAlert, IconBarChart, IconDownload, IconKing, IconPlay, IconSearch, IconStop, IconSwords, IconZap } from './icons'
 import { MoveListTree } from './MoveListTree'
@@ -182,6 +183,7 @@ export function AnalyzeTab({
 }: AnalyzeTabProps) {
   return (
     <>
+      {analysisExperience === 'beginner' && <AnalysisGuide />}
       {/* The review is the reason most games are brought here, so
           it is offered from this tab until it has run, and while
           on offer it is the primary action, above Analyze. */}

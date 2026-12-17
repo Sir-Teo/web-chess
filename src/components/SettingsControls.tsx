@@ -440,7 +440,7 @@ export function SettingsControls({
                 disabled={!showBoardArrows}
                 onChange={e => setShowTopMoveArrows(e.target.checked)}
               />
-              <span>Show top move arrows (live score colors)</span>
+              <span>Show top move arrows (live score colours)</span>
             </label>
             {showBoardArrows && showTopMoveArrows && (
               <label className="control">

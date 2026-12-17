@@ -468,6 +468,23 @@ export function useGameTree(startFen?: string) {
         return new Chess(currentSurvives ? tree.nodes.get(tree.currentId)!.fen : fallback.fen)
     }, [publishTree])
 
+    /** Remove a node and its descendants (used by Play-mode Take back), landing on its parent. */
+    const pruneSubtree = useCallback((id: string): Chess | null => {
+        const tree = treeRef.current
+        const removal = removeSubtree(tree.nodes, id)
+        if (!removal) return null
+
+        const fallback = removal.nodes.get(removal.fallbackId)
+        if (!fallback) return null
+
+        publishTree({
+            ...tree,
+            nodes: removal.nodes,
+            currentId: removal.fallbackId,
+        })
+        return new Chess(fallback.fen)
+    }, [publishTree])
+
     /** Reset tree to a fresh starting position */
     const reset = useCallback((fen?: string) => {
         publishTree(makeTree(fen))
@@ -499,6 +516,7 @@ export function useGameTree(startFen?: string) {
         setNodeQualities,
         promoteToMainLine,
         deleteVariation,
+        pruneSubtree,
         reset,
     }), [
         addMove,
@@ -515,6 +533,7 @@ export function useGameTree(startFen?: string) {
         nodesSnapshot,
         pathToNode,
         promoteToMainLine,
+        pruneSubtree,
         reset,
         root,
         setNodeQuality,

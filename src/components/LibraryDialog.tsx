@@ -306,12 +306,13 @@ export function LibraryDialog({
     }
 
     const currentKey = sameGameKey(currentPgn)
-    const alreadySaved = savedPgn !== null && savedPgn === currentKey && !name.trim()
+    const inLibrary = Boolean(currentKey) && loaded && games.some(game => sameGameKey(game.pgn) === currentKey)
+    const alreadySaved = ((savedPgn !== null && savedPgn === currentKey) || inLibrary) && !name.trim()
 
     const handleSave = () => {
         if (!currentPgn || !loaded) return
         const typedName = name.trim()
-        if (savedPgnRef.current === currentKey && (!typedName || savedNameRef.current === typedName)) return
+        if (((savedPgnRef.current === currentKey && (!typedName || savedNameRef.current === typedName)) || (inLibrary && !typedName))) return
         nameInputRef.current?.focus()
         // An empty field saves under the name the field is showing: the
         // placeholder is the app's suggestion, and it knows the opening,
@@ -645,7 +646,14 @@ export function LibraryDialog({
                                             <button
                                                 type="button"
                                                 className="btn-cancel library-confirm-delete"
-                                                onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault() }}
+                                                onKeyDown={event => {
+                                                    if (event.key === 'Enter' && event.repeat) event.preventDefault()
+                                                    if (event.key === 'Escape' && isPlainShortcut(event.nativeEvent) && !isCompositionKey(event.nativeEvent)) {
+                                                        event.preventDefault()
+                                                        event.stopPropagation()
+                                                        setConfirmingDelete(null)
+                                                    }
+                                                }}
                                                 onClick={event => {
                                                     const trigger = event.currentTarget
                                                     const row = trigger.closest('.library-row')

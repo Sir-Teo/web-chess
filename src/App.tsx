@@ -94,7 +94,6 @@ import {
   writeAutoSavedGame,
 } from './engine/autoSave'
 import { AutoSaveStatus } from './components/AutoSaveStatus'
-import { AnalysisGuide, GraphEstimateGuide } from './components/AnalysisGuide'
 import { type LibraryWriteResult, useGameLibrary } from './hooks/useGameLibrary'
 import { FEN_PARSE_ERROR, validateFenForAnalysis } from './engine/fen'
 import { buildImportSweepTargets, countImportSweepCandidates, type ImportSweepTarget } from './engine/importSweep'
@@ -286,6 +285,7 @@ const loadTrendGraphs = trendGraphsChunk.load
 const WinrateGraph = trendGraphsChunk.part(graphs => graphs.WinrateGraph)
 const WdlProgressGraph = trendGraphsChunk.part(graphs => graphs.WdlProgressGraph)
 const MoveTimesGraph = trendGraphsChunk.part(graphs => graphs.MoveTimesGraph)
+const GraphEstimateGuide = trendGraphsChunk.part(graphs => graphs.GraphEstimateGuide)
 function GraphPlaceholder() {
   return <div className="graph-wrap" aria-busy="true"><div className="graph-scroll"><div className="winrate-graph" /></div></div>
 }
@@ -1618,21 +1618,23 @@ function App() {
         e.preventDefault()
         // A held toggle acts once; move-navigation arrows still repeat.
         if (e.repeat) return
-        if (workspaceMode === 'play') {
+        if (workspaceMode === 'play'
+          && (gameModeRef.current !== 'human-vs-human' || Boolean(clockRef.current))
+          && !readBoardEnding() && !endedOffBoardRef.current) {
           // Step holds the AI between replies while a human clock can still
           // run. A running clock must pause on the first Space press.
           if (pausedRef.current && !clockRef.current?.running) resume()
           else pause()
           return
         }
-        // Nothing is on move in Analysis, so Space walks the moves that are
-        // already there.
+        // Nothing is on move in Analysis or untimed/ended Pass-and-Play, so
+        // Space walks the moves that are already there.
         setAutoplay(value => !value)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [closeCommandPalette, endTouchDrawing, goFirst, goLast, goPrev, goNext, goSiblingVariation, openCommandPalette, openKeyboardGuide, pause, resume,
+  }, [closeCommandPalette, endTouchDrawing, goFirst, goLast, goPrev, goNext, goSiblingVariation, openCommandPalette, openKeyboardGuide, pause, readBoardEnding, resume,
     shortcutsSuspended, showCommandPalette, touchDrawing, workspaceMode])
 
   const closeSettings = useCallback(() => {
@@ -2249,10 +2251,11 @@ function App() {
     if (endedOffBoardRef.current) return
 
     const target = line[line.length - 1 - plies]
+    const undone = line[line.length - plies]
     if (!target) return
 
     cancelPendingAiMove()
-    const chess = tree.navigateTo(target.id)
+    const chess = (undone ? tree.pruneSubtree(undone.id) : null) ?? tree.navigateTo(target.id)
     syncGameToNode(chess)
     // A takeback leaves the undone move ahead of the cursor, so the
     // end-of-line rule that turns the board after a move cannot see it.
@@ -2289,6 +2292,7 @@ function App() {
       playerColor,
       gameOver: Boolean(readBoardEnding()) || Boolean(endedOffBoardRef.current),
       engineReady: aiPlayerStatusRef.current === 'ready',
+      engineFailed: aiPlayerStatusRef.current === 'error',
       busy: isHinting,
     })) return
 
@@ -2344,6 +2348,7 @@ function App() {
     playerColor,
     gameOver: isGameOver || Boolean(endedOffBoard),
     engineReady: aiPlayerStatus === 'ready',
+    engineFailed: aiPlayerStatus === 'error',
     busy: isHinting,
   })
   const hintSan = hintMove ? uciToSan(fen, hintMove) : null
@@ -3805,14 +3810,16 @@ function App() {
   const engineBusyDisabledReason = status === 'analyzing'
     ? 'The engine is mid-search. Stop the analysis first.'
     : status === 'unloaded' ? 'Load the engine before sending console commands.'
-      : status !== 'ready' ? 'Wait for the engine to finish loading.'
-        : queueLength > 0 ? 'Wait for the pending engine command to finish.' : null
+      : status === 'error' ? 'The analysis engine is unavailable. Retry or switch profiles.'
+        : status !== 'ready' ? 'Wait for the engine to finish loading.'
+          : queueLength > 0 ? 'Wait for the pending engine command to finish.' : null
   const engineReleaseDisabledReason = isBatchReviewing || pendingGameReview || isImportingGame
     || importSweepProgress.done < importSweepProgress.total
     ? 'Finish or stop the current review or import analysis before releasing the engine.'
-    : status !== 'ready' || queueLength > 0
-      ? 'Finish loading or stop the current engine command before releasing the engine.'
-      : null
+    : status === 'error' ? 'The analysis engine is unavailable. Retry or switch profiles.'
+      : status !== 'ready' || queueLength > 0
+        ? 'Finish loading or stop the current engine command before releasing the engine.'
+        : null
   const expertCommandDisabledReason = expertModeEnabled
     ? engineBusyDisabledReason
     : 'Expert mode only: these commands take the engine over for a while.'
@@ -3896,6 +3903,8 @@ function App() {
    * one has positions it never searched, and a saved review reopened was
    * added when it was made.
    */
+  const completedDeckReviewRef = useRef<{ report: NonNullable<typeof currentReviewReport>; lineEndId: string; review: Omit<ReviewToAdd, 'sides'>; rootId?: string } | null>(null)
+  const deckDeclinedReportRef = useRef<typeof currentReviewReport>(null)
   useEffect(() => {
     const report = reviewRunReportRef.current
     if (!report || isBatchReviewing || currentReviewReport !== report) return
@@ -3913,6 +3922,8 @@ function App() {
       depth: currentReviewReport.settings.depth,
       lineKey: reviewLineKey(line),
     }
+    completedDeckReviewRef.current = { report, lineEndId, review, rootId: line[0]?.id }
+    deckDeclinedReportRef.current = null
     const decision = decideDeckSides({ headers: pgnHeaders, myNames: playerNames, rootId: line[0]?.id, playedHere: playedHereRef.current })
     if (decision.kind === 'ask') {
       deckReviewRef.current = { lineEndId, review, white: decision.white, black: decision.black }
@@ -3926,6 +3937,16 @@ function App() {
     }
     sendReviewToDeck(lineEndId, review, decision.sides)
   }, [currentReviewReport, isBatchReviewing, pgnHeaders, playerNames, reviewLineNodes, reviewRows, sendReviewToDeck])
+  useEffect(() => {
+    const completed = completedDeckReviewRef.current
+    if (!completed || isBatchReviewing || currentReviewReport !== completed.report) return
+    if (deckDeclinedReportRef.current === completed.report) return
+    const decision = decideDeckSides({ headers: pgnHeaders, myNames: playerNames, rootId: completed.rootId, playedHere: playedHereRef.current })
+    if (decision.kind === 'ask' && deckOffer?.offer.kind !== 'ask') {
+      deckReviewRef.current = { lineEndId: completed.lineEndId, review: completed.review, white: decision.white, black: decision.black }
+      setDeckOffer({ lineEndId: completed.lineEndId, offer: { kind: 'ask', white: decision.white, black: decision.black } })
+    }
+  }, [currentReviewReport, deckOffer?.offer.kind, isBatchReviewing, pgnHeaders, playerNames])
   /** "I was White": the moves go to the deck, and the name is remembered for the next game. */
   const chooseDeckSides = useCallback((sides: DeckSide[]) => {
     const pending = deckReviewRef.current
@@ -3936,6 +3957,7 @@ function App() {
     sendReviewToDeck(pending.lineEndId, pending.review, sides)
   }, [sendReviewToDeck])
   const declineDeck = useCallback(() => {
+    deckDeclinedReportRef.current = completedDeckReviewRef.current?.report ?? null
     deckReviewRef.current = null
     setDeckOffer(null)
   }, [])
@@ -3993,10 +4015,11 @@ function App() {
   const pinnedNextFault = pinnedNextRow && isReviewFault(pinnedNextRow) ? pinnedNextRow : undefined
   const reviewMoveLabel = (row: ReviewRow) => `${row.moveNumber}${row.sideToMove === 'w' ? '.' : '...'} ${row.san}`
   const pinnedReviewMove = pinnedReviewRow ? reviewMoveLabel(pinnedReviewRow) : null
-  // On a phone the Review tab pins a small copy of the board above its list
-  // while there is a review to read, so stepping through the list does not
-  // have to scroll the full board into view and push the list off-screen.
-  const pinnedReviewBoardShown = isMobileLayout && workspaceMode === 'analysis' && analysisTab === 'review' && reviewRows.length > 0
+  // On a phone held upright the Review tab pins a small copy of the board above
+  // its list while there is a review to read; on a landscape phone the full
+  // board is already sticky beside the panel.
+  const pinnedReviewBoardShown = isMobileLayout && !isLandscapePhoneViewport(viewport)
+    && workspaceMode === 'analysis' && analysisTab === 'review' && reviewRows.length > 0
   // It pins only while it leaves most of the scroller to the review: with large
   // text a pinned band could cover the control the reader just tabbed to.
   // Unpinned it still heads the tab, and review presses reveal the real board.
@@ -4356,6 +4379,9 @@ function App() {
   useEffect(() => {
     if (!clockFlagged) return
     cancelPendingAiMove()
+    setPendingPromotion(null)
+    setSelectedSquare(null)
+    setPremove(null)
     const result = flagPgnResult(clockFlagged, flagSurvivorCanMate)
     setPgnHeaders(previous => (previous.Result === result ? previous : { ...previous, Result: result }))
   }, [cancelPendingAiMove, clockFlagged, flagSurvivorCanMate, setPgnHeaders])
@@ -4369,6 +4395,7 @@ function App() {
     const now = Date.now()
     setClock(previous => (previous ? pauseClock(previous, now) : previous))
     cancelPendingAiMove()
+    setPendingPromotion(null)
     setPremove(null)
     setHintMove(null)
   }, [cancelPendingAiMove, game, gameMode, playerColor])
@@ -4594,10 +4621,11 @@ function App() {
       || (!byEngine && aiPlayerStatusRef.current !== 'ready'))
     setClock(previous => {
       if (!previous) return previous
+      const wasPaused = pausedRef.current && previous.running === null
       const next = ended ? moveEndedGame(previous, move.color, now) : moveMade(previous, move.color, now)
       // Bank the move and increment, then hold an opponent who cannot move at
-      // that same instant. Waiting for a later effect would charge boot time.
-      return holdNextClock ? pauseClock(next, now) : next
+      // that same instant or a clock the reader deliberately paused.
+      return holdNextClock || wasPaused ? pauseClock(next, now) : next
     })
   }, [gameMode, playMoveSound, playerColor, readBoardEnding, workspaceMode])
   // Reached from the AI loop, which is an effect that must not re-install
@@ -4880,9 +4908,9 @@ function App() {
    * Analysis is as clear an "I am done with this" as pressing Stop.
    */
   useEffect(() => {
-    if (workspaceMode === 'analysis') return
+    if (workspaceMode === 'analysis' && analysisTab !== 'engine-lab') return
     setDrill(null)
-  }, [workspaceMode])
+  }, [analysisTab, workspaceMode])
 
   const drillLineForSide = (side: 'white' | 'black'): DrillLine | null =>
     drillableLine ? { moves: drillableLine.moves, side, rootTurn: drillableLine.rootTurn } : null
@@ -4944,7 +4972,7 @@ function App() {
 
   const applyHumanMove = useCallback(
     (from: Square, to: Square, promotion?: PromotionPiece) => {
-      if (workspaceMode === 'play' && readBoardEnding()) return false
+      if (workspaceMode === 'play' && (readBoardEnding() || endedOffBoardRef.current)) return false
       const beforeFen = game.fen()
       let move: Move | null
       try {
@@ -5193,7 +5221,7 @@ function App() {
   )
 
   const onPieceDrop = useCallback((sourceSquare: Square, targetSquare: Square, pieceType: string) => {
-    if (pendingPromotion) return false
+    if (pendingPromotion || reviewPracticeChecking) return false
     if (sourceSquare === targetSquare) return false
     if (premoveAllowed) {
       // Not a move: the position it belongs to has not happened yet. Held, and
@@ -5218,7 +5246,7 @@ function App() {
     }
 
     return applyHumanMove(sourceSquare, targetSquare)
-  }, [applyHumanMove, beginPromotion, endedOffBoard, game, gameMode, isAiThinking, paused, pendingPromotion, playerColor, premoveAllowed, isGameOver, workspaceMode])
+  }, [applyHumanMove, beginPromotion, endedOffBoard, game, gameMode, isAiThinking, paused, pendingPromotion, playerColor, premoveAllowed, reviewPracticeChecking, isGameOver, workspaceMode])
 
   const handleBoardDrop = useCallback(({ sourceSquare, targetSquare, piece }: PieceDropHandlerArgs) => {
     if (!targetSquare) return false
@@ -6131,6 +6159,8 @@ function App() {
       setResignedBy(null)
       setPremove(null)
       setHintMove(null)
+      setBlunderNudge(null)
+      lastAiSearchRef.current = null
       setPendingShallowAnalyzeFen(null)
       setSampleLoadError(null)
       setPendingPromotion(null)
@@ -6475,6 +6505,8 @@ function App() {
       setResignedBy(null)
       setPremove(null)
       setHintMove(null)
+      setBlunderNudge(null)
+      lastAiSearchRef.current = null
       setPgnHeaders({})
       clearImportSweep()
       clearBatchReview()
@@ -6540,6 +6572,8 @@ function App() {
     setClock(null)
     setResignedBy(null)
     setPremove(null)
+    setBlunderNudge(null)
+    lastAiSearchRef.current = null
     setPgnHeaders({})
     clearImportSweep()
     clearBatchReview()
@@ -6753,6 +6787,8 @@ function App() {
       setResignedBy(null)
       setPremove(null)
       setHintMove(null)
+      setBlunderNudge(null)
+      lastAiSearchRef.current = null
       setPgnHeaders({})
       clearImportSweep()
       clearBatchReview()
@@ -6878,6 +6914,8 @@ function App() {
     setPendingPonderFen(null)
     setIsImportingGame(false)
     setPendingPromotion(null)
+    setBlunderNudge(null)
+    lastAiSearchRef.current = null
     clearBoardSelection()
     pausedRef.current = false
     setPaused(false)
@@ -7010,7 +7048,9 @@ function App() {
 
   const toggleAutoplay = useCallback(() => setAutoplay(value => !value), [])
   const autoplayReason = aiEnabled
-    ? 'The engine is playing; pause it instead.'
+    ? aiPlayerStatus === 'error'
+      ? 'The opponent engine is unavailable.'
+      : 'The engine is playing; pause it instead.'
     : !canGoForward && !autoplay
       ? 'No moves ahead of this position.'
       : null
@@ -7149,8 +7189,8 @@ function App() {
     },
     {
       id: 'open-chess-com',
-      label: 'Open in chess.com',
-      hint: 'This position, on the chess.com analysis board',
+      label: 'Open in Chess.com',
+      hint: 'This position, on the Chess.com analysis board',
       keywords: ['chess.com', 'chesscom', 'external', 'second opinion'],
       run: openInChessCom,
     },
@@ -8139,6 +8179,7 @@ function App() {
     status: playEngineStatus,
     difficultyLabel: aiDifficultyLabel,
     threadCount: aiPlayer.threadCount,
+    aiVsAi: gameMode === 'ai-vs-ai',
   })
   const bottomStatusTitle = engineEnabled
     ? profileMessage
@@ -8672,7 +8713,7 @@ function App() {
             <div className="panel-content">
               {showEvaluationGraphs && (<>
               {graphsUseReview && <p className="panel-copy small" data-testid="graph-evaluation-source">Review evaluations</p>}
-              <GraphEstimateGuide />
+              <Suspense fallback={null}><GraphEstimateGuide /></Suspense>
               <section className="analytics-card">
                 <header className="section-heading">
                   <h2><span className="section-icon"><IconTrendingUp /></span> White score</h2>
@@ -8919,7 +8960,7 @@ function App() {
                 </span>
               )}
               {clock && workspaceMode === 'play' && (
-                <ChessClock state={clock} paused={paused} orientation={orientation} />
+                <ChessClock state={clock} paused={paused} ended={Boolean(gameResultLabel)} orientation={orientation} />
               )}
               {/* Not on the first screen: nothing has been chosen there, and
                   it read "Human vs Human" beside a card offering Stockfish. */}
@@ -9386,7 +9427,6 @@ function App() {
                   disabledReason={moveEntryDisabledReason}
                   onMove={move => applyHumanMove(move.from, move.to, move.promotion as PromotionPiece | undefined)} />
               )}
-              {workspaceMode === 'analysis' && analysisExperience === 'beginner' && analysisTab === 'analyze' && <AnalysisGuide />}
               {workspaceMode === 'play' && (
                 <>
                   {/* The end of a game is where "how did I do?" gets asked, and
@@ -9526,6 +9566,7 @@ function App() {
                   {!gameResultLabel && gameMode !== 'ai-vs-ai' && (
                     <MoveEntry fen={fen} disabled={boardInputLocked || Boolean(pendingPromotion)}
                       disabledReason={moveEntryDisabledReason}
+                      browsingHistory={canGoForward}
                       onMove={move => applyHumanMove(move.from, move.to, move.promotion as PromotionPiece | undefined)} />
                   )}
                   <div className="engine-lab-card">
@@ -9546,7 +9587,9 @@ function App() {
                           aria-disabled={aiPlayer.retrying || undefined}
                           aria-busy={aiPlayer.retrying || undefined}
                           aria-describedby="play-opponent-report">
-                          {aiPlayer.retrying ? 'Retrying opponent…' : 'Retry opponent'}
+                          {gameMode === 'ai-vs-ai'
+                            ? (aiPlayer.retrying ? 'Retrying engines…' : 'Retry engines')
+                            : (aiPlayer.retrying ? 'Retrying opponent…' : 'Retry opponent')}
                         </button>
                       </div>
                     )}
@@ -9738,6 +9781,7 @@ function App() {
                     <PinnedReviewBoard
                       ref={pinnedReviewBoardRef}
                       sticky={pinnedReviewBoardSticks}
+                      blindfold={blindfold}
                       fen={fen}
                       orientation={orientation}
                       lastMove={currentBoardMove}
@@ -9938,6 +9982,9 @@ function App() {
                       expertCommandDisabledReason={expertCommandDisabledReason}
                       options={labOptions}
                       onSetOption={setLabOption}
+                      boardTheme={boardTheme}
+                      pieces={pieceArt?.board}
+                      blindfold={blindfold}
                     />
                   </Suspense>
                 </LazyDialogBoundary>

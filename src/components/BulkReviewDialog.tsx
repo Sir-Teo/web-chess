@@ -146,7 +146,7 @@ export function BulkReviewDialog({
   const showForm = !asking && (!queue || wantsForm)
   const username = usernames[source] ?? ''
   const usernameValid = Boolean(normalizeArchiveUsername(username))
-  const games = clampArchiveGameCount(Number(count))
+  const games = clampArchiveGameCount(count.trim() === '' ? DEFAULT_BULK_GAMES : Number(count))
   const askedPlayers = asking ? playersByGames(asking.pgns).slice(0, 8) : []
 
   const fetchAndStart = async (event: { preventDefault: () => void }) => {
@@ -162,7 +162,8 @@ export function BulkReviewDialog({
     setFetching(true)
     try {
       const pgns = await fetchArchiveGames(source, name, games, { signal: controller.signal })
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || fetchAbort.current !== controller) return
+      setFetching(false)
       if (!pgns.length) {
         setError(`${label} has no public games for “${name}”.`)
         return
@@ -170,18 +171,21 @@ export function BulkReviewDialog({
       writeStorage(ARCHIVE_PREFERENCES_STORAGE_KEY, JSON.stringify(archivePreferencesAfterFetch(readArchivePreferences(), source, name, games)))
       setBusy('Making the list…')
       const started = await start({ pgns, source, name, depth })
+      if (fetchAbort.current !== controller) return
       // Your username is your name: a game from that site reviewed later knows whose moves are yours.
       onRememberName(name)
       setWantsForm(false)
       setMessage(startedText(started))
     } catch (reason) {
-      if (!controller.signal.aborted) setError(errorText(reason, 'Those games could not be fetched.'))
+      if (!controller.signal.aborted && fetchAbort.current === controller) {
+        setError(errorText(reason, 'Those games could not be fetched.'))
+      }
     } finally {
       if (fetchAbort.current === controller) {
         fetchAbort.current = null
         setFetching(false)
+        setBusy(null)
       }
-      setBusy(null)
     }
   }
 
@@ -372,6 +376,7 @@ export function BulkReviewDialog({
             fetching
               ? <button type="button" className="btn-cancel" onClick={() => {
                 fetchAbort.current?.abort()
+                fetchAbort.current = null
                 setFetching(false)
                 setBusy(null)
                 setMessage('Fetch cancelled.')

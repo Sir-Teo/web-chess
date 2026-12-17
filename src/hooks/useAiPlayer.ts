@@ -628,7 +628,9 @@ export function useAiPlayer(enabled = true, full = false, nativeClock = false, p
                     const parsed = parseInfoLine(line)
                     if (parsed?.pv[0]) {
                         const held = searchLinesRef.current.get(parsed.multipv)
-                        if (!held || parsed.depth >= held.depth) searchLinesRef.current.set(parsed.multipv, parsed)
+                        if (!held || (parsed.depth >= held.depth && (!parsed.scoreBound || held.scoreBound))) {
+                            searchLinesRef.current.set(parsed.multipv, parsed)
+                        }
                     }
                 }
 

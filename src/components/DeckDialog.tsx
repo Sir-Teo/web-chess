@@ -235,9 +235,11 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged, o
     const id = card.id
     const removed = await write(current => ({ remove: [id], removed: withRemovedCard(current.removed, id) }))
     if (!removed) return
-    setSession(ids => [...ids.slice(0, at).filter(known => known !== id), ...ids.slice(at).filter(known => known !== id)])
+    const removedBefore = session.slice(0, at).filter(known => known === id).length
+    setSession(ids => ids.filter(known => known !== id))
+    if (removedBefore > 0) setAt(index => Math.max(0, index - removedBefore))
     setAnswer(READY)
-  }, [answer.status, at, card, write])
+  }, [answer.status, at, card, session, write])
 
   if (!open) return null
 
@@ -303,7 +305,7 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged, o
                 In {card.title || 'a reviewed game'}, {card.moveLabel} was {DECK_LABEL_WORDS[card.label]}
                 {card.games.length > 1 ? `, played in ${card.games.length} games` : ''}. Find a better move.
               </p>
-              <PracticeBoard key={at} position={position} side={card.side} theme={theme} pieces={pieces}
+              <PracticeBoard key={`${at}:${card.id}`} position={position} side={card.side} theme={theme} pieces={pieces}
                 enabled={canMove} highlighted={highlighted} onMove={attempt} />
               <p id={statusId} className={`deck-status deck-status-${answer.status}`} role="status" aria-live="polite">
                 {answer.message}
@@ -321,7 +323,7 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged, o
             <button type="button" className="btn-cancel" onClick={onClose}>Close</button>
             {resolved ? (
               // Mounted when the card is answered, so focus lands on the way on.
-              <button type="button" className="btn-primary deck-next" onClick={next} autoFocus aria-describedby={statusId}>
+              <button type="button" className="btn-start deck-next" onClick={next} autoFocus aria-describedby={statusId}>
                 {remaining > 1 ? 'Next card' : 'Finish'}
               </button>
             ) : (

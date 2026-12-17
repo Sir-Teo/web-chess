@@ -2,7 +2,7 @@
     overflow-wrap: anywhere;
 }
 .play-out-dialog .deck-board {
-    width: min(100%, 22rem, max(12rem, 44dvh));
+    width: min(100%, 20rem, max(12rem, 36dvh));
 }
 .play-out-dialog .deck-card {
     gap: .55rem;

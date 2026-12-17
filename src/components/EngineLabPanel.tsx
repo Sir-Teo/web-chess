@@ -6,6 +6,8 @@ import { EngineDownloads } from './EngineDownloads'
 import { lazy, Suspense, useState, useId, type ComponentProps, type MutableRefObject, type RefObject } from 'react'
 import * as checks from '../engine/labCommands'
 import { engineProfiles, resolveProfile, type EngineCapabilities, type EngineProfileId } from '../engine/profiles'
+import type { BoardTheme } from '../engine/boardThemes'
+import type { PieceRenderObject } from 'react-chessboard'
 import { EngineConsoleOutput } from './EngineConsoleOutput'
 import { EngineOptionControl } from './EngineOptionControl'
 import { IconPlay, IconSettings, IconKing } from './icons'
@@ -70,6 +72,9 @@ export type EngineLabPanelProps = {
   expertCommandDisabledReason: string | null
   options: readonly EngineOption[]
   onSetOption: (name: string, value?: string | number | boolean, mode?: 'batch') => void
+  boardTheme: BoardTheme
+  pieces?: PieceRenderObject
+  blindfold: boolean
 }
 
 export default function EngineLabPanel(props: EngineLabPanelProps) {
@@ -80,7 +85,7 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
     error, command, history, outputLines, session, copiedText, lastRun, inputRef,
     historyCursorRef, historyDraftRef, historySelectRef, onRun, onDraftChange, onRecall, onStop,
     onCopy, onClear, onDownload, onClearHistory, busyDisabledReason, expertCommandDisabledReason,
-    options, onSetOption,
+    options, onSetOption, boardTheme, pieces, blindfold,
   } = props
   const errorId = useId()
   const helpId = useId()
@@ -95,7 +100,9 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
         <EngineBenchmark key={profile.id} profile={profile} />
         <details onToggle={e => { if (e.currentTarget.open) setVariantOpen(true) }}>
           <summary><IconKing aria-hidden="true"/><span>Chess960 board</span></summary>
-          {variantOpen && <Suspense fallback={<p>Loading Chess960…</p>}><Chess960Board /></Suspense>}
+          {variantOpen && <Suspense fallback={<p>Loading Chess960…</p>}>
+            <Chess960Board theme={boardTheme} pieces={pieces} blindfold={blindfold} />
+          </Suspense>}
         </details>
       </div>
       <div className="engine-lab-card lab-support">
@@ -189,7 +196,13 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
             }}
             placeholder="go depth 16"
           />
-          <button type="submit">Send</button>
+          <button
+            type="submit"
+            disabled={Boolean(busyDisabledReason)}
+            title={busyDisabledReason ?? undefined}
+          >
+            Send
+          </button>
           <button type="button" aria-label="Stop engine search" disabled={status !== 'analyzing'} title={status !== 'analyzing' ? 'No engine search is running.' : undefined} onClick={onStop}>Stop</button>
           <button
             type="button"

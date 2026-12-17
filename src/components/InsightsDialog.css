@@ -198,7 +198,7 @@
 
 .insights-repeat {
     display: grid;
-    grid-template-columns: 7.5rem 1fr;
+    grid-template-columns: minmax(0, min(7.5rem, 36%)) minmax(0, 1fr);
     gap: 0.75rem;
     align-items: start;
     padding: 0.5rem 0;
@@ -258,7 +258,7 @@
     }
 
     .insights-repeat {
-        grid-template-columns: 5.5rem 1fr;
+        grid-template-columns: minmax(0, min(5.5rem, 34%)) minmax(0, 1fr);
     }
 
     .insights-phase-costly {

@@ -93,4 +93,10 @@ describe('WatchControls', () => {
         expect(html).toContain('disabled=""')
         expect(html).toContain('Step')
     })
+
+    it('hides the AI paused badge in Step mode and once the game is over', () => {
+        expect(renderWatchControls({ paused: true, stepMode: true, aiSpeed: 'step' })).not.toContain('AI paused')
+        expect(renderWatchControls({ paused: true, isGameOver: true })).not.toContain('AI paused')
+        expect(renderWatchControls({ paused: true, stepMode: false, isGameOver: false })).toContain('AI paused')
+    })
 })

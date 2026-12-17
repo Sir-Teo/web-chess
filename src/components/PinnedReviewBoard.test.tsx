@@ -62,4 +62,12 @@ describe('PinnedReviewBoard', () => {
     expect(pending).toContain('<span class="board-quality-pill" hidden="">')
     expect(pending).not.toContain('quality-pending')
   })
+
+  it('hides pieces under blindfold mode while keeping the board and caption', () => {
+    const visible = render({ blindfold: false })
+    const hidden = render({ blindfold: true })
+    expect(visible).toContain('<svg')
+    expect(hidden).not.toContain('<svg')
+    expect(hidden).toContain('<strong>1. e4</strong>')
+  })
 })

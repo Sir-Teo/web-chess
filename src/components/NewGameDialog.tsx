@@ -219,6 +219,10 @@ export function NewGameDialog({
                                     />
                                 ))}
                             </div>
+                            <div className="difficulty-endpoints" aria-hidden="true">
+                                <span>{DIFFICULTY_LABELS[0]}</span>
+                                <span>{DIFFICULTY_LABELS[8]}</span>
+                            </div>
                             <p className="difficulty-desc">{DIFFICULTY_DESCRIPTIONS[difficulty]}</p>
                         </div>
                     )}

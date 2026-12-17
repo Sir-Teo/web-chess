@@ -14,6 +14,8 @@ type Props = {
   state: ClockState
   /** The session pause flag; Step can hold the AI while a human clock runs. */
   paused: boolean
+  /** The game has already ended on or off the board, so stopped clocks are final. */
+  ended?: boolean
   /** Which side sits at the top of the board, so the pair reads in board order. */
   orientation: 'white' | 'black'
 }
@@ -38,7 +40,7 @@ const SIDE_NAMES: Record<ClockSide, string> = { w: 'White', b: 'Black' }
  * whole reason `engine/chessClock` stores a bank and a start time rather than a
  * countdown.
  */
-export const ChessClock = memo(function ChessClock({ state, paused, orientation }: Props) {
+export const ChessClock = memo(function ChessClock({ state, paused, ended = false, orientation }: Props) {
   /**
    * The instant the faces are drawn for, kept in state rather than read during
    * render — a render has to be pure, and `Date.now()` in the body is exactly
@@ -113,7 +115,7 @@ export const ChessClock = memo(function ChessClock({ state, paused, orientation 
         A flagged or finished game also has no side counting, and neither is a
         pause; `paused` is what tells those apart, so it stays in the condition.
       */}
-      {paused && running === null && !state.flagged && (
+      {paused && running === null && !state.flagged && !ended && (
         <span className="clock-paused" role="status">Paused</span>
       )}
     </div>

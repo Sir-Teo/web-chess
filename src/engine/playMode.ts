@@ -147,6 +147,7 @@ export function hintDisabledReason({
   playerColor,
   gameOver,
   engineReady,
+  engineFailed = false,
   busy,
 }: {
   workspaceMode: 'play' | 'analysis'
@@ -155,6 +156,7 @@ export function hintDisabledReason({
   playerColor: PlayColor
   gameOver: boolean
   engineReady: boolean
+  engineFailed?: boolean
   busy: boolean
 }): string | null {
   // Checked before the engine, or Analysis reports the play engine as "still
@@ -165,6 +167,7 @@ export function hintDisabledReason({
   if (gameMode === 'ai-vs-ai') return 'Both sides are the engine; there is nobody to hint to.'
   if (gameOver) return 'This game is already over.'
   if (turn !== playerColor) return 'Wait for your turn.'
+  if (engineFailed) return 'The opponent engine is unavailable.'
   if (!engineReady) return 'The engine is still starting up.'
   if (busy) return 'Already looking.'
   return null
@@ -253,6 +256,7 @@ export function describePlayEngine({
   status,
   difficultyLabel,
   threadCount = 1,
+  aiVsAi = false,
 }: {
   profileName: string
   status: PlayEngineStatus
@@ -263,12 +267,16 @@ export function describePlayEngine({
    * the interesting case invisible.
    */
   threadCount?: number
+  aiVsAi?: boolean
 }): PlayEngineReport {
   if (status === 'error') {
     return {
       failed: true,
-      message: `${profileName} is unavailable, so there is nobody to play against. `
-        + 'Retry the opponent below to keep playing this game. Human vs Human and Analysis are still available.',
+      message: aiVsAi
+        ? `${profileName} is unavailable, so the engines cannot play. `
+          + 'Retry below to keep watching this game. Human vs Human and Analysis are still available.'
+        : `${profileName} is unavailable, so there is nobody to play against. `
+          + 'Retry the opponent below to keep playing this game. Human vs Human and Analysis are still available.',
     }
   }
 
