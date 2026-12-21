@@ -17218,6 +17218,15 @@ async function checkTheWinrateCardFollowsTheBoard(browser) {
       `the card read ${seen[0]}% at every ply, so this proves nothing about it following the board`)
     assert(new Set(wdlSeen).size > 1, 'WDL values did not move, so this does not test the card following its cursor')
 
+    // The rest of an imported game is searched in the background. Those
+    // searches used to take over the coach's lines and leave it empty after
+    // the last one, for as long as the reader stayed on the position.
+    await page.waitForFunction(() => !/Background graph sampling/.test(document.body.textContent || ''), undefined, { timeout: 30000 })
+    await page.waitForTimeout(300)
+    const settled = await readPair()
+    assert(Number.isFinite(settled.coach) && Math.abs(settled.card - settled.coach) <= 1,
+      `after the background searches the card says ${settled.card}% and the coach says ${settled.coach}%`)
+
     console.log(`  graph readings: winrate (${seen.join(', ')}%) and WDL White (${wdlSeen.join(', ')}%) follow the board and agree with their selected positions`)
 
     // An unscored new branch still has its evaluated root in both graphs.

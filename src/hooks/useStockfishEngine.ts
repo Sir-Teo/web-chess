@@ -130,6 +130,16 @@ export function reusableAnalysisCacheKey(request: AnalyzeRequest): string | null
 }
 
 /**
+ * Whether a search works through other positions of an imported game while the
+ * reader looks at one of them. Its scores are reported, but the lines and best
+ * move on screen stay with the position they were found for: publishing these
+ * emptied the coach, and once the last one finished nothing filled it again.
+ */
+export function searchesInBackground(purpose: AnalyzePurpose | undefined): boolean {
+  return purpose === 'import-sweep'
+}
+
+/**
  * Whether to send the thread count this device is sized for.
  *
  * Only when the worker has not been told one. The recommendation is a
@@ -551,7 +561,7 @@ export function useStockfishEngine(
 
   const publishLinesMap = useCallback(() => {
     const lines = new Map(liveLinesMapRef.current)
-    setLinesMap(lines)
+    if (!searchesInBackground(currentAnalysisPurposeRef.current)) setLinesMap(lines)
     // With another search waiting, these lines are cleared before anyone sees
     // them. Reporting them graded the game again on every step through it.
     if (!pendingAnalyzeRef.current) onLinesRef.current?.(lines)
@@ -934,11 +944,16 @@ export function useStockfishEngine(
 
       setStatus('analyzing')
       setActivePurpose(request.purpose)
-      resetLinesMap()
-      setLastBestMove(null)
-      setLastBestMoveFen(null)
-      setLastPonderMove(null)
-      setLastPonderMoveFen(null)
+      if (searchesInBackground(request.purpose)) {
+        clearLinesMapFlushTimer()
+        liveLinesMapRef.current = new Map()
+      } else {
+        resetLinesMap()
+        setLastBestMove(null)
+        setLastBestMoveFen(null)
+        setLastPonderMove(null)
+        setLastPonderMoveFen(null)
+      }
       currentAnalysisFenRef.current = request.fen
       currentAnalysisPurposeRef.current = request.purpose
       currentAnalysisModeRef.current = request.mode
@@ -1471,10 +1486,12 @@ export function useStockfishEngine(
           currentAnalysisCacheKeyRef.current = null
           // A search finished: whatever crashed before, this engine works.
           crashRestartsRef.current = 0
-          setLastBestMove(parsed?.bestMove ?? null)
-          setLastBestMoveFen(parsed?.bestMove ? currentAnalysisFenRef.current : null)
-          setLastPonderMove(parsed?.ponderMove ?? null)
-          setLastPonderMoveFen(parsed?.ponderMove ? currentAnalysisFenRef.current : null)
+          if (!searchesInBackground(currentAnalysisPurposeRef.current)) {
+            setLastBestMove(parsed?.bestMove ?? null)
+            setLastBestMoveFen(parsed?.bestMove ? currentAnalysisFenRef.current : null)
+            setLastPonderMove(parsed?.ponderMove ?? null)
+            setLastPonderMoveFen(parsed?.ponderMove ? currentAnalysisFenRef.current : null)
+          }
           isSearchingRef.current = false
           stopRequestedRef.current = false
 

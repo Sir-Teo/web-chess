@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { profileById, recommendedThreadCount } from '../engine/profiles'
-import { commandNeedsReadySentinel, isQueuedCommandDone, parseInfoLine, parseOptionLine, profileRuntimeMessage, reusableAnalysisCacheKey, shouldApplyRecommendedThreads, shouldReplaceLiveLine, shouldStopTimedOutSearchCommand, suspendsWhileHidden } from './useStockfishEngine'
+import { commandNeedsReadySentinel, isQueuedCommandDone, parseInfoLine, parseOptionLine, profileRuntimeMessage, reusableAnalysisCacheKey, searchesInBackground, shouldApplyRecommendedThreads, shouldReplaceLiveLine, shouldStopTimedOutSearchCommand, suspendsWhileHidden } from './useStockfishEngine'
 
 describe('Stockfish engine output parsing', () => {
   it('parses finite score, telemetry, WDL, and PV values from info lines', () => {
@@ -309,5 +309,14 @@ describe('the thread count this device is sized for', () => {
       isMobile: false,
     }
     expect(shouldApplyRecommendedThreads(recommendedThreadCount(single, capabilities), undefined)).toBe(false)
+  })
+})
+
+describe('background searches', () => {
+  it('keeps only the import sweep off the lines on screen', () => {
+    expect(searchesInBackground('import-sweep')).toBe(true)
+    for (const purpose of ['auto', 'manual', 'import-load', 'review-ponder', 'batch-review', 'threat', undefined] as const) {
+      expect(searchesInBackground(purpose), String(purpose)).toBe(false)
+    }
   })
 })
