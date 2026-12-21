@@ -196,7 +196,7 @@ import {
 } from './engine/lineDrill'
 import { ENGINE_CONSOLE_LINE_LIMIT } from './engine/labProtocol'
 import { aiSearchHistory, defaultOrientationForGameMode, describePlayEngine, hintDisabledReason, sideToMoveColor, takebackDisabledReason, takebackPlyCount, judgeMoveBetweenSearches, type AiSearchReading, type MoveJudgement } from './engine/playMode'
-import { useStockfishEngine } from './hooks/useStockfishEngine'
+import { useStockfishEngine, type EngineLine } from './hooks/useStockfishEngine'
 import { DIFFICULTY_LABELS, useAiPlayer, type AiDifficulty } from './hooks/useAiPlayer'
 import { sameNodeList, useGameTree, type GameNode } from './hooks/useGameTree'
 import { useOpening, useOpeningBook } from './hooks/useOpening'
@@ -1033,6 +1033,14 @@ function App() {
    */
   const evaluationsByFenRef = useRef(evaluationsByFen)
   evaluationsByFenRef.current = evaluationsByFen
+  /** Record a reading with the lines it came from, in the same render. */
+  const captureEngineLines = useCallback((published: ReadonlyMap<number, EngineLine>) => {
+    const primary = published.get(1) ?? [...published.values()].sort((a, b) => a.multipv - b.multipv)[0]
+    // A line that names no position has only the effect below to place it.
+    if (!primary?.fen) return
+    const recorded = engineLineToSnapshot(primary, primary.fen, Date.now())
+    if (recorded) setEvaluationsByFen(previous => recordEvaluation(previous, recorded.fen, recorded.snapshot))
+  }, [])
   const [pgnHeaders, setPgnHeaders] = useState<Record<string, string>>({})
 
   // ── Game mode ────────────────────────────────────────
@@ -1710,7 +1718,7 @@ function App() {
     lastBestMoveFen,
     lastPonderMoveFen,
     resolvedProfile: analysisEngineProfile,
-  } = useStockfishEngine(engineProfile, engineEnabled)
+  } = useStockfishEngine(engineProfile, engineEnabled, captureEngineLines)
   /**
    * The analysis engine's files, fetched in idle time after the first press
    * while Play is on screen (`enginePrefetch.ts`), so that "Analysis board"
@@ -2440,6 +2448,11 @@ function App() {
     if (primaryLine?.purpose === 'threat') return
     const recorded = engineLineToSnapshot(primaryLine, fen, Date.now())
     if (!recorded) return
+    // `captureEngineLines` has normally recorded this already, with the lines.
+    // This is for lines that arrive another way, such as a cached search. Asked
+    // before setting state, because React may render once to find nothing new.
+    const known = evaluationsByFenRef.current
+    if (recordEvaluation(known, recorded.fen, recorded.snapshot) === known) return
 
     setEvaluationsByFen(prev => recordEvaluation(prev, recorded.fen, recorded.snapshot))
     // Depends on the whole line rather than a dozen of its fields. That runs the
@@ -3640,9 +3653,12 @@ function App() {
     [analysisTab, reviewLineNodes, workspaceMode],
   )
   const reviewOpening = useOpening(reviewLineFenPath, reviewLineFenPath.length > 1)
+  // By value: grading a move replaces its node, and a new list for the same
+  // moves restarted the opening-book lookups below, dropping any in flight.
+  const reviewLineUciKey = reviewLineNodes.slice(1).map(node => node.uci).filter(Boolean).join(' ')
   const reviewLineUciMoves = useMemo(
-    () => reviewLineNodes.slice(1).map(node => node.uci).filter(Boolean),
-    [reviewLineNodes],
+    () => (reviewLineUciKey ? reviewLineUciKey.split(' ') : []),
+    [reviewLineUciKey],
   )
   // Read by `startBatchReview`, which is reached from an effect and from the
   // command palette and must not take a new identity on every navigation.
@@ -8098,7 +8114,7 @@ function App() {
     <div className={`inline-actions ${reviewFinished ? 'review-rerun-row' : ''}`}>
       <button
         type="button"
-        className={`batch-review-btn ${isBatchReviewing ? 'btn-primary pulsing' : ''} ${reviewFinished ? 'quiet' : ''}`}
+        className={`batch-review-btn ${isBatchReviewing ? 'btn-primary' : ''} ${reviewFinished ? 'quiet' : ''}`}
         onClick={isBatchReviewing ? stopBatchReview : () => startBatchReview()}
         disabled={Boolean(reviewGameDisabledReason)}
         title={reviewGameDisabledReason ?? (reviewFinished

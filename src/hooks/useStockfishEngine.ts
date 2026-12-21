@@ -396,7 +396,18 @@ export function parseOptionLine(line: string): EngineOption | null {
   }
 }
 
-export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', enabled = true) {
+/**
+ * `onLines` hears each published set of lines in the same tick React is given
+ * them, so state a caller derives from them lands in one render. Deriving it in
+ * an effect rendered the whole app a second time for every update.
+ */
+export function useStockfishEngine(
+  selectedProfile: EngineProfileId = 'auto',
+  enabled = true,
+  onLines?: (lines: ReadonlyMap<number, EngineLine>) => void,
+) {
+  const onLinesRef = useRef(onLines)
+  useEffect(() => { onLinesRef.current = onLines }, [onLines])
   const workerRef = useRef<Worker | null>(null)
   const [released, setReleased] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
@@ -538,18 +549,26 @@ export function useStockfishEngine(selectedProfile: EngineProfileId = 'auto', en
     linesMapFlushTimerRef.current = null
   }, [])
 
+  const publishLinesMap = useCallback(() => {
+    const lines = new Map(liveLinesMapRef.current)
+    setLinesMap(lines)
+    // With another search waiting, these lines are cleared before anyone sees
+    // them. Reporting them graded the game again on every step through it.
+    if (!pendingAnalyzeRef.current) onLinesRef.current?.(lines)
+  }, [])
+
   const flushLinesMap = useCallback(() => {
     clearLinesMapFlushTimer()
-    setLinesMap(new Map(liveLinesMapRef.current))
-  }, [clearLinesMapFlushTimer])
+    publishLinesMap()
+  }, [clearLinesMapFlushTimer, publishLinesMap])
 
   const scheduleLinesMapFlush = useCallback(() => {
     if (linesMapFlushTimerRef.current) return
     linesMapFlushTimerRef.current = setTimeout(() => {
       linesMapFlushTimerRef.current = null
-      setLinesMap(new Map(liveLinesMapRef.current))
+      publishLinesMap()
     }, constrainedDevice(capabilities) ? 200 : ENGINE_STATE_FLUSH_INTERVAL_MS)
-  }, [capabilities])
+  }, [capabilities, publishLinesMap])
 
   const resetLinesMap = useCallback(() => {
     clearLinesMapFlushTimer()

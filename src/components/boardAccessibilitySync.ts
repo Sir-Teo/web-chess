@@ -17,6 +17,15 @@ export const BOARD_A11Y_SYNC_MAX_RETRIES = 60
 export const BOARD_FOCUS_HANDOFF_MS = 1500
 
 /**
+ * This runs several times a move over all 64 squares, and an attribute write
+ * costs style invalidation and an accessibility update even when the value is
+ * the one already there. Almost every square is unchanged.
+ */
+function writeAttribute(element: Element, name: string, value: string) {
+  if (element.getAttribute(name) !== value) element.setAttribute(name, value)
+}
+
+/**
  * Write each square's description onto the board `react-chessboard` rendered.
  *
  * The board is a third party's DOM, so the labels are applied to it rather than
@@ -65,13 +74,13 @@ export function syncRenderedBoardAccessibility(
     const shown = blindfold
       ? describeBoardSquare(chess, square, { selectedSquare, legalTargets, premove, queuedPremove, hidePiece: true })
       : label
-    squareEl.setAttribute('title', shown)
+    writeAttribute(squareEl, 'title', shown)
     const controls = [...squareEl.querySelectorAll<HTMLElement>('button, [role="button"]')]
 
     for (const interactiveEl of controls) {
-      interactiveEl.setAttribute('aria-label', label)
-      interactiveEl.setAttribute('title', shown)
-      if (keyboardHelpId) interactiveEl.setAttribute('aria-describedby', keyboardHelpId)
+      writeAttribute(interactiveEl, 'aria-label', label)
+      writeAttribute(interactiveEl, 'title', shown)
+      if (keyboardHelpId) writeAttribute(interactiveEl, 'aria-describedby', keyboardHelpId)
     }
 
     const ownsTarget = squareEl.getAttribute('data-webchess-a11y-target') === 'true'
@@ -88,9 +97,9 @@ export function syncRenderedBoardAccessibility(
       squareEl.removeAttribute('data-webchess-a11y-description')
     }
     if (shouldExposeEmptyTarget) {
-      squareEl.setAttribute('role', 'button')
-      squareEl.setAttribute('tabindex', '0')
-      squareEl.setAttribute('data-webchess-a11y-target', 'true')
+      writeAttribute(squareEl, 'role', 'button')
+      writeAttribute(squareEl, 'tabindex', '0')
+      writeAttribute(squareEl, 'data-webchess-a11y-target', 'true')
     } else {
       if (ownsTarget) {
         if (squareEl.getAttribute('role') === 'button') squareEl.removeAttribute('role')
@@ -98,19 +107,19 @@ export function syncRenderedBoardAccessibility(
         squareEl.removeAttribute('data-webchess-a11y-target')
       }
       if (controls.length === 0 && !suppliedControl && !squareEl.getAttribute('role')) {
-        squareEl.setAttribute('role', 'img')
-        squareEl.setAttribute('data-webchess-a11y-description', 'true')
+        writeAttribute(squareEl, 'role', 'img')
+        writeAttribute(squareEl, 'data-webchess-a11y-description', 'true')
       }
     }
 
     if (keyboardHelpId) {
-      if (suppliedControl || shouldExposeEmptyTarget) squareEl.setAttribute('aria-describedby', keyboardHelpId)
+      if (suppliedControl || shouldExposeEmptyTarget) writeAttribute(squareEl, 'aria-describedby', keyboardHelpId)
       else if (squareEl.getAttribute('aria-describedby') === keyboardHelpId) squareEl.removeAttribute('aria-describedby')
     }
 
     const role = squareEl.getAttribute('role')
     if (suppliedControl || (role && !['none', 'presentation', 'generic'].includes(role))) {
-      squareEl.setAttribute('aria-label', label)
+      writeAttribute(squareEl, 'aria-label', label)
     } else {
       // Generic wrappers cannot be named. Their piece button already carries
       // the description, without duplicating it in the accessibility tree.

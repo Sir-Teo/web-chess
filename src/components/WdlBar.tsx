@@ -32,19 +32,21 @@ export function WdlBar({ fen, evaluation, orientation }: Props) {
         <div className={`wdl-bar${isFlipped ? ' is-flipped' : ''}`} role="img" aria-label={label} title={label}>
             <div
                 className={`wdl-segment wdl-top ${isFlipped ? 'wdl-white' : 'wdl-black'}`}
-                style={{ height: `${topPct}%` }}
+                style={{ transform: `scaleY(${topPct / 100})` }}
             />
             <div
                 className={`wdl-segment wdl-bottom ${isFlipped ? 'wdl-black' : 'wdl-white'}`}
-                style={{ height: `${bottomPct}%` }}
+                style={{ transform: `scaleY(${bottomPct / 100})` }}
             />
             {drawPct > 0 && (
                 // Measured from White's end of the bar, so it straddles the
                 // boundary above: White's share, then the draws.
                 <div
                     className="wdl-draw"
-                    style={{ [isFlipped ? 'top' : 'bottom']: `${whitePct}%`, height: `${drawPct}%` }}
-                />
+                    style={{ transform: `translateY(${isFlipped ? whitePct : 100 - whitePct - drawPct}%)` }}
+                >
+                    <div className="wdl-draw-band" style={{ transform: `translateY(${drawPct - 100}%)` }} />
+                </div>
             )}
         </div>
     )

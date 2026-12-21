@@ -7,7 +7,7 @@ import { buildVariationPreview, VARIATION_PREVIEW_LENGTH } from './variationPrev
 import { isOnMainLine } from '../engine/moveTree'
 import { moveNumberPrefix } from '../engine/moveLabels'
 import { MOVE_GLYPHS, glyphName, moveGlyphFor, positionGlyphsFor } from '../engine/nags'
-import { scrollWithinContainer } from './scrollWithinContainer'
+import { revealInNextFrame } from './scrollWithinContainer'
 
 type Props = {
     tree: GameTreeHandle
@@ -35,6 +35,7 @@ export const MoveListTree = memo(function MoveListTree({ tree, onNavigate, allow
     // line is a discarded analysis. Reset whenever the reader moves, so the
     // armed state never outlives the move it was armed for.
     const [deleteArmed, setDeleteArmed] = useState(false)
+    const selectNode = useCallback((id: string) => onNavigate(navigateTo(id)), [navigateTo, onNavigate])
     const disarmDelete = useCallback(() => setDeleteArmed(false), [])
     useDisarmAfter(deleteArmed, disarmDelete)
     /**
@@ -94,7 +95,7 @@ export const MoveListTree = memo(function MoveListTree({ tree, onNavigate, allow
         const container = scrollRef.current
         const el = container?.querySelector(`[data-node-id="${current.id}"]`) as HTMLElement | null
         if (!container || !el) return
-        scrollWithinContainer(container, el)
+        return revealInNextFrame(container, el)
     }, [current.id])
 
     if (line.length <= 1 && !showCurrentComment) {
@@ -129,7 +130,7 @@ export const MoveListTree = memo(function MoveListTree({ tree, onNavigate, allow
                     key={node.id}
                     node={node}
                     isCurrent={node.id === current.id}
-                    onClick={() => onNavigate(navigateTo(node.id))}
+                    onSelect={selectNode}
                     compact
                     prefix={needsNumber || isWhiteMove ? prefix : null}
                 />,
@@ -224,7 +225,7 @@ export const MoveListTree = memo(function MoveListTree({ tree, onNavigate, allow
     let i = 1
     while (i < line.length) {
         let whiteNode: GameNode | null = null
-        let blackNode: GameNode | null = null
+        let blackNode: GameNode | null
         const rowStartsWithBlack = sideToMove === 'b'
 
         if (sideToMove === 'w') {
@@ -243,7 +244,7 @@ export const MoveListTree = memo(function MoveListTree({ tree, onNavigate, allow
                 key={whiteNode.id}
                 node={whiteNode}
                 isCurrent={whiteNode.id === current.id}
-                onClick={() => onNavigate(navigateTo(whiteNode.id))}
+                onSelect={selectNode}
             />
         ) : <span className="mtree-spacer" />
 
@@ -252,7 +253,7 @@ export const MoveListTree = memo(function MoveListTree({ tree, onNavigate, allow
                 key={blackNode.id}
                 node={blackNode}
                 isCurrent={blackNode.id === current.id}
-                onClick={() => onNavigate(navigateTo(blackNode.id))}
+                onSelect={selectNode}
             />
         ) : <span className="mtree-spacer" />
 
@@ -389,13 +390,14 @@ function moveStateFromFen(fen?: string): { sideToMove: 'w' | 'b'; moveNumber: nu
 type ChipProps = {
     node: GameNode
     isCurrent: boolean
-    onClick: () => void
+    onSelect: (id: string) => void
     compact?: boolean
     /** "12." or "12...", printed ahead of the move where the line needs it. */
     prefix?: string | null
 }
 
-function MoveChip({ node, isCurrent, onClick, compact, prefix }: ChipProps) {
+/** Memoized: a step changes two chips, and a long game has hundreds. */
+const MoveChip = memo(function MoveChip({ node, isCurrent, onSelect, compact, prefix }: ChipProps) {
     const q = node.quality
     // A NAG is printed as the symbol it stands for, not the file format's "$1".
     const glyph = moveGlyphFor(node)
@@ -433,7 +435,7 @@ function MoveChip({ node, isCurrent, onClick, compact, prefix }: ChipProps) {
                 q ? `quality-${q}` : '',
                 compact ? 'mtree-chip-compact' : '',
             ].filter(Boolean).join(' ')}
-            onClick={onClick}
+            onClick={() => onSelect(node.id)}
             title={title}
         >
             {prefix && <span className="mtree-chip-num" aria-hidden="true">{prefix}</span>}
@@ -449,4 +451,4 @@ function MoveChip({ node, isCurrent, onClick, compact, prefix }: ChipProps) {
             )}
         </button>
     )
-}
+})

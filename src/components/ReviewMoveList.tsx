@@ -4,7 +4,7 @@ import type { GameNode } from '../hooks/useGameTree'
 import { REVIEW_LABELS, reviewConfidenceLabel } from '../engine/reviewLabels'
 import { reviewImpactLabel } from '../engine/reviewImpact'
 import { describeClockTime, formatClockTime } from '../engine/chessClock'
-import { scrollWithinContainer } from './scrollWithinContainer'
+import { revealInNextFrame } from './scrollWithinContainer'
 import { COACH_NOTE_LABELS, type CoachNote } from '../engine/coachNotes'
 
 /** A comma for a screen reader, between the parts of a row's name. */
@@ -32,9 +32,9 @@ export const ReviewMoveList = memo(function ReviewMoveList({ rows, nodes, curren
       list.scrollTop = 0
       return
     }
-    scrollWithinContainer(list, selected)
     // A changed filter reveals the selected move or starts at the first result.
     // New readings for the same moves must retain manual list scrolling.
+    return revealInNextFrame(list, selected)
   }, [currentNodeId, visibleNodeIds])
 
   return (

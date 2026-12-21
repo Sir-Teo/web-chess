@@ -16,8 +16,14 @@ describe('WdlBar', () => {
     expect(markup).toContain('Draw 33.4%')
   })
 
-  /** The heights the bar is actually drawn at, in source order. */
-  const heights = (markup: string) => [...markup.matchAll(/height:([\d.]+)%/g)].map(m => Number(m[1]))
+  /** The heights the two shares are actually drawn at, in source order, as percentages. */
+  const heights = (markup: string) => [...markup.matchAll(/scaleY\(([\d.]+)\)/g)].map(m => Number(m[1]) * 100)
+
+  /** Where the draw band starts and ends, in percent from the top of the bar. */
+  const drawBand = (markup: string) => {
+    const [start, shift] = [...markup.matchAll(/translateY\((-?[\d.]+)%\)/g)].map(m => Number(m[1]))
+    return { top: start!, bottom: start! + 100 + shift! }
+  }
 
   /**
    * The bar's boundary is the score's winning chances; the draws are a band
@@ -28,11 +34,12 @@ describe('WdlBar', () => {
     const markup = renderToStaticMarkup(
       <WdlBar fen={START} evaluation={{ cp: 37, wdl: { w: 83, d: 912, l: 5 } }} orientation="white" />,
     )
-    const [top, bottom, band] = heights(markup)
+    const [top, bottom] = heights(markup)
+    const band = drawBand(markup)
     // White is the bottom share unflipped, and it has rather more than 8%.
     expect(bottom).toBeGreaterThan(50)
     expect(top + bottom).toBeCloseTo(100, 6)
-    expect(band).toBeCloseTo(91.2, 6)
+    expect(band.bottom - band.top).toBeCloseTo(91.2, 6)
     // The label still reports what the engine said, all three of them.
     expect(markup).toContain('White 8.3%, Draw 91.2%, Black 0.5%')
   })
@@ -42,8 +49,8 @@ describe('WdlBar', () => {
     const evaluation = { cp: 37, wdl: { w: 83, d: 912, l: 5 } }
     const white = renderToStaticMarkup(<WdlBar fen={START} evaluation={evaluation} orientation="white" />)
     const black = renderToStaticMarkup(<WdlBar fen={START} evaluation={evaluation} orientation="black" />)
-    expect(white).toContain('bottom:8.3%')
-    expect(black).toContain('top:8.3%')
+    expect(drawBand(white).bottom).toBeCloseTo(100 - 8.3, 6)
+    expect(drawBand(black).top).toBeCloseTo(8.3, 6)
     expect(black).toContain('is-flipped')
     expect(white).not.toContain('is-flipped')
   })

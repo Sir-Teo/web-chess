@@ -11,8 +11,9 @@
 }
 
 .hw-segment {
+    /* No transition: a width one lays the page out on every frame, there is
+       one of these bars per engine line, and at 4px the glide is not seen. */
     height: 100%;
-    transition: width 400ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .hw-white {

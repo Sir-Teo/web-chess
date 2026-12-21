@@ -9,9 +9,9 @@
  *
  * Every file of the deployed build is cached as soon as the worker learns of
  * it, at install and after each deploy, so a dialog never opened online still
- * opens offline. Content-hashed scripts and styles come from cache when
- * present. The app's document and engine files go to the network first and
- * fall back to the cache. The
+ * opens offline. Content-hashed scripts and styles, and engine files asked for
+ * by version, come from cache when present. The app's document goes to the
+ * network first and falls back to the cache. The
  * fallback also fires on a timeout, because a hanging network never rejects:
  * a cached request races the network against {@link NETWORK_TIMEOUT_MS}, and
  * the fetch keeps running to refresh the cache for next time.
@@ -108,6 +108,10 @@ self.addEventListener('activate', (event) => {
         keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       ))
+      // A phone can take longer to start this worker than to reach the
+      // network. This lets the document's request leave while it starts.
+      .then(() => self.registration.navigationPreload?.enable())
+      .catch(() => undefined)
       .then(() => self.clients.claim())
       // After claiming, not before: the page takes control (and, without
       // server headers, reloads to become isolated) at once, while the rest of
@@ -232,21 +236,30 @@ async function syncBuildAssetsOnce() {
   }
 }
 
+/** How many files {@link fillMissing} asks for at once. */
+const FILL_CONCURRENCY = 4;
+
 /**
  * Fetch and store every listed file the cache does not hold yet. A file the
  * server no longer has, or a dropped connection, is skipped: the page caches
- * what it loads on its own as well.
+ * what it loads on its own as well. A few at a time, since most are a few
+ * kilobytes and one by one the wait is nearly all round trips; at low
+ * priority, so the page's own requests go first.
  */
 async function fillMissing(cache, urls) {
-  for (const url of urls) {
-    try {
-      if (await cache.match(url, MATCH_OPTIONS)) continue;
-      const response = await fetch(url);
-      if (isStorableResponse(response)) await cache.put(url, withIsolationHeaders(response));
-    } catch {
-      // Offline or gone; runtime caching fills it in later.
+  const waiting = [...urls];
+  const work = async () => {
+    for (let url = waiting.shift(); url; url = waiting.shift()) {
+      try {
+        if (await cache.match(url, MATCH_OPTIONS)) continue;
+        const response = await fetch(url, { priority: 'low' });
+        if (isStorableResponse(response)) await cache.put(url, withIsolationHeaders(response));
+      } catch {
+        // Offline or gone; runtime caching fills it in later.
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: FILL_CONCURRENCY }, work));
 }
 
 /**
@@ -284,6 +297,28 @@ function isImmutableBuildAsset(request, url) {
     && /\/[^/]+-[\w-]{8}\.(?:js|css)$/.test(url.pathname);
 }
 
+/**
+ * An engine file asked for by its full version (`?v=19.0.2`, from
+ * src/engine/profiles.ts). Tests hold the shipped bytes to the checksums in
+ * localStockfishBuild.json, so one address is always the same file. Every
+ * engine asks for its own, and a review starts up to four: from the network
+ * first, each waited a round trip, and up to the timeout on a bad connection,
+ * for 1.8 MB that was already here.
+ */
+function isVersionedEngineFile(request, url) {
+  return isCacheable(request, url)
+    && !request.headers.has('Range')
+    && url.pathname.startsWith(new URL('engine/', self.registration.scope).pathname)
+    && /\/stockfish-\d+-[^/]+\.(?:js|wasm)$/.test(url.pathname)
+    && /^\d+\.\d+\.\d+$/.test(url.searchParams.get('v') ?? '');
+}
+
+/** The answer already on its way for a navigation, or a fetch of our own. */
+async function fetchFromNetwork(event) {
+  const preloaded = await event.preloadResponse;
+  return preloaded ?? fetch(event.request);
+}
+
 async function respond(event) {
   const request = event.request;
   const url = new URL(request.url);
@@ -298,14 +333,14 @@ async function respond(event) {
     ? caches.open(CACHE_NAME).then((cache) => cache.match(cacheKey, MATCH_OPTIONS)).catch(() => undefined)
     : Promise.resolve(undefined);
 
-  // Only these filenames encode their content. A cached chunk stays available
+  // Only these addresses encode their content. A cached chunk stays available
   // to an open tab after a deploy removes it from the server.
-  if (isImmutableBuildAsset(request, url)) {
+  if (isImmutableBuildAsset(request, url) || isVersionedEngineFile(request, url)) {
     const cached = await cachedResponse;
     if (cached) return withIsolationHeaders(cached);
   }
 
-  const fromNetwork = fetch(request).then((response) => {
+  const fromNetwork = fetchFromNetwork(event).then((response) => {
     const isolated = withIsolationHeaders(response);
 
     if (cacheable && isStorableResponse(response)) {

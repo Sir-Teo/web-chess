@@ -1155,22 +1155,6 @@ button.board-meta-opening {
   min-width: 140px;
 }
 
-.pulsing.btn-primary {
-  animation: bgPulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-@keyframes bgPulse {
-
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(63, 185, 80, 0.4);
-  }
-
-  50% {
-    box-shadow: 0 0 0 6px rgba(63, 185, 80, 0);
-  }
-}
-
 .board-wrap {
   position: relative;
   z-index: 2;
@@ -4609,20 +4593,23 @@ button.pv-move:focus-visible {
   content: "";
   position: absolute;
   top: 0;
-  left: -40%;
+  left: 0;
   width: 40%;
   height: 100%;
   background: linear-gradient(90deg, transparent, var(--accent), transparent);
   animation: analyzing-slide 1.4s ease-in-out infinite;
 }
 
+/* In widths of the slider, which is 40% of the bar: from just off its left end
+   to just off its right. As `left`, this laid the page out on every frame for
+   as long as the engine searched. */
 @keyframes analyzing-slide {
   0% {
-    left: -40%;
+    transform: translateX(-100%);
   }
 
   100% {
-    left: 100%;
+    transform: translateX(250%);
   }
 }
 
@@ -6758,7 +6745,6 @@ summary:active {
   .analyzing-bar.active::after,
   .thinking-dots span,
   .lazy-dialog-spinner,
-  .pulsing.btn-primary,
   .status.loading::before,
   .status.analyzing::before,
   .status.thinking::before {

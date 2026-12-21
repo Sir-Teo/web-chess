@@ -37,6 +37,14 @@ describe('syncRenderedBoardAccessibility', () => {
     expect(board.get('chessboard-square-e2')!.getAttribute('title')).toBe('e2, White pawn')
   })
 
+  it('writes nothing to a board that already says it', () => {
+    const board = mountBoard(['a8', 'e2', 'e5'])
+    syncRenderedBoardAccessibility(new Chess(), null, [], false, { keyboardHelpId: 'help' })
+    const writes = [...board.values()].map(square => vi.spyOn(square, 'setAttribute'))
+    syncRenderedBoardAccessibility(new Chess(), null, [], false, { keyboardHelpId: 'help' })
+    for (const write of writes) expect(write).not.toHaveBeenCalled()
+  })
+
   /**
    * The whole reason this reports anything. `<Chessboard>` is held back until
    * its width is measured, so on a cold load the first attempts run against an

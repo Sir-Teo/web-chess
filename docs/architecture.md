@@ -77,7 +77,14 @@ instead of the part.
 [Stockfish setup and verification](stockfish.md) covers engine selection, privacy and offline operation. Full profiles use a separate versioned Cache Storage namespace. The worker verifies JS and WASM before starting. Emscripten helper threads receive the verified loader and share the compiled module. Engine Lab loads the Chess960 rules library only when its separate board opens.
 
 - `useStockfishEngine` is a UCI client with a command queue. `info` lines are
-  parsed by `parseInfoLine` and flushed to React every 100 ms.
+  parsed by `parseInfoLine` and flushed to React every 100 ms, or 200 ms on a
+  phone or a small computer. `App` renders for every flush, so what it derives
+  from the lines is set in the same tick, through the hook's `onLines`; set
+  from an effect it would render the whole app again.
+- Anything that moves while an engine searches animates `transform` or
+  `opacity` only (`WdlBar.css`, `.analyzing-bar`), so the main thread does not
+  lay out or paint every frame. `endlessAnimations.test.ts` checks the
+  animations that never end.
 - Builds are declared in `engine/profiles.ts`, versioned from
   `engine/localStockfishBuild.json`. A cross-origin-isolated desktop gets the
   multi-threaded lite build, sized by `recommendedThreadCount` and
@@ -201,6 +208,11 @@ both, on purpose: it would not run the threaded build isolation is for, so it
 loads once and stays unisolated. The page and the worker each test the user
 agent with the expression in `engine/appleWebKit.ts`, and a test keeps the
 three copies equal.
+
+Content-hashed chunks and engine files asked for by full version
+(`?v=19.0.2`) are answered from the cache without asking the network; the
+app's document goes to the network first, with navigation preload so that
+starting the worker does not delay it.
 
 For offline use the build writes `build-files.json`. After activating, and on
 each navigation to the app, the worker stores whichever of those files it lacks
