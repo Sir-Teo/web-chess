@@ -1,14 +1,14 @@
 /**
  * The piece sets the board can draw.
  *
- * The standard set is react-chessboard's own and costs nothing to show. The
- * others are SVG files under `src/assets/pieces/<id>/`, fetched only when a
- * reader picks one (see `components/pieceArt.tsx`), each with the credit its
- * licence asks for. `src/assets/pieces/README.md` records where each came from
- * and why its licence allows it here.
+ * Each is twelve SVG files under `src/assets/pieces/<id>/`. The standard set
+ * loads with the app; the others are fetched only when a reader picks one (see
+ * `components/pieceArt.tsx`), each with the credit its licence asks for.
+ * `src/assets/pieces/README.md` records where each came from and why its
+ * licence allows it here.
  */
 
-/** A piece as react-chessboard names it: colour then letter, as in `wN`. */
+/** Colour, then letter, as in `wN`. */
 export type PieceCode = `${'w' | 'b'}${'K' | 'Q' | 'R' | 'B' | 'N' | 'P'}`
 
 export const PIECE_CODES: readonly PieceCode[] = [
@@ -26,7 +26,7 @@ export type PieceSetCredit = {
 export type PieceSet = {
   id: string
   label: string
-  /** Absent for the standard set, which comes with the board library. */
+  /** Absent for the standard set, whose licence asks for none in the app. */
   credit?: PieceSetCredit
 }
 

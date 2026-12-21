@@ -1,10 +1,8 @@
-import { flushSync } from 'react-dom'
-import { createRoot } from 'react-dom/client'
-import { defaultPieces, type PieceRenderObject } from 'react-chessboard'
 import { LAST_MOVE_COLOR } from '../engine/boardMarks'
 import { downloadFile, shareOrFallBack } from '../engine/fileHandoff'
 import type { BoardTheme } from '../engine/boardThemes'
 import { positionImageFileName, positionImageLayout, type ImageOrientation, type PieceCode } from '../engine/positionImageLayout'
+import { STANDARD_PIECE_SVGS } from './standardPieces'
 
 /**
  * A PNG of a position, drawn the way the board draws it: the same theme, the
@@ -22,13 +20,8 @@ export type PositionImageOptions = {
   orientation: ImageOrientation
   theme: Pick<BoardTheme, 'light' | 'dark' | 'ink'>
   lastMove?: { from: string; to: string } | null
-  /** The set the board draws with; react-chessboard's own by default. */
-  pieces?: PieceRenderObject
-  /**
-   * A chosen set's own SVG files (`components/pieceArt.tsx`), drawn as they
-   * are; when given, `pieces` is not used.
-   */
-  svgs?: Partial<Record<PieceCode, string>>
+  /** The chosen set's SVG files (`components/pieceArt.tsx`); the standard set's by default. */
+  svgs?: Record<PieceCode, string>
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {
@@ -42,43 +35,12 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 
 /**
  * Each piece the position holds, as an image loaded from a blob URL, which is
- * same-origin, so the canvas stays readable. A chosen set is already SVG
- * markup; the board's own set is rendered once with React into a detached
- * element and read back.
+ * same-origin, so the canvas stays readable.
  */
-async function pieceImages(pieces: PieceRenderObject, codes: Iterable<PieceCode>, svgs?: PositionImageOptions['svgs']): Promise<Map<PieceCode, HTMLImageElement>> {
-  const markup = new Map<PieceCode, string>()
-  if (svgs) {
-    for (const code of codes) {
-      const svg = svgs[code]
-      if (svg) markup.set(code, svg)
-    }
-    return imagesOf(markup)
-  }
-  const host = document.createElement('div')
-  const root = createRoot(host)
-  try {
-    for (const code of codes) {
-      const render = pieces[code]
-      if (!render) continue
-      flushSync(() => root.render(render()))
-      const svg = host.querySelector('svg')
-      if (!svg) continue
-      svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
-      svg.setAttribute('width', String(SQUARE))
-      svg.setAttribute('height', String(SQUARE))
-      markup.set(code, new XMLSerializer().serializeToString(svg))
-    }
-  } finally {
-    root.unmount()
-  }
-  return imagesOf(markup)
-}
-
-async function imagesOf(markup: Map<PieceCode, string>): Promise<Map<PieceCode, HTMLImageElement>> {
+async function pieceImages(codes: Iterable<PieceCode>, svgs: Record<PieceCode, string>): Promise<Map<PieceCode, HTMLImageElement>> {
   const images = new Map<PieceCode, HTMLImageElement>()
-  await Promise.all([...markup].map(async ([code, svg]) => {
-    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
+  await Promise.all([...codes].map(async code => {
+    const url = URL.createObjectURL(new Blob([svgs[code]], { type: 'image/svg+xml' }))
     try {
       images.set(code, await loadImage(url))
     } finally {
@@ -88,10 +50,10 @@ async function imagesOf(markup: Map<PieceCode, string>): Promise<Map<PieceCode, 
   return images
 }
 
-export async function renderPositionPng({ fen, orientation, theme, lastMove, pieces = defaultPieces, svgs }: PositionImageOptions): Promise<Blob> {
+export async function renderPositionPng({ fen, orientation, theme, lastMove, svgs = STANDARD_PIECE_SVGS }: PositionImageOptions): Promise<Blob> {
   const layout = positionImageLayout(fen, orientation, lastMove)
   const codes = new Set(layout.squares.flatMap(square => square.piece ? [square.piece] : []))
-  const images = await pieceImages(pieces, codes, svgs)
+  const images = await pieceImages(codes, svgs)
 
   const canvas = document.createElement('canvas')
   canvas.width = SQUARE * 8

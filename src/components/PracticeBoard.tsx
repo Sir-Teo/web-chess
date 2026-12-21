@@ -1,12 +1,13 @@
 import { Chess, type Square } from 'chess.js'
 import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { Chessboard, type PieceRenderObject } from 'react-chessboard'
+import { Board } from './Board'
+import type { PieceImages } from './standardPieces'
 import { syncRenderedBoardAccessibility } from './boardAccessibilitySync'
 import { boardKeyboardDestination, isBoardSquare } from '../engine/boardAccessibility'
-import { notationHalo, type BoardTheme } from '../engine/boardThemes'
+import type { BoardTheme } from '../engine/boardThemes'
 import { attemptFromText, type DeckAttempt } from '../engine/deckSession'
 
-export type PracticeArt = { theme: BoardTheme; pieces?: PieceRenderObject }
+export type PracticeArt = { theme: BoardTheme; pieces?: PieceImages }
 
 type Props = PracticeArt & {
   position: string
@@ -41,27 +42,18 @@ export function PracticeBoard({ position, side, theme, pieces, enabled, highligh
     const from = canMove ? selected : null
     const targets = from ? game.moves({ square: from, verbose: true }).map(move => move.to) : []
     // A single Tab stop starts on the player's king, never on a hint.
-    // Leave every square reachable with the arrow keys. The drag library
-    // otherwise puts every piece in the Tab order and repeats its help.
-    const sync = () => {
-      syncRenderedBoardAccessibility(game, from, targets, false, { boardId: 'deck-board' })
-      cursor.current ??= game.findPiece({ type: 'k', color: side })[0] ?? 'a1'
-      const current = squareControl(cursor.current)
-      for (const control of container.querySelectorAll<HTMLElement>('[role="button"], [tabindex="0"]')) {
-        control.tabIndex = -1
-        control.removeAttribute('aria-roledescription')
-        control.removeAttribute('aria-describedby')
-      }
-      if (current) {
-        current.tabIndex = 0
-        if (cursor.current === game.findPiece({ type: 'k', color: side })[0]) current.setAttribute('aria-describedby', helpId)
-      }
+    // Every square stays reachable with the arrow keys.
+    syncRenderedBoardAccessibility(game, from, targets, false, { boardId: 'deck-board' })
+    const king = game.findPiece({ type: 'k', color: side })[0]
+    cursor.current ??= king ?? 'a1'
+    for (const control of container.querySelectorAll<HTMLElement>('[role="button"], [tabindex="0"]')) {
+      control.tabIndex = -1
+      control.removeAttribute('aria-describedby')
     }
-    sync()
-    // Drag handles are replaced after the board animates a piece.
-    const observer = new MutationObserver(sync)
-    observer.observe(container, { subtree: true, childList: true })
-    return () => observer.disconnect()
+    const current = squareControl(cursor.current)
+    if (!current) return
+    current.tabIndex = 0
+    if (cursor.current === king) current.setAttribute('aria-describedby', helpId)
   }, [game, selected, canMove, side, helpId])
 
   useLayoutEffect(() => {
@@ -127,21 +119,16 @@ export function PracticeBoard({ position, side, theme, pieces, enabled, highligh
         cursor.current = square
         event.target.tabIndex = 0
       }}>
-      <Chessboard options={{
-        id: 'deck-board', position, boardOrientation: side === 'w' ? 'white' : 'black',
-        allowDragging: canMove, allowDrawingArrows: false, animationDurationInMs: 150,
-        showAnimations: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-        ...(pieces ? { pieces } : {}),
-        darkSquareStyle: { backgroundColor: theme.dark }, lightSquareStyle: { backgroundColor: theme.light },
-        darkSquareNotationStyle: { color: theme.ink, textShadow: notationHalo(theme.dark) },
-        lightSquareNotationStyle: { color: theme.ink, textShadow: notationHalo(theme.light) },
-        squareStyles,
-        onPieceDrop: ({ sourceSquare, targetSquare }) => {
-          if (targetSquare && canMove && !play(sourceSquare, targetSquare)) onMove(null)
+      <Board
+        id="deck-board" position={position} orientation={side === 'w' ? 'white' : 'black'} theme={theme} pieces={pieces}
+        allowDragging={canMove} squareStyles={squareStyles}
+        slideMs={window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150}
+        onPieceDrop={(from, to) => {
+          if (canMove && !play(from, to)) onMove(null)
           return false
-        },
-        onSquareClick: ({ square }) => chooseSquare(square),
-      }} />
+        }}
+        onSquareClick={chooseSquare}
+      />
     </div>
     {promotion && enabled && <div className="deck-typed" role="group" ref={promotionChoices} aria-label="Promote pawn"
       onKeyDown={event => {

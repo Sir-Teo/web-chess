@@ -3,7 +3,6 @@ import { exactTablebaseMove } from './engine/tablebase'
 import { Chess, DEFAULT_POSITION, type Move, type Square } from 'chess.js'
 import { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { flushSync } from 'react-dom'
-import type { PieceDropHandlerArgs } from 'react-chessboard'
 import { BoardCanvas } from './components/BoardCanvas'
 import { PinnedReviewBoard } from './components/PinnedReviewBoard'
 import type { PlayOutRequest } from './engine/playOut'
@@ -37,8 +36,8 @@ import {
   type ReviewRow,
   type ReviewSideFilter,
   recordEvaluation,
-  isShallowEvaluation,
   engineLineToSnapshot,
+  isShallowEvaluation,
   terminalSnapshotForFen,
   reportedCentipawnLoss,
 } from './engine/analysis'
@@ -126,7 +125,7 @@ import {
   tablebaseSummary,
 } from './engine/tablebaseLabels'
 import { boardKeyboardDestination, isBoardSquare } from './engine/boardAccessibility'
-import { BOARD_A11Y_SYNC_MAX_RETRIES, BOARD_FOCUS_HANDOFF_MS, syncRenderedBoardAccessibility } from './components/boardAccessibilitySync'
+import { syncRenderedBoardAccessibility } from './components/boardAccessibilitySync'
 import { isBoardInputLocked, isPromotionMove } from './engine/boardInput'
 import { boardSizing, isLandscapePhoneViewport, isMobileViewport } from './engine/boardSizing'
 import { maximumSidePanelWidth, resizeSidePanel, sidePanelSizing, type PanelWidths } from './engine/panelSizing'
@@ -577,8 +576,7 @@ function App() {
   const [viewport, setViewport] = useState(readViewport)
   /**
    * The OS-level request for less motion. The app's own scrolling already
-   * honoured it; the board animated every move at the library's default
-   * regardless, which is the one animation on the page a reader cannot avoid.
+   * honoured it; the board slid every move regardless, which is the one animation on the page a reader cannot avoid.
    */
   const [reduceMotion, setReduceMotion] = useState(readReducedMotion)
   useEffect(() => {
@@ -1126,20 +1124,19 @@ function App() {
   playerColorRef.current = playerColor
 
   // ── Click-to-move (tap support) ───────────────────────
-  const restoreBoardFocusRef = useRef<{ square: Square; origin: Element | null; fen: string; armedAt: number } | null>(null)
+  const restoreBoardFocusRef = useRef<{ square: Square; origin: Element | null; fen: string } | null>(null)
   const exerciseQuestionFocusRef = useRef<{ kind: 'drill' | 'practice'; fen: string } | null>(null)
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null)
   const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null)
-  // Squares the reader right-clicked. Arrows they drag are the library's own
-  // state; only the squares are ours, because it has no notion of them.
+  // Squares the reader right-clicked. Arrows they drag are the board's own
+  // state (`Board.tsx`), cleared by the same press and the same move.
   const [markedSquares, setMarkedSquares] = useState<SquareMarks>({})
   /**
    * Drawing on a screen with no right button. See `engine/touchDraw.ts` for why
    * it is a mode rather than a gesture.
    *
-   * The arrows are ours here where a mouse's are the library's, because the
-   * library only ever builds one from a right press, and nothing on a phone
-   * produces one. Not persisted: it is a thing the reader is doing, not a thing
+   * The arrows are kept here where a mouse's are kept by the board, because
+   * the layer they are drawn on covers it. Not persisted: it is a thing the reader is doing, not a thing
    * they have set, and a board that would not move pieces on the next visit
    * because of a switch thrown last week is a bug report.
    */
@@ -4314,8 +4311,8 @@ function App() {
 
   // The board is told to clear its drawn arrows when the position changes; the
   // squares have to follow, or a mark from two moves ago outlives the arrow it
-  // was drawn beside. Arrows drawn with a finger are ours to clear for the same
-  // reason -- the library never knew about them, so it cannot clear them either.
+  // was drawn beside. Arrows drawn with a finger are kept here, so they are
+  // cleared here too.
   useEffect(() => {
     setMarkedSquares(marks => (hasSquareMarks(marks) ? {} : marks))
     setDrawnArrows(arrows => (arrows.length ? [] : arrows))
@@ -4560,7 +4557,7 @@ function App() {
    *
    * Theirs are not gated on the board-arrows switch. That switch is about what
    * the app draws unasked; an arrow the reader drew themselves is not that, and
-   * on a mouse it is not gated either, because it lives inside the library.
+   * on a mouse it is not gated either, because the board draws it itself.
    *
    * The one being dragged is drawn with them, so the gesture shows where it is
    * going rather than only where it went.
@@ -5055,7 +5052,7 @@ function App() {
       // An empty square is only focusable while it is a legal target, so the
       // square the reader just pressed Enter on stops being focusable the
       // moment the move lands, and focus would drop to <body>.
-      restoreBoardFocusRef.current = { square: to, origin: document.activeElement, fen: game.fen(), armedAt: performance.now() }
+      restoreBoardFocusRef.current = { square: to, origin: document.activeElement, fen: game.fen() }
       // A new move answers the nudge about the last one, whichever way.
       setBlunderNudge(null)
       // And takes the board back from a replay.
@@ -5265,10 +5262,9 @@ function App() {
     return applyHumanMove(sourceSquare, targetSquare)
   }, [applyHumanMove, beginPromotion, endedOffBoard, game, gameMode, isAiThinking, paused, pendingPromotion, playerColor, premoveAllowed, reviewPracticeChecking, isGameOver, workspaceMode])
 
-  const handleBoardDrop = useCallback(({ sourceSquare, targetSquare, piece }: PieceDropHandlerArgs) => {
-    if (!targetSquare) return false
+  const handleBoardDrop = useCallback((from: Square, to: Square, piece: string) => {
     setSelectedSquare(null)
-    return onPieceDrop(sourceSquare as Square, targetSquare as Square, piece.pieceType)
+    return onPieceDrop(from, to, piece)
   }, [onPieceDrop])
 
   /**
@@ -5279,7 +5275,7 @@ function App() {
    * tells the two apart, so it has to be recorded on the way down.
    */
   const handleSquareMouseDown = useCallback(
-    ({ square }: { square: string }, event: { button: number }) => {
+    (square: Square, event: { button: number }) => {
       if (event.button === 2) {
         rightClickAnchorRef.current = square
         return
@@ -5294,7 +5290,7 @@ function App() {
   )
 
   const handleSquareMouseUp = useCallback(
-    ({ square }: { square: string }, event: { button: number } & Parameters<typeof markColorForModifiers>[0]) => {
+    (square: Square, event: { button: number } & Parameters<typeof markColorForModifiers>[0]) => {
       if (event.button !== 2) return
       const anchor = rightClickAnchorRef.current
       rightClickAnchorRef.current = null
@@ -5308,7 +5304,7 @@ function App() {
    * The same two gestures with a finger, inside the drawing mode.
    *
    * The layer these run on covers the board exactly, so it takes the press
-   * before the library sees it -- which is what keeps a drag from picking a
+   * before the board sees it -- which is what keeps a drag from picking a
    * piece up -- and its own rectangle is what the square is read out of. The
    * pointer is captured on the way down so a finger that leaves the board still
    * reports where it went up, which is how the gesture can be abandoned.
@@ -5442,138 +5438,50 @@ function App() {
     workspaceMode,
   ])
 
-  useEffect(() => {
-    // Reclaim only focus the move disturbed. Another board square is also a
-    // deliberate choice, even while the arriving piece is still rendering.
-    // Navigation or previewing a different position ends this handoff too.
-    const restoreBoardFocus = (settled: boolean) => {
-      const pending = restoreBoardFocusRef.current
-      if (!pending) return
-      // The handoff is for the moment the move lands. The settle timer below
-      // is its usual end, but every re-run of this effect restarts that
-      // timer, so it also has a deadline of its own (and ends at the first
-      // focus off the board: see the listener after this effect).
-      if (performance.now() - pending.armedAt > BOARD_FOCUS_HANDOFF_MS) {
-        restoreBoardFocusRef.current = null
-        return
-      }
-      const { square, origin, fen: movedFen } = pending
-      const active = document.activeElement as HTMLElement | null
-      const squareEl = document.getElementById(`chessboard-square-${square}`)
-      const stillOnBoard = Boolean(active?.closest?.('.board-surface'))
-      const ownsFocus = active === document.body || (stillOnBoard
-        && (active === origin || Boolean(active && squareEl?.contains(active))))
-      if (!ownsFocus || (previewChess ?? game).fen() !== movedFen) {
-        restoreBoardFocusRef.current = null
-        return
-      }
-      // Use the named piece control once it exists. During animation the
-      // passive square is a named fallback; the structural observer retries
-      // when the board replaces it with the arriving piece.
-      if (!squareEl) return
-      const pieceControl = squareEl.querySelector<HTMLElement>('button, [role="button"]')
-      const focusTarget = pieceControl ?? squareEl
-      if (!focusTarget.hasAttribute('tabindex')) focusTarget.setAttribute('tabindex', '-1')
-      focusTarget.focus()
-      if (settled && (pieceControl || !(previewChess ?? game).get(square))) {
-        restoreBoardFocusRef.current = null
-      }
-    }
-
-    const sync = (settled = false) => {
-      // The board as drawn, which is the previewed position while one is up:
-      // labelling e4 "empty" under a pawn the reader can see is worse than no
-      // label. A preview has no selection and no legal targets, because
-      // nothing can be moved in a position that is not the game.
-      const focusedBefore = document.activeElement as HTMLElement | null
-      const applied = syncRenderedBoardAccessibility(
-        previewChess ?? game,
-        previewChess ? null : selectedSquare,
-        previewChess ? [] : legalTargets,
-        blindfold,
-        { keyboardHelpId: 'board-keyboard-help', premove: !previewChess && premoveAllowed, queuedPremove: previewChess ? null : premove },
-      )
-      // Preserve a focused coordinate when an arriving piece replaces its
-      // temporary square control with the library's named piece control.
-      const active = document.activeElement as HTMLElement | null
-      if (focusedBefore?.matches('[id^="chessboard-square-"]') && (active === document.body || active === focusedBefore)) {
-        const control = focusedBefore.querySelector<HTMLElement>('button, [role="button"]')
-          ?? (focusedBefore.matches('[role="img"]') ? focusedBefore : null)
-        if (control) {
-          const neededTabIndex = control.tabIndex < 0 && !control.hasAttribute('tabindex')
-          if (neededTabIndex) control.setAttribute('tabindex', '-1')
-          // Some browsers defer blur after tabindex removal. Keep the active
-          // coordinate focusable before that deferred fixup can send it away.
-          if (control !== active || neededTabIndex) control.focus({ preventScroll: true })
-        }
-      }
-      restoreBoardFocus(settled)
-      return applied
-    }
-
-    // Keep looking until there is a board to label: on a cold load
-    // `<Chessboard>` mounts late, and nothing here re-runs until the reader
-    // moves, which a reader who needs the labels cannot do without them.
-    let retryFrame: number | null = null
-    let retries = 0
-    const syncUntilBoardExists = () => {
-      retryFrame = null
-      if (sync() || retries >= BOARD_A11Y_SYNC_MAX_RETRIES) return
-      retries += 1
-      retryFrame = window.requestAnimationFrame(syncUntilBoardExists)
-    }
-
-    // Piece children arrive after the position update, and the board can
-    // remount without changing the position (for example after resizing).
-    // Observe structure only: our own label/role writes must not reschedule us.
-    let structureFrame: number | null = null
-    const observer = new MutationObserver(() => {
-      if (structureFrame !== null) return
-      structureFrame = window.requestAnimationFrame(() => {
-        structureFrame = null
-        sync()
-      })
-    })
-    const boardArea = boardStageRef.current?.querySelector('.board-area')
-    if (boardArea) observer.observe(boardArea, { childList: true, subtree: true })
-
-    const frame = window.requestAnimationFrame(syncUntilBoardExists)
-    const settleTimer = window.setTimeout(() => sync(true), 360)
-
-    sync()
-
-    return () => {
-      observer.disconnect()
-      window.cancelAnimationFrame(frame)
-      if (retryFrame !== null) window.cancelAnimationFrame(retryFrame)
-      if (structureFrame !== null) window.cancelAnimationFrame(structureFrame)
-      window.clearTimeout(settleTimer)
-    }
-  }, [blindfold, fen, game, legalTargets, premove, premoveAllowed, previewChess, selectedSquare])
-
   /**
-   * Focus the reader puts anywhere off the board ends a move's focus handoff.
-   *
-   * The handoff above takes focus back only when it finds focus on <body>,
-   * the board's own square, or the control the move was made from. Found on
-   * <body> is the ambiguous one: it is what a landing move leaves, and it is
-   * also what a button leaves for a frame when it disables itself while it
-   * works. With e2-e4 played and then Review Game, Save review and Export
-   * review backup pressed inside the handoff's window, the export's own
-   * disabled frame handed focus to the e4 pawn rather than back to the button
-   * the reader had pressed -- intermittently, at 375px, in the browser suite.
-   * Focus that went somewhere else first was a choice, and the handoff is over.
+   * Name the squares as drawn, and keep the reader's place on the board. The
+   * position on the board is this render's, so the pieces are already there.
    */
   useEffect(() => {
-    const release = (event: FocusEvent) => {
-      if (!restoreBoardFocusRef.current) return
-      const target = event.target
-      if (!(target instanceof Element) || target === document.body) return
-      if (!target.closest('.board-surface')) restoreBoardFocusRef.current = null
+    const focusedBefore = document.activeElement as HTMLElement | null
+    // The board as drawn is the previewed position while one is up: labelling
+    // e4 "empty" under a pawn the reader can see is worse than no label. A
+    // preview has no selection and no legal targets, because nothing can be
+    // moved in a position that is not the game.
+    syncRenderedBoardAccessibility(
+      previewChess ?? game,
+      previewChess ? null : selectedSquare,
+      previewChess ? [] : legalTargets,
+      blindfold,
+      { keyboardHelpId: 'board-keyboard-help', premove: !previewChess && premoveAllowed, queuedPremove: previewChess ? null : premove },
+    )
+    const active = document.activeElement as HTMLElement | null
+    const focusSquare = (squareEl: HTMLElement, preventScroll: boolean) => {
+      const control = squareEl.querySelector<HTMLElement>('[role="button"]') ?? squareEl
+      if (!control.hasAttribute('tabindex')) control.setAttribute('tabindex', '-1')
+      control.focus({ preventScroll })
     }
-    document.addEventListener('focusin', release)
-    return () => document.removeEventListener('focusin', release)
-  }, [])
+
+    // The control a move was made from is gone, or no longer a control, once
+    // the move lands. Focus follows the move, unless it is somewhere else (a
+    // field the move was typed in, another square) or the board shows another
+    // position.
+    const move = restoreBoardFocusRef.current
+    restoreBoardFocusRef.current = null
+    if (move && (previewChess ?? game).fen() === move.fen) {
+      const squareEl = document.getElementById(`chessboard-square-${move.square}`)
+      const originOnBoard = move.origin?.closest('.board-surface') ? move.origin : null
+      if (squareEl && (active === document.body || active === originOnBoard || squareEl.contains(active))) {
+        focusSquare(squareEl, false)
+        return
+      }
+    }
+    // A square that was focused as an empty target may have just lost its role
+    // or taken a piece, whose control carries the name instead.
+    if (focusedBefore?.matches('[id^="chessboard-square-"]') && (active === document.body || active === focusedBefore)) {
+      focusSquare(focusedBefore, true)
+    }
+  }, [blindfold, fen, game, legalTargets, premove, premoveAllowed, previewChess, selectedSquare])
 
   const handleBoardKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -6200,8 +6108,8 @@ function App() {
         importSweepQueueRef.current = sweep.targets
         setImportSweepProgress({
           done: 0,
-          total: sweepTargets.length,
-          sampledFrom: sweepCandidateCount > sweepTargets.length ? sweepCandidateCount : undefined,
+          total: sweep.targets.length,
+          sampledFrom: sweep.candidates > sweep.targets.length ? sweep.candidates : undefined,
         })
       } else {
         setPendingShallowAnalyzeFen(null)
@@ -8370,7 +8278,6 @@ function App() {
             that reads as offering one. */}
         <span>{touchDrawing ? 'Marking' : 'Arrows'}</span>
       </button>
-              onFocus={event => keepControlInStrip(event.currentTarget, event.target)}
     </span>
   )
 
@@ -8407,7 +8314,6 @@ function App() {
           && field.readOnly && field === document.activeElement && event.ctrlKey !== event.metaKey
           && !event.altKey && !event.shiftKey && !isCompositionKey(event.nativeEvent)) {
           if (event.key.toLowerCase() === 'a') {
-              onFocus={event => keepControlInStrip(event.currentTarget, event.target)}
             event.preventDefault()
             field.select()
           } else if (event.key.toLowerCase() === 'c' && field.selectionStart !== null
@@ -8464,6 +8370,7 @@ function App() {
             </h1>
             <div
               className="mobile-actions"
+              onFocus={event => keepControlInStrip(event.currentTarget, event.target)}
               aria-hidden={settingsOpen ? true : undefined}
               inert={settingsOpen ? true : undefined}
             >
@@ -8500,6 +8407,7 @@ function App() {
             <span className="toolbar-divider desktop-only" />
             <div
               className="mobile-modes-wrapper"
+              onFocus={event => keepControlInStrip(event.currentTarget, event.target)}
               ref={modeScrollerRef}
               aria-hidden={settingsOpen ? true : undefined}
               inert={settingsOpen ? true : undefined}
@@ -9110,17 +9018,6 @@ function App() {
                       onContextMenu={event => event.preventDefault()}
                     />
                   )}
-                  {/* react-chessboard measures its own container and throws
-                      "Square width not found" from <Piece2> when that container
-                      has no width, which takes the whole app to the error
-                      boundary. The trigger is a viewport of literally 0x0 -- a
-                      hidden or collapsed window, a display:none container, an
-                      automation pane that is not on screen. Only the mobile
-                      branch of the width maths can reach 0; the desktop branch
-                      has a 260px floor. Hit for real while resizing this app's
-                      preview, which is what turned a documented curiosity into
-                      a guard. */}
-                  {renderedBoardWidth > 0 && (
                   <BoardCanvas
                     position={linePreview ? linePreview.fen : reviewPracticeChecking?.fen ?? fen}
                     orientation={orientation}
@@ -9144,7 +9041,6 @@ function App() {
                     onSquareMouseDown={handleSquareMouseDown}
                     onSquareMouseUp={handleSquareMouseUp}
                   />
-                  )}
                 </div>
                 {pendingPromotion && (
                   <div

@@ -39,7 +39,7 @@ describe('piece art', () => {
 
   it('draws a piece as an image, so ids inside one piece never clash with another', async () => {
     const art = await loadPieceArt('firi')
-    const board = renderToStaticMarkup(art!.board.bQ())
+    const board = renderToStaticMarkup(art!.board.bQ)
     expect(board).toMatch(/^<img src="data:image\/svg\+xml[^"]*" alt="" draggable="false" style="display:block;width:100%;height:100%"\/>$/)
     expect(renderToStaticMarkup(pieceImage(art, 'wP', { width: '1em' }))).toContain('width:1em')
     // The standard set draws inline, as the board does.

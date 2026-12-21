@@ -58,7 +58,7 @@ export default defineConfig({
             // app code leaves them cached. Matched by path: React is reached
             // through react/jsx-runtime and react-dom/client.
             { name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 3 },
-            { name: 'chess', test: /[\\/]node_modules[\\/](chess\.js|react-chessboard|@dnd-kit)[\\/]/, priority: 2 },
+            { name: 'chess', test: /[\\/]node_modules[\\/]chess\.js[\\/]/, priority: 2 },
             // Every app module the entry imports statically, in one chunk.
             // Left to itself, Rolldown splits any of them that a lazy chunk
             // also imports into a small common chunk of its own, and cannot

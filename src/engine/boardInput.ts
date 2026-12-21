@@ -46,8 +46,7 @@ export function isBoardInputLocked({
  *
  * Read from the legal moves rather than from the rank, because the rank alone
  * is not the question: a pawn on the seventh has promoting moves and
- * non-promoting ones, and a piece that merely *looks* like a pawn to the board
- * library is not one.
+ * non-promoting ones.
  */
 export function isPromotionMove(chess: Chess, from: Square, to: Square): boolean {
   const piece = chess.get(from)

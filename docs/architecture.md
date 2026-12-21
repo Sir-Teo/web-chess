@@ -21,7 +21,7 @@ flowchart LR
   math, PGN/FEN, the library model, Lichess clients. New logic goes here.
 - `src/hooks/` — stateful glue: engine, game tree, opponent, cloud eval,
   library, Lichess login.
-- `src/components/` — panels and dialogs.
+- `src/components/` — the board, panels and dialogs.
 
 What the first screen does not show loads on demand, so the startup code
 holds only the board and its panels (`scripts/check-bundle-size.js` keeps
@@ -121,6 +121,21 @@ instead of the part.
   pool uses). It boots when a practice question opens and lives while the
   Review tab does. Until the verdict arrives the board shows the move and
   takes no other; nothing is recorded unless the move is accepted.
+
+## Board
+
+`components/Board.tsx` draws the main board, the practice board and the
+Chess960 board. It knows squares, pieces and arrows, and nothing of the rules:
+the caller passes a position, square styles and arrows, and is told of drops
+and clicks. The geometry is in `engine/boardGeometry.ts`.
+
+- A new position is on the board in the commit that brings it. Moved pieces
+  then slide from where they were, by `transform` alone, so stepping quickly
+  through a game never waits for an animation and never draws a position twice.
+- Each square is memoised, so a move renders the squares it changed. Events
+  are handled once, on the grid.
+- What a square is called depends on the game around the board, so the caller
+  writes the names after each render (`components/boardAccessibilitySync.ts`).
 
 ## Evaluations and review
 

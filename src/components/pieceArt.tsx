@@ -1,10 +1,10 @@
-import { useEffect, useState, type CSSProperties } from 'react'
-import { defaultPieces, type PieceRenderObject } from 'react-chessboard'
+import { cloneElement, useEffect, useState, type CSSProperties } from 'react'
 import { DEFAULT_PIECE_SET_ID, PIECE_CODES, type PieceCode } from '../engine/pieceSets'
+import { STANDARD_PIECES, type PieceImages } from './standardPieces'
 
 /**
  * A piece set ready to draw: its SVG markup (for the position image), a URL
- * per piece (for `<img>`), and the render functions the board takes.
+ * per piece (for `<img>`), and the drawings the board takes.
  *
  * The pieces are drawn as images rather than inlined: an SVG pasted into the
  * page 32 times repeats every `id` inside it, and a set that fills its pieces
@@ -14,7 +14,7 @@ export type PieceArt = {
   id: string
   svgs: Record<PieceCode, string>
   urls: Record<PieceCode, string>
-  board: PieceRenderObject
+  board: PieceImages
 }
 
 type SetModule = { default: Record<PieceCode, string> | null }
@@ -33,13 +33,11 @@ function svgUrl(svg: string) {
 
 function artOf(id: string, svgs: Record<PieceCode, string>): PieceArt {
   const urls = {} as Record<PieceCode, string>
-  const board: PieceRenderObject = {}
+  const board = {} as PieceImages
   for (const code of PIECE_CODES) {
     const url = svgUrl(svgs[code])
     urls[code] = url
-    board[code] = props => (
-      <img src={url} alt="" draggable={false} style={props?.svgStyle ? { ...IMAGE_STYLE, ...props.svgStyle } : IMAGE_STYLE} />
-    )
+    board[code] = <img src={url} alt="" draggable={false} style={IMAGE_STYLE} />
   }
   return { id, svgs, urls, board }
 }
@@ -105,7 +103,6 @@ export function usePieceArt(id: string): PieceArt | null {
 
 /** One piece, drawn in the chosen set, for anything other than the board. */
 export function pieceImage(art: PieceArt | null, code: PieceCode, style?: CSSProperties) {
-  if (art) return <img src={art.urls[code]} alt="" draggable={false} style={style ? { ...IMAGE_STYLE, ...style } : IMAGE_STYLE} />
-  const Piece = defaultPieces[code]
-  return Piece ? Piece({ svgStyle: style ? { ...IMAGE_STYLE, ...style } : IMAGE_STYLE }) : null
+  const drawing = art?.board[code] ?? STANDARD_PIECES[code]
+  return cloneElement(drawing, { style: { ...IMAGE_STYLE, ...style } })
 }

@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Square } from 'chess.js'
-import { Chessboard, type PieceRenderObject } from 'react-chessboard'
-import { boardThemeById, DEFAULT_BOARD_THEME_ID, notationHalo, type BoardTheme } from '../engine/boardThemes'
+import { boardThemeById, DEFAULT_BOARD_THEME_ID, type BoardTheme } from '../engine/boardThemes'
 import { chess960Start, command960, move960, position960 } from '../engine/chess960'
 import { createEngineProcess, type EngineProcess } from '../engine/engineProcess'
 import { nativeRuntime, profileById } from '../engine/profiles'
+import { Board } from './Board'
 import { syncRenderedBoardAccessibility } from './boardAccessibilitySync'
+import type { PieceImages } from './standardPieces'
 
 function formatMoveHistory(history: string[]): string {
   const parts: string[] = []
@@ -22,7 +23,7 @@ export default function Chess960Board({
   blindfold = false,
 }: {
   theme?: BoardTheme
-  pieces?: PieceRenderObject
+  pieces?: PieceImages
   blindfold?: boolean
 } = {}) {
   const [index, setIndex] = useState('518')
@@ -34,7 +35,6 @@ export default function Chess960Board({
   const [promotion, setPromotion] = useState('q')
   const [busy, setBusy] = useState(false)
   const running = useRef<EngineProcess | null>(null)
-  const boardRef = useRef<HTMLDivElement>(null)
   const [flipped, setFlipped] = useState(false)
   const end = game.isGameOver()
   const side = game.turn() === 'w' ? 'White' : 'Black'
@@ -49,21 +49,7 @@ export default function Chess960Board({
   useEffect(() => () => { running.current?.terminate(); running.current = null }, [])
 
   useLayoutEffect(() => {
-    const container = boardRef.current
-    if (!container) return
-    const sync = () => {
-      syncRenderedBoardAccessibility(
-        game,
-        (square || null) as Square | null,
-        targets as Square[],
-        blindfold,
-        { boardId: 'chess960' },
-      )
-    }
-    sync()
-    const observer = new MutationObserver(sync)
-    observer.observe(container, { subtree: true, childList: true })
-    return () => observer.disconnect()
+    syncRenderedBoardAccessibility(game, (square || null) as Square | null, targets as Square[], blindfold, { boardId: 'chess960' })
   }, [blindfold, game, square, targets])
 
   function replace(input: string) {
@@ -138,7 +124,7 @@ export default function Chess960Board({
     }
   }
   const history = game.history()
-  return <div className={`variant-board${blindfold ? ' blindfold' : ''}`} ref={boardRef}>
+  return <div className={`variant-board${blindfold ? ' blindfold' : ''}`}>
     <p className="panel-copy small">Tap a piece to see legal moves. Castle by moving the king onto its rook. Hints use {nativeRuntime?.name ?? 'Stockfish Lite'}.</p>
     <fieldset disabled={busy}>
       <form noValidate onSubmit={e => { e.preventDefault(); loadStartNumber() }}>
@@ -156,25 +142,20 @@ export default function Chess960Board({
         </div>
       </form>
       <p role="status">{game.isCheckmate() ? `${side} is checkmated` : end ? 'Draw' : `${side} to move${game.inCheck() ? ' · Check' : ''}`} {busy ? ' · Thinking…' : notice}</p>
-      <Chessboard options={{
-        id: 'chess960', position: game.fen(), boardOrientation: flipped ? 'black' : 'white',
-        ...(pieces ? { pieces } : {}),
-        darkSquareStyle: { backgroundColor: theme.dark },
-        lightSquareStyle: { backgroundColor: theme.light },
-        darkSquareNotationStyle: { color: theme.ink, textShadow: notationHalo(theme.dark) },
-        lightSquareNotationStyle: { color: theme.ink, textShadow: notationHalo(theme.light) },
-        allowDragging: !busy && !end, allowDrawingArrows: false, showAnimations: false,
-        squareStyles: square ? { ...squareStyles, [square]: { backgroundColor: '#d8c646' } } : {},
-        onPieceDrop: ({ sourceSquare, targetSquare }) => {
-          if (!busy && !end && targetSquare) drop(sourceSquare, targetSquare)
+      <Board
+        id="chess960" position={game.fen()} orientation={flipped ? 'black' : 'white'} theme={theme} pieces={pieces}
+        allowDragging={!busy && !end} slideMs={0}
+        squareStyles={square ? { ...squareStyles, [square]: { backgroundColor: '#d8c646' } } : {}}
+        onPieceDrop={(from, to) => {
+          if (!busy && !end) drop(from, to)
           return false
-        },
-        onSquareClick: ({ square: to }) => {
+        }}
+        onSquareClick={to => {
           if (busy || end) return
           if (targets.some(target => target === to)) drop(square, to)
           else setSquare(square !== to && moves.some(move => move.from === to) ? to : '')
-        },
-      }} />
+        }}
+      />
       {history.length > 0 && <p className="variant-history">{formatMoveHistory(history)}</p>}
       <form onSubmit={e => { e.preventDefault(); if (!busy && !end) play(typed.trim()) }}>
         <label className="engine-option-row">Chess960 move<input value={typed} placeholder="e4 or O-O" onChange={e => setTyped(e.target.value)} /></label>

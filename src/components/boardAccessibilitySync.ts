@@ -2,22 +2,7 @@ import type { Square } from 'chess.js'
 import { BOARD_SQUARES, describeBoardSquare, type BoardPieceReader } from '../engine/boardAccessibility'
 
 /**
- * How many frames to keep looking for a board that has not mounted yet.
- * Generous: one or two is the normal case, and a frame that finds nothing
- * costs 64 failed `getElementById` calls.
- */
-export const BOARD_A11Y_SYNC_MAX_RETRIES = 60
-
-/**
- * How long after a move the board may take focus back for the square it
- * landed on, in milliseconds. The piece arrives within the move animation
- * (a few hundred milliseconds), so this is several times that; past it, focus
- * the move did not disturb is the reader's.
- */
-export const BOARD_FOCUS_HANDOFF_MS = 1500
-
-/**
- * This runs several times a move over all 64 squares, and an attribute write
+ * This runs over all 64 squares at every move and selection, and an attribute write
  * costs style invalidation and an accessibility update even when the value is
  * the one already there. Almost every square is unchanged.
  */
@@ -26,17 +11,9 @@ function writeAttribute(element: Element, name: string, value: string) {
 }
 
 /**
- * Write each square's description onto the board `react-chessboard` rendered.
- *
- * The board is a third party's DOM, so the labels are applied to it rather than
- * rendered with it. Returns whether it found a board at all, and that return is
- * the point of this being a function rather than a loop inside the effect.
- *
- * `<Chessboard>` is held back until its width has been measured, so on the
- * first paint there is no board to label, and nothing the effect depends on
- * changes again until the reader acts. The caller retries until this returns
- * true: an unlabelled board is sixty-four anonymous divs to a screen reader,
- * the one state from which it cannot produce the interaction that would fix it.
+ * Write each square's description onto a rendered board, for the reader who
+ * hears it. Called after the board has drawn the position; what it writes
+ * depends on the game around the board, which `Board.tsx` knows nothing of.
  */
 export function syncRenderedBoardAccessibility(
   chess: BoardPieceReader,
@@ -49,14 +26,12 @@ export function syncRenderedBoardAccessibility(
     premove?: boolean
     queuedPremove?: { from: Square; to: Square } | null
   } = {},
-): boolean {
+): void {
   const legalTargetSet = new Set(legalTargets)
-  let foundBoard = false
 
   for (const square of BOARD_SQUARES) {
     const squareEl = document.getElementById(`${boardId}-square-${square}`)
     if (!squareEl) continue
-    foundBoard = true
 
     const label = describeBoardSquare(chess, square, { selectedSquare, legalTargets, premove, queuedPremove })
     /*
@@ -126,6 +101,4 @@ export function syncRenderedBoardAccessibility(
       squareEl.removeAttribute('aria-label')
     }
   }
-
-  return foundBoard
 }

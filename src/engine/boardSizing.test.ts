@@ -86,12 +86,7 @@ describe('board sizing', () => {
     expect(big.rendered).toBeLessThanOrEqual(normal.rendered)
   })
 
-  /**
-   * The crash this exists to prevent: react-chessboard throws
-   * "Square width not found" when its container has no width, which takes the
-   * whole app to the error boundary. Only the mobile branch can reach zero --
-   * the desktop branch floors -- and the caller holds the board back on zero.
-   */
+  // Only the mobile branch can reach zero: the desktop branch has a floor.
   it('reports zero on a viewport with nothing in it, rather than a bad width', () => {
     expect(size({ width: 0, height: 0, rem: 16, scrollbar: 0 }, 0).rendered).toBe(0)
     // And never a negative one, at any size the chrome outgrows.

@@ -29,6 +29,10 @@ GPL-3.0. See public/engine/Copying.txt for the Stockfish license text.
 
 Bundled piece sets
 
+The standard piece set under src/assets/pieces/standard comes from
+react-chessboard, under the same MIT licence as above:
+Copyright (c) 2022 Ryan Gregory.
+
 The optional piece sets under src/assets/pieces are distributed under their
 own licences, which are served with the app from public/pieces:
 - Chessnut, by Alexis Luengas, under the Apache License 2.0

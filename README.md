@@ -103,11 +103,13 @@ With a dev server on port 4324 (`npm run dev -- --host 127.0.0.1 --port 4324`):
 
 ## How it works
 
-React 19, TypeScript and Vite; `chess.js` for rules; Stockfish.js 19.0.2 in Web Workers.
-Lite is bundled and Full is an optional download. GitHub Pages cannot send the COOP/COEP headers that
-threads need, so `public/sw.js` adds them and the page reloads once to become
-isolated. The site must be served over `https://` for that, for offline mode,
-and for Lichess login. See [docs/architecture.md](docs/architecture.md).
+React 19, TypeScript and Vite; `chess.js` for rules; a board of its own;
+Stockfish.js 19.0.2 in Web Workers. Lite is bundled and Full is an optional
+download. GitHub Pages cannot send the COOP/COEP headers that threads need, so
+`public/sw.js` adds them and the page reloads once to become isolated. The same
+worker opens the app from its cache on later visits and fetches a new release
+behind it; reload to get it at once. The site must be served over `https://`
+for that and for Lichess login. See [docs/architecture.md](docs/architecture.md).
 
 The Lichess opening explorer needs authentication. **Log in with Lichess**
 uses OAuth with PKCE and no scopes, so no app registration is needed; the
@@ -125,8 +127,12 @@ browser suite in four shards plus the real engine in Chromium and WebKit.
 ## Docs
 
 - [Architecture](docs/architecture.md)
+- [Stockfish setup and verification](docs/stockfish.md)
+- [Native Stockfish](docs/native.md)
 - [Grading method](docs/grading.md)
-- [Competitor and UX review, December 2026](docs/competitor-and-ux-review-2026-12-05.md)
+- [Play it out](docs/play-it-out.md)
+- Records from December 2026: [competitor and UX review](docs/competitor-and-ux-review-2026-12-05.md)
+  and the [milestone it led to](docs/next-milestone-2026-12-06.md)
 
 ## License
 

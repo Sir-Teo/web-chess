@@ -32,7 +32,7 @@ afterEach(() => {
 describe('syncRenderedBoardAccessibility', () => {
   it('labels each square it finds with what is on it', () => {
     const board = mountBoard(['a8', 'e2'])
-    expect(syncRenderedBoardAccessibility(new Chess(), null, [])).toBe(true)
+    syncRenderedBoardAccessibility(new Chess(), null, [])
     expect(board.get('chessboard-square-a8')!.getAttribute('aria-label')).toBe('a8, Black rook')
     expect(board.get('chessboard-square-e2')!.getAttribute('title')).toBe('e2, White pawn')
   })
@@ -43,17 +43,6 @@ describe('syncRenderedBoardAccessibility', () => {
     const writes = [...board.values()].map(square => vi.spyOn(square, 'setAttribute'))
     syncRenderedBoardAccessibility(new Chess(), null, [], false, { keyboardHelpId: 'help' })
     for (const write of writes) expect(write).not.toHaveBeenCalled()
-  })
-
-  /**
-   * The whole reason this reports anything. `<Chessboard>` is held back until
-   * its width is measured, so on a cold load the first attempts run against an
-   * empty document -- and the caller has to know to look again, because its
-   * own dependencies will not change until the reader moves.
-   */
-  it('says so when there is no board to label yet', () => {
-    mountBoard([])
-    expect(syncRenderedBoardAccessibility(new Chess(), null, [])).toBe(false)
   })
 
   it('makes an empty legal target reachable, and gives it back afterwards', () => {

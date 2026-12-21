@@ -1,11 +1,17 @@
 # Piece sets
 
-The board's own pieces are react-chessboard's built-in set (MIT, see
-`node_modules/react-chessboard/LICENSE`). The sets here are offered in
-Settings → Board → Pieces. Each file is the upstream file unchanged, renamed
-to the `wK.svg` … `bP.svg` scheme the board uses. Their licence texts are
-served with the app from `public/pieces/<set>/`, and Settings names the author
-and licence beside the set.
+The sets offered in Settings → Board → Pieces, twelve files each, named
+`wK.svg` … `bP.svg`.
+
+`standard/` is the set the board starts with, and loads with the app. It is the
+one built into react-chessboard 5.12.4 (© 2022 Ryan Gregory, MIT; the notice is
+in the top-level `LICENSE`), the board library this app used before its own
+board. The files leave out attributes that repeat a default, and draw the same
+pixels.
+
+For the other sets each file is the upstream file unchanged, only renamed. Their
+licence texts are served with the app from `public/pieces/<set>/`, and Settings
+names the author and licence beside the set.
 
 | Set | Author | Licence | Source |
 |---|---|---|---|

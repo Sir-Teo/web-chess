@@ -3,10 +3,9 @@
  *
  * `boardMarks.ts` describes what the reader's own annotations mean and what
  * colour they get; this is how they are made when there is no mouse. The board
- * library binds both gestures to `button === 2` -- a right press starts an
- * arrow, a right press and release on one square makes a mark -- and a touch
- * screen never produces that button, so on a phone the whole feature was
- * unreachable and Settings said so in as many words.
+ * takes both gestures from the right button -- a right press starts an arrow, a
+ * right press and release on one square makes a mark -- and a touch screen has
+ * none.
  *
  * A modifier key has no touch equivalent either, so the gesture cannot be
  * overloaded onto the one press a finger has: a long press is how a phone

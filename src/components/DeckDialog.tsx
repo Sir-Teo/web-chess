@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { PieceRenderObject } from 'react-chessboard'
+import type { PieceImages } from './standardPieces'
 import type { BoardTheme } from '../engine/boardThemes'
 import { scheduleOnce } from '../engine/deckScheduler'
 import {
@@ -23,7 +23,7 @@ type Props = {
   /** The engine that judges a move other than the answer. */
   profile: EngineProfile
   theme: BoardTheme
-  pieces?: PieceRenderObject
+  pieces?: PieceImages
   /** Called after every change to the deck, so the first screen's count follows. */
   onChanged: (deck: StoredDeck) => void
   onPlayOut: () => void

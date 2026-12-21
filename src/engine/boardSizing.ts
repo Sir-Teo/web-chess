@@ -137,16 +137,9 @@ export function boardHeightBudget(viewport: BoardViewport, stageHeight: number, 
 }
 
 /**
- * The width to draw the board at, and whether to draw it at all.
- *
- * `react-chessboard` measures its own container and throws
- * `Square width not found` from `<Piece2>` when that container has no width,
- * which takes the whole app to the error boundary. The trigger is a viewport of
- * literally 0x0 — a hidden or collapsed window, an automation pane that is not
- * on screen — and only the mobile branch can reach zero, because it is
- * `max(0, viewport - chrome)` while the desktop branch floors at
- * {@link MIN_DESKTOP_BOARD_PX}. `rendered` is 0 there, and the caller holds the
- * board back rather than handing it a width it cannot use.
+ * The width to draw the board at. `rendered` is that width with the desktop
+ * floor of {@link MIN_DESKTOP_BOARD_PX} applied; it is 0 only in a viewport
+ * with no room at all, such as a collapsed window, and never negative.
  */
 export function boardSizing({
   viewport,
