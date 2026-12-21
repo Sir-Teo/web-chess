@@ -400,7 +400,7 @@ export function qualityForLoss(deltaCp: number, winPercentLoss: number): GradedL
  */
 export const MIN_REVIEW_GRADING_DEPTH = 10
 
-function isShallowEvaluation(snapshot: EvalSnapshot): boolean {
+export function isShallowEvaluation(snapshot: EvalSnapshot): boolean {
   if (snapshot.purpose === 'import-load' || snapshot.purpose === 'import-sweep') return true
   if (isFiniteNumber(snapshot.depth) && snapshot.depth < MIN_REVIEW_GRADING_DEPTH) return true
   if (isFiniteNumber(snapshot.time) && snapshot.time < 150 && !isFiniteNumber(snapshot.depth)) return true
@@ -462,7 +462,10 @@ export function shouldReplaceEvaluationSnapshot(
     const pinned = (s: EvalSnapshot) => s.engine?.profile === 'native' && s.engine.version === nativeRuntime?.version
     if (pinned(current) !== pinned(next)) return pinned(next)
   }
-  if (next.positionCommand && next.positionCommand !== current.positionCommand) return true
+  // Two histories of one position, which can differ by a repetition: the later
+  // search is for the line on the board. A reading that names no history (from
+  // a file, or the cloud) is weighed by its depth like any other.
+  if (next.positionCommand && current.positionCommand && next.positionCommand !== current.positionCommand) return true
   if (!isFiniteNumber(scoreToCp(current.cp, current.mate))) return true
 
   const currentShallow = isShallowEvaluation(current)

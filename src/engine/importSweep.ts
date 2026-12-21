@@ -32,32 +32,30 @@ function sampledIndexes(count: number, limit: number): number[] {
   return [...selected].sort((a, b) => a - b)
 }
 
-export function countImportSweepCandidates(entries: ImportSweepEntry[]): number {
-  return entries.length
-}
-
-export function buildImportSweepTargets(
+/**
+ * The positions to grade behind an imported game: one before each main-line
+ * move, except those the file already carries a reading for, thinned evenly to
+ * `maxTargets`. `candidates` is how many there were before thinning.
+ *
+ * Each is searched with the moves that led to it, as the board and a review
+ * search it, so all three hold the same reading: Stockfish scores a position
+ * that has occurred before differently from one that has not.
+ */
+export function planImportSweep(
   entries: ImportSweepEntry[],
   rootFen: string,
+  hasReading: (fen: string) => boolean,
   maxTargets?: number,
-): ImportSweepTarget[] {
-  if (!entries.length) return []
-
-  const candidateCount = entries.length
-  const indexes = sampledIndexes(candidateCount, normalizedLimit(maxTargets))
-  return indexes.map(index => {
-    if (index === 0) {
-      return {
-        fen: rootFen,
-        rootFen,
-        historyMoves: [],
-      }
-    }
-
-    return {
-      fen: entries[index - 1]!.fen,
-      rootFen,
-      historyMoves: [],
-    }
-  })
+): { targets: ImportSweepTarget[]; candidates: number } {
+  const uci = entries.map(({ move }) => `${move.from}${move.to}${move.promotion ?? ''}`)
+  const candidates = entries
+    .map((_, index) => ({ fen: index === 0 ? rootFen : entries[index - 1]!.fen, plies: index }))
+    .filter(({ fen }) => !hasReading(fen))
+  return {
+    candidates: candidates.length,
+    targets: sampledIndexes(candidates.length, normalizedLimit(maxTargets)).map(index => {
+      const { fen, plies } = candidates[index]!
+      return { fen, rootFen, historyMoves: uci.slice(0, plies) }
+    }),
+  }
 }

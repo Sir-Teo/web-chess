@@ -37,6 +37,7 @@ import {
   type ReviewRow,
   type ReviewSideFilter,
   recordEvaluation,
+  isShallowEvaluation,
   engineLineToSnapshot,
   terminalSnapshotForFen,
   reportedCentipawnLoss,
@@ -96,7 +97,7 @@ import {
 import { AutoSaveStatus } from './components/AutoSaveStatus'
 import { type LibraryWriteResult, useGameLibrary } from './hooks/useGameLibrary'
 import { FEN_PARSE_ERROR, validateFenForAnalysis } from './engine/fen'
-import { buildImportSweepTargets, countImportSweepCandidates, type ImportSweepTarget } from './engine/importSweep'
+import { planImportSweep, type ImportSweepTarget } from './engine/importSweep'
 import { type BatchReviewTarget, planBatchReview } from './engine/batchReview'
 import { REVIEW_HASH_MB, planReviewPool } from './engine/reviewPool'
 import { ReviewEngineCrashed, runReviewPool, type ReviewPoolRun } from './engine/reviewPoolRunner'
@@ -6192,9 +6193,11 @@ function App() {
       setEvaluationsByFen(importedGame.evaluations)
       if (shouldAnalyzeAfterLoad) {
         setPendingShallowAnalyzeFen(finalFen)
-        const sweepTargets = buildImportSweepTargets(mainLineEntries, rootFen, IMPORT_SWEEP_TARGET_LIMIT)
-        const sweepCandidateCount = countImportSweepCandidates(mainLineEntries)
-        importSweepQueueRef.current = sweepTargets
+        const sweep = planImportSweep(mainLineEntries, rootFen, fen => {
+          const reading = importedGame.evaluations.get(fen)
+          return reading !== undefined && !isShallowEvaluation(reading)
+        }, IMPORT_SWEEP_TARGET_LIMIT)
+        importSweepQueueRef.current = sweep.targets
         setImportSweepProgress({
           done: 0,
           total: sweepTargets.length,

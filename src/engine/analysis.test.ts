@@ -350,6 +350,18 @@ describe('review analysis helpers', () => {
     expect(isReviewEvaluationSufficient({ cp: Number.NaN, mate: -3, depth: 18 }, 16)).toBe(true)
   })
 
+  it('takes the later history of a position, but weighs a reading that names none by its depth', () => {
+    const along = (depth: number, moves: string) => ({ cp: 10, depth, purpose: 'auto' as const, positionCommand: `position fen x moves ${moves}` })
+    const fromFile = { cp: 42, depth: 18 }
+    const fromCloud = { cp: 42, depth: 40, purpose: 'cloud-eval' as const }
+
+    expect(shouldReplaceEvaluationSnapshot(along(20, 'e2e4'), along(14, 'd2d4 e2e4'))).toBe(true)
+    expect(shouldReplaceEvaluationSnapshot(along(20, 'e2e4'), along(14, 'e2e4'))).toBe(false)
+    expect(shouldReplaceEvaluationSnapshot(fromFile, { ...along(12, 'e2e4'), purpose: 'import-sweep' })).toBe(false)
+    expect(shouldReplaceEvaluationSnapshot(fromCloud, along(1, 'e2e4'))).toBe(false)
+    expect(shouldReplaceEvaluationSnapshot(fromFile, along(20, 'e2e4'))).toBe(true)
+  })
+
   it('keeps deeper review evaluations over shallow import scans', () => {
     const current = { cp: 42, depth: 18, bestMove: 'e2e4', purpose: 'batch-review' as const }
     const shallowImport = { cp: -80, depth: 4, bestMove: 'd2d4', purpose: 'import-sweep' as const }

@@ -1,35 +1,37 @@
 import { describe, expect, it } from 'vitest'
-import { buildImportSweepTargets, countImportSweepCandidates, type ImportSweepEntry } from './importSweep'
+import { planImportSweep, type ImportSweepEntry } from './importSweep'
 
-function entry(index: number): ImportSweepEntry {
-  return {
-    move: { from: 'e2', to: 'e4' },
-    fen: `fen-${index}`,
-  }
-}
+const entries = (count: number): ImportSweepEntry[] => Array.from({ length: count }, (_, index) => ({
+  move: { from: 'a2', to: `a${index}`, promotion: index === 1 ? 'q' : undefined },
+  fen: `fen-${index + 1}`,
+}))
+const none = () => false
 
-describe('import sweep target selection', () => {
-  it('builds root and non-final import sweep targets', () => {
-    const targets = buildImportSweepTargets([entry(1), entry(2), entry(3)], 'root-fen')
-
-    expect(targets.map(target => target.fen)).toEqual(['root-fen', 'fen-1', 'fen-2'])
-    expect(countImportSweepCandidates([entry(1), entry(2), entry(3)])).toBe(3)
+describe('planImportSweep', () => {
+  it('grades the position before each move, with the moves that led to it', () => {
+    expect(planImportSweep(entries(3), 'root-fen', none)).toEqual({
+      candidates: 3,
+      targets: [
+        { fen: 'root-fen', rootFen: 'root-fen', historyMoves: [] },
+        { fen: 'fen-1', rootFen: 'root-fen', historyMoves: ['a2a0'] },
+        { fen: 'fen-2', rootFen: 'root-fen', historyMoves: ['a2a0', 'a2a1q'] },
+      ],
+    })
   })
 
   it('samples long imports evenly and caps the background engine queue', () => {
-    const targets = buildImportSweepTargets(
-      Array.from({ length: 201 }, (_, index) => entry(index + 1)),
-      'root-fen',
-      5,
-    )
-
+    const { targets, candidates } = planImportSweep(entries(201), 'root-fen', none, 5)
     expect(targets.map(target => target.fen)).toEqual(['root-fen', 'fen-50', 'fen-100', 'fen-150', 'fen-200'])
+    expect(targets[1]!.historyMoves).toHaveLength(50)
+    expect(candidates).toBe(201)
   })
 
-  it('uses FEN-only targets to avoid huge repeated position histories', () => {
-    const targets = buildImportSweepTargets(Array.from({ length: 10 }, (_, index) => entry(index + 1)), 'root-fen', 4)
-
-    expect(targets).toHaveLength(4)
-    expect(targets.every(target => target.historyMoves.length === 0)).toBe(true)
+  it('leaves out positions the file already carries a reading for', () => {
+    const known = new Set(['root-fen', 'fen-2'])
+    const { targets, candidates } = planImportSweep(entries(4), 'root-fen', fen => known.has(fen))
+    expect(targets.map(target => target.fen)).toEqual(['fen-1', 'fen-3'])
+    expect(targets[1]!.historyMoves).toHaveLength(3)
+    expect(candidates).toBe(2)
+    expect(planImportSweep([], 'root-fen', none)).toEqual({ candidates: 0, targets: [] })
   })
 })
