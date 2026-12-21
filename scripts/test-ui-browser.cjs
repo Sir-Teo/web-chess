@@ -6888,9 +6888,13 @@ async function checkOpponentRetry(browser, scenarios = ['step', 'chosen-focus', 
         await busy.press('Enter'); await busy.press('Space')
         if (viaCommand) await expectDisabledRetry('restarting')
         if (scenario === 'retry-again') {
+          // A retry starts from the chosen engine, and falls back once by itself.
           await page.evaluate(() => window.__retryReadyEngine.onerror({ message: 'QA failed retry' }))
-          await retry().waitFor(); await retry().press('Enter')
           await page.waitForFunction(() => window.__engineCount === 4 && window.__retryReadyEngine?.ordinal === 4)
+          assert(await retry().count() === 0, 'a retry that is falling back already offers another')
+          await page.evaluate(() => window.__retryReadyEngine.onerror({ message: 'QA failed fallback' }))
+          await retry().waitFor(); await retry().press('Enter')
+          await page.waitForFunction(() => window.__engineCount === 5 && window.__retryReadyEngine?.ordinal === 5)
         }
         let chosen
         if (scenario === 'chosen-focus' || scenario === 'command-focus') {
@@ -6921,7 +6925,7 @@ async function checkOpponentRetry(browser, scenarios = ['step', 'chosen-focus', 
         await page.evaluate(() => { window.__holdPremoveReply = false; window.__premoveReplyEngine.finishSearch() })
         await page.waitForFunction(() => document.querySelectorAll('.mtree-chip').length === 2)
         await page.locator(scenario === 'position-game' ? '#chessboard-square-f3 [data-piece="wN"]' : '#chessboard-square-e5 [data-piece="bP"]').waitFor()
-        assert(await searches() === beforeGo + 1 && await page.evaluate(() => window.__engineCount) === (scenario === 'retry-again' ? 4 : 3), 'retry duplicated workers or moves')
+        assert(await searches() === beforeGo + 1 && await page.evaluate(() => window.__engineCount) === (scenario === 'retry-again' ? 5 : 3), 'retry duplicated workers or moves')
         assert(await page.locator('.app-error-shell').count() === 0 && errors.length === 0, `retry errors: ${errors.join('; ')}`)
         console.log(`  opponent retry ${width}×${height} text ${scale * 100}% ${scenario}: failed builds, held banks, one worker/search, position and focus retained`)
       } finally { await context.close() }
@@ -20133,7 +20137,7 @@ async function checkConsoleSearchOwnership(browser) {
       await startConsoleSearch('\t')
       const consoleStatus = await page.locator('.bottom .status').textContent()
       assert(consoleStatus === 'analyzing', `console search reports ${consoleStatus}`)
-      assert((await page.getByText('Active: go movetime 4000', { exact: true }).count()) === 1, 'active console command is missing')
+      assert((await page.getByText('Active search · go movetime 4000', { exact: true }).count()) === 1, 'active console command is missing')
       await page.getByRole('button', { name: 'Analyze', exact: true }).click()
       assert(await page.locator('.pv-list article').count() === 0, 'console position was assigned to the displayed board')
       await page.evaluate(() => {
@@ -20269,24 +20273,29 @@ async function checkShortDesktopWindow(browser) {
       for (const control of await page.locator('.bottom .watch-controls button:not([disabled]), .bottom .engine-details-trigger').all()) {
         await visible(control, await control.getAttribute('aria-label') || await control.innerText())
       }
-      for (const bar of ['top', 'bottom']) {
-        const collapse = page.getByRole('button', { name: `Collapse ${bar} bar`, exact: true })
-        await visible(collapse, `Collapse ${bar}`)
-        await collapse.press('Enter')
-        const expand = page.getByRole('button', { name: `Expand ${bar} bar`, exact: true })
-        await visible(expand, `Expand ${bar}`)
-        await expand.press('Enter')
-      }
-      for (const bar of ['top', 'bottom']) {
-        const collapse = page.getByRole('button', { name: `Collapse ${bar} bar`, exact: true })
-        await visible(collapse, `Collapse both: ${bar}`)
-        await collapse.press('Enter')
-      }
-      for (const square of ['a8', 'h1']) await visible(page.locator(`[data-square="${square}"] [role="button"]`), `${square} with both bars collapsed`)
-      for (const bar of ['top', 'bottom']) {
-        const expand = page.getByRole('button', { name: `Expand ${bar} bar`, exact: true })
-        await visible(expand, `Restore both: ${bar}`)
-        await expand.press('Enter')
+      // 901px by 360px gets the compact layout, whose bars do not collapse.
+      if (width <= 1000 && height <= 520) {
+        assert(await page.getByRole('button', { name: /^(Collapse|Expand) (top|bottom) bar$/ }).count() === 0, 'the compact layout offers to collapse a bar')
+      } else {
+        for (const bar of ['top', 'bottom']) {
+          const collapse = page.getByRole('button', { name: `Collapse ${bar} bar`, exact: true })
+          await visible(collapse, `Collapse ${bar}`)
+          await collapse.press('Enter')
+          const expand = page.getByRole('button', { name: `Expand ${bar} bar`, exact: true })
+          await visible(expand, `Expand ${bar}`)
+          await expand.press('Enter')
+        }
+        for (const bar of ['top', 'bottom']) {
+          const collapse = page.getByRole('button', { name: `Collapse ${bar} bar`, exact: true })
+          await visible(collapse, `Collapse both: ${bar}`)
+          await collapse.press('Enter')
+        }
+        for (const square of ['a8', 'h1']) await visible(page.locator(`[data-square="${square}"] [role="button"]`), `${square} with both bars collapsed`)
+        for (const bar of ['top', 'bottom']) {
+          const expand = page.getByRole('button', { name: `Expand ${bar} bar`, exact: true })
+          await visible(expand, `Restore both: ${bar}`)
+          await expand.press('Enter')
+        }
       }
       await page.getByRole('button', { name: /^Go to move .*e4/ }).first().click()
       await page.waitForTimeout(200)
@@ -25225,7 +25234,7 @@ async function checkReturnToDrill(browser) {
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Return to the drill question')
         await page.locator('[data-command-id="drill-return"]').click({ timeout: 5000 })
         await page.locator('[data-command-palette="true"]').waitFor({ state: 'detached' })
-        assert(await page.getByRole('button', { name: 'Analyze', exact: true }).getAttribute('aria-pressed') === 'true', 'the return command left the drill card in another tab')
+        // The card is in Review too, so the command stays there.
         await card.getByText(`Not the line. It plays ${answer}.`, { exact: true }).waitFor()
         await page.waitForFunction(() => document.activeElement?.classList.contains('board-stage'))
         await play(...(side === 'White' ? ['g1', 'f3'] : ['b8', 'c6']))

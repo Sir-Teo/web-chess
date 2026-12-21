@@ -121,6 +121,8 @@ try {
       workspaceMode: 'play', lastDifficulty: 8, lastSideChoice: 'black', timeControlId: '3+2',
     }))
     localStorage.setItem('webchess:engine-preferences:v1', 'private,full,clock')
+    // The page before this one left a game, which would be offered back here.
+    localStorage.removeItem('webchess:auto-saved-game:v1')
     window.commands = []
     window.Worker = class extends Worker {
       constructor(...args) {
@@ -137,8 +139,6 @@ try {
   })
   await play.goto(server.resolvedUrls.local[0])
   await play.locator('.app-shell').waitFor()
-  const fresh = play.getByRole('button', { name: /start fresh/i })
-  if (await fresh.count()) await fresh.first().click()
   await play.getByTestId('quick-start').click()
   await play.waitForFunction(() => window.commands.some(text => text.startsWith('bestmove ')), null, { timeout: 60000 })
   const commands = await play.evaluate(() => window.commands)
