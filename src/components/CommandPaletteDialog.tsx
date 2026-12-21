@@ -135,60 +135,62 @@ export function CommandPaletteDialog({ open, commands, onClose }: Props) {
                         )}
                     </div>
 
-                    {/*
-                      * Announced politely. Without this a screen-reader user
-                      * types and hears nothing: the list narrowing, or
-                      * emptying, is invisible unless the count is spoken.
-                      */}
-                    <p className="command-palette-count" aria-live="polite" data-command-count>
-                        {ranked.length === 0
-                            ? 'No matches. Try “flip”, “new game” or “settings”.'
-                            : `${ranked.length} command${ranked.length === 1 ? '' : 's'}`}
-                    </p>
+                    <div className="command-palette-results">
+                        {/*
+                          * Announced politely. Without this a screen-reader user
+                          * types and hears nothing: the list narrowing, or
+                          * emptying, is invisible unless the count is spoken.
+                          */}
+                        <p className="command-palette-count" aria-live="polite" data-command-count>
+                            {ranked.length === 0
+                                ? 'No matches. Try “flip”, “new game” or “settings”.'
+                                : `${ranked.length} command${ranked.length === 1 ? '' : 's'}`}
+                        </p>
 
-                    {/*
-                      * Options, not buttons: an option's content is
-                      * presentational, so a button inside one is a Tab stop
-                      * a screen reader cannot name. Focus stays in the search
-                      * field, as in any combobox; a click or tap runs a row,
-                      * and pressing on one does not take focus from the field.
-                      */}
-                    <ul
-                        className="command-palette-list"
-                        id={`${titleId}-list`}
-                        role="listbox"
-                        aria-labelledby={titleId}
-                        ref={listRef}
-                        onMouseDown={event => event.preventDefault()}
-                    >
-                        {ranked.map((command, index) => (
-                            <li
-                                key={command.id}
-                                id={`${titleId}-${command.id}`}
-                                role="option"
-                                aria-selected={index === activeIndex}
-                                aria-disabled={command.disabled || undefined}
-                                data-active={index === activeIndex}
-                                data-command-id={command.id}
-                                className="command-palette-row"
-                                onMouseEnter={() => setActiveIndex(index)}
-                                onClick={() => runCommand(command)}
-                            >
-                                {/* The spaces keep the words apart for a screen reader; the
-                                    row is a grid, which lays out no whitespace between items. */}
-                                <div className="command-palette-button">
-                                    <span className="command-palette-label">{command.label}</span>
-                                    {command.hint && (
-                                        <>
-                                            {' '}
-                                            <span className="command-palette-hint" title={command.hint}>{command.hint}</span>
-                                        </>
-                                    )}
-                                    {command.shortcut && <>{' '}<kbd className="command-palette-key">{command.shortcut}</kbd></>}
-                                </div>
-                            </li>
-                        ))}
-                    </ul>
+                        {/*
+                          * Options, not buttons: an option's content is
+                          * presentational, so a button inside one is a Tab stop
+                          * a screen reader cannot name. Focus stays in the search
+                          * field, as in any combobox; a click or tap runs a row,
+                          * and pressing on one does not take focus from the field.
+                          */}
+                        <ul
+                            className="command-palette-list"
+                            id={`${titleId}-list`}
+                            role="listbox"
+                            aria-labelledby={titleId}
+                            ref={listRef}
+                            onMouseDown={event => event.preventDefault()}
+                        >
+                            {ranked.map((command, index) => (
+                                <li
+                                    key={command.id}
+                                    id={`${titleId}-${command.id}`}
+                                    role="option"
+                                    aria-selected={index === activeIndex}
+                                    aria-disabled={command.disabled || undefined}
+                                    data-active={index === activeIndex}
+                                    data-command-id={command.id}
+                                    className="command-palette-row"
+                                    onMouseEnter={() => setActiveIndex(index)}
+                                    onClick={() => runCommand(command)}
+                                >
+                                    {/* The spaces keep the words apart for a screen reader; the
+                                        row is a grid, which lays out no whitespace between items. */}
+                                    <div className="command-palette-button">
+                                        <span className="command-palette-label">{command.label}</span>
+                                        {command.hint && (
+                                            <>
+                                                {' '}
+                                                <span className="command-palette-hint" title={command.hint}>{command.hint}</span>
+                                            </>
+                                        )}
+                                        {command.shortcut && <>{' '}<kbd className="command-palette-key">{command.shortcut}</kbd></>}
+                                    </div>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
                 </div>
             </div>
         </div>

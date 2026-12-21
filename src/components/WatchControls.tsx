@@ -1,3 +1,4 @@
+import { keepControlInStrip } from './keepFocusedControlVisible'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { AiSpeed } from './aiSpeed'
 import { IconSkipBack, IconChevronLeft, IconChevronRight, IconSkipForward, IconStepForward, IconPlay, IconPause } from './icons'
@@ -47,22 +48,6 @@ const SPEEDS: { id: AiSpeed; label: string }[] = [
     { id: 'fast', label: 'Fast' },
     { id: 'step', label: 'Step' },
 ]
-
-function revealControl(strip: HTMLElement, control: HTMLElement) {
-    const box = control.getBoundingClientRect(), bounds = strip.getBoundingClientRect()
-    let left = Math.max(0, bounds.left), right = Math.min(document.documentElement.clientWidth, bounds.right)
-    for (let parent = control.parentElement; parent && strip.contains(parent); parent = parent.parentElement) {
-        if (parent.scrollWidth > parent.clientWidth) {
-            const clipped = parent.getBoundingClientRect()
-            left = Math.max(left, clipped.left)
-            right = Math.min(right, clipped.right)
-        }
-        if (parent === strip) break
-    }
-    if (box.left < left - 1 || box.right > right + 1) {
-        control.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
-    }
-}
 
 // Keep scroll updates local to this button, away from the game and engine.
 function BoardJump({ jump }: { jump: (toBoard: boolean) => void }) {
@@ -117,10 +102,10 @@ export function WatchControls({
         const strip = stripRef.current, active = document.activeElement
         // Thinking and clock labels can grow while the same button keeps focus.
         // Reveal it after that commit, without changing the reader's focus.
-        if (strip && active instanceof HTMLElement && strip.contains(active)) revealControl(strip, active)
+        if (strip && active instanceof HTMLElement && strip.contains(active)) keepControlInStrip(strip, active)
     }, [aiActive, autoplay, canStep, clockRunning, paused, stepMode, stepThinking, stepUnavailable])
     return (
-        <div className="watch-controls" ref={stripRef} onFocus={event => revealControl(event.currentTarget, event.target)}>
+        <div className="watch-controls" ref={stripRef} onFocus={event => keepControlInStrip(event.currentTarget, event.target)}>
             {/* ── Navigation ── */}
             <div className="wc-nav" role="group" aria-label="Move navigation">
                 <button type="button" className="wc-btn" onClick={onFirst} disabled={!canGoBack} title="First position (Home)" aria-label="Go to first position" aria-keyshortcuts="Home">

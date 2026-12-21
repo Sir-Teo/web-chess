@@ -1997,7 +1997,7 @@ button.board-meta-opening {
   box-shadow: 0 0 0 2px rgba(248, 81, 73, 0.16);
 }
 
-.panel button:disabled,
+.panel button:is(:disabled, [aria-disabled='true']),
 .panel input:disabled,
 .panel select:disabled {
   opacity: 0.48;

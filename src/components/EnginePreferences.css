@@ -2,7 +2,7 @@
   display:flex;
   align-items:center;
   justify-content:space-between;
-  min-height:2.65rem;
+  min-height:max(44px, 2.65rem);
   color:var(--text-primary);
   font-size:.84rem;
   list-style:none;

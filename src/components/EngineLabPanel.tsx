@@ -7,7 +7,7 @@ import { lazy, Suspense, useState, useId, type ComponentProps, type MutableRefOb
 import * as checks from '../engine/labCommands'
 import { engineProfiles, resolveProfile, type EngineCapabilities, type EngineProfileId } from '../engine/profiles'
 import type { BoardTheme } from '../engine/boardThemes'
-import type { PieceRenderObject } from 'react-chessboard'
+import type { PieceImages } from './standardPieces'
 import { EngineConsoleOutput } from './EngineConsoleOutput'
 import { EngineOptionControl } from './EngineOptionControl'
 import { IconPlay, IconSettings, IconKing } from './icons'
@@ -73,7 +73,7 @@ export type EngineLabPanelProps = {
   options: readonly EngineOption[]
   onSetOption: (name: string, value?: string | number | boolean, mode?: 'batch') => void
   boardTheme: BoardTheme
-  pieces?: PieceRenderObject
+  pieces?: PieceImages
   blindfold: boolean
 }
 
@@ -196,11 +196,9 @@ export default function EngineLabPanel(props: EngineLabPanelProps) {
             }}
             placeholder="go depth 16"
           />
-          <button
-            type="submit"
-            disabled={Boolean(busyDisabledReason)}
-            title={busyDisabledReason ?? undefined}
-          >
+          {/* Not `disabled`, which would also stop Enter in the field: a typed
+              `stop` has to get through, and anything else has to be told why. */}
+          <button type="submit" aria-disabled={busyDisabledReason ? true : undefined} title={busyDisabledReason ?? undefined}>
             Send
           </button>
           <button type="button" aria-label="Stop engine search" disabled={status !== 'analyzing'} title={status !== 'analyzing' ? 'No engine search is running.' : undefined} onClick={onStop}>Stop</button>

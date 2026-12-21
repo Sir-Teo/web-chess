@@ -27,3 +27,23 @@ export function keepFocusedControlVisible(target: HTMLElement) {
     if (document.activeElement === target) revealInViewport(target)
   })
 }
+
+/**
+ * Bring a focused control whole into a row that scrolls sideways. The browser
+ * leaves one that already shows a few pixels where it is.
+ */
+export function keepControlInStrip(strip: HTMLElement, control: HTMLElement) {
+  const box = control.getBoundingClientRect(), bounds = strip.getBoundingClientRect()
+  let left = Math.max(0, bounds.left), right = Math.min(document.documentElement.clientWidth, bounds.right)
+  for (let parent = control.parentElement; parent && strip.contains(parent); parent = parent.parentElement) {
+    if (parent.scrollWidth > parent.clientWidth) {
+      const clipped = parent.getBoundingClientRect()
+      left = Math.max(left, clipped.left)
+      right = Math.min(right, clipped.right)
+    }
+    if (parent === strip) break
+  }
+  if (box.left < left - 1 || box.right > right + 1) {
+    control.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+  }
+}

@@ -111,13 +111,21 @@
     }
 }
 
+/* One height whatever the count's line wraps to and however many commands
+   match, so the search field stays where the reader is typing. */
+.command-palette-results {
+    display: flex;
+    flex-direction: column;
+    height: calc(min(24rem, 50vh) + 1.6rem);
+    height: calc(min(24rem, 50dvh) + 1.6rem);
+}
+
 .command-palette-list {
     list-style: none;
     margin: 0.5rem 0 0;
     padding: 0;
-    max-height: min(24rem, 50vh);
-    max-height: min(24rem, 50dvh);
-    height: min(24rem, 50dvh);
+    flex: 1;
+    min-height: 0;
     overscroll-behavior: contain;
     overflow-y: auto;
 }

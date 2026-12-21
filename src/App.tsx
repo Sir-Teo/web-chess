@@ -10,7 +10,7 @@ import type { PlayOutRequest } from './engine/playOut'
 import { coachNotes as readCoachNotes, countCoachNotes, type CoachNote } from './engine/coachNotes'
 import { useLichessLogin } from './hooks/useLichessLogin'
 import { EngineDetails } from './components/EngineDetails'
-import { keepFocusedControlVisible, revealInViewport } from './components/keepFocusedControlVisible'
+import { keepControlInStrip, keepFocusedControlVisible, revealInViewport } from './components/keepFocusedControlVisible'
 import {
   buildWdlSeries,
   buildWinrateSeries,
@@ -8370,6 +8370,7 @@ function App() {
             that reads as offering one. */}
         <span>{touchDrawing ? 'Marking' : 'Arrows'}</span>
       </button>
+              onFocus={event => keepControlInStrip(event.currentTarget, event.target)}
     </span>
   )
 
@@ -8406,6 +8407,7 @@ function App() {
           && field.readOnly && field === document.activeElement && event.ctrlKey !== event.metaKey
           && !event.altKey && !event.shiftKey && !isCompositionKey(event.nativeEvent)) {
           if (event.key.toLowerCase() === 'a') {
+              onFocus={event => keepControlInStrip(event.currentTarget, event.target)}
             event.preventDefault()
             field.select()
           } else if (event.key.toLowerCase() === 'c' && field.selectionStart !== null
