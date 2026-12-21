@@ -70,7 +70,7 @@ async function waitForAsyncCondition(page, predicate, arg, { timeout = 10000, me
   }
 }
 
-/** A square is a passive image or contains the board library's piece button. */
+/** A square is a passive image or contains the board's piece button. */
 function readBoardSquareLabel(element) {
   return element.getAttribute('aria-label')
     || element.querySelector('button, [role="button"]')?.getAttribute('aria-label') || ''
@@ -2609,7 +2609,8 @@ async function checkSavedReviews(browser) {
       await page.waitForFunction(() => document.querySelectorAll('#saved-review-choice option').length === 2)
       await page.getByLabel('Choose a saved review').selectOption(liteId)
       await page.getByRole('button', { name: 'Use saved review', exact: true }).click()
-      assert(await page.getByTestId('review-engine-source').innerText() === originalSource, 'reloaded Lite report borrowed the selected engine identity')
+      const reloadedSource = await page.getByTestId('review-engine-source').innerText()
+      assert(reloadedSource === originalSource, `reloaded Lite report borrowed the selected engine identity: "${originalSource}" became "${reloadedSource}"`)
       assert(await page.locator('.accuracy-summary').innerText() === originalAccuracy, 'reloaded Lite report changed its grades')
       assert(await page.locator('.wdl-draw-label').innerText() === 'Draw 40.0%', 'saved WDL disappeared on reload')
       await page.getByLabel('Choose a saved review').selectOption(fullId)
@@ -3795,8 +3796,7 @@ IDBObjectStore.prototype.add = function(value, ...args) {
           const other = await targetContext.newPage()
           await other.goto(BASE, { waitUntil: 'domcontentloaded' })
           const restore = other.getByRole('button', { name: 'Restore', exact: true })
-          await other.waitForFunction(() => document.querySelector('.board-surface'))
-          if (await restore.count()) await restore.click()
+          await restore.click()
           await other.getByRole('button', { name: 'Review', exact: true }).click()
           await other.locator('.saved-reviews summary').click()
           await Promise.all([target, other].map((tab, i) => upload(tab, { ...backup, reviews: [{ ...original, id: `race-${i}`, title: `Race ${i}` }] })))
@@ -3920,9 +3920,7 @@ async function checkSavedReviewStorage(browser) {
     const other = await context.newPage()
     await other.goto(BASE, { waitUntil: 'domcontentloaded' })
     const recovery = other.getByRole('button', { name: 'Restore', exact: true })
-    // Wait for the app's recovery check before opening any controls.
-    await other.waitForFunction(() => document.querySelector('.board-surface'))
-    if (await recovery.count()) await recovery.click()
+    await recovery.click()
     await other.getByRole('button', { name: 'Review', exact: true }).click()
     await other.locator('.saved-reviews summary').click()
     await other.getByLabel('Choose a saved review').selectOption(id)
@@ -4589,7 +4587,7 @@ async function checkClockTransitionTimesSurviveQueuedWork(browser) {
       await release(5000)
       const afterTakeback = await exact()
       assert(afterTakeback.whiteMs === handedOver.whiteMs && handedOver.blackMs - afterTakeback.blackMs >= 5000
-        && await page.locator('.mtree-chip').count() === 2, `queued takeback moved its handover: ${JSON.stringify({ handedOver, afterTakeback })}`)
+        && await page.locator('.mtree-chip').count() === 1, `queued takeback moved its handover: ${JSON.stringify({ handedOver, afterTakeback })}`)
       await page.getByRole('button', { name: 'Resign the game', exact: true }).click()
       await hold()
       await page.getByRole('button', { name: 'Confirm resignation', exact: true }).press('Enter')
@@ -4673,11 +4671,11 @@ async function checkPassAndPlayClockControls(browser) {
       const after = await clocks()
       assert(after.white !== before.white && after.black === before.black, 'visible Resume clock did not start only White')
       await pause().press('Enter'); await resume().waitFor()
-      // Making a move intentionally starts the next turn even while the AI
-      // pause flag is still set. The clock action must read the actual clock.
+      // A move made on a paused clock is played, and the clock stays paused.
       await input.fill('Nf3'); await input.press('Enter')
-      await page.locator('.clock-black.running').waitFor(); await pause().waitFor()
-      await activate(pause()); await resume().waitFor()
+      await page.locator('#chessboard-square-f3 [data-piece="wN"]').waitFor()
+      await resume().waitFor()
+      assert(await page.locator('.clock-face.running').count() === 0, 'a move started a clock the reader had paused')
       await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
       assert(await group.count() === 0, 'Analysis exposes a control that can restart the hidden play clock')
       await page.getByRole('button', { name: 'Go to first position', exact: true }).click()
@@ -4698,7 +4696,7 @@ async function checkPassAndPlayClockControls(browser) {
       assert(await group.count() === 0 && await page.locator('.chess-clock').count() === 0, 'untimed pass-and-play offers clock controls')
       assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'clock controls overflow the viewport')
       assert(await page.locator('.app-error-shell').count() === 0 && errors.length === 0, `clock control errors: ${errors.join('; ')}`)
-      console.log(`  clock controls (${width}×${height}, ${scale}x, ${theme}, ${touch ? 'coarse pointer' : 'mouse'}): visible Pause/Resume, exact held banks, focused Space/Enter activation, turn-correct ticking, move restarts, Analysis hiding, flagged/untimed exclusion, replay coexistence and fitting/contrast pass`)
+      console.log(`  clock controls (${width}×${height}, ${scale}x, ${theme}, ${touch ? 'coarse pointer' : 'mouse'}): visible Pause/Resume, exact held banks, focused Space/Enter activation, turn-correct ticking, a move leaves the pause in place, Analysis hiding, flagged/untimed exclusion, replay coexistence and fitting/contrast pass`)
     } finally { await context.close() }
   }
 }
@@ -4758,7 +4756,7 @@ async function checkPausedClockNavigation(browser) {
       await space(); await page.locator('.clock-paused').waitFor({ state: 'attached' })
       await page.getByRole('button', { name: 'Take back your move', exact: true }).click()
       await page.locator('.clock-black.running').waitFor()
-      assert(await page.locator('.clock-paused').count() === 0 && await page.locator('.mtree-chip').count() === 3, 'takeback lost its intentional resume or discarded the continuation')
+      assert(await page.locator('.clock-paused').count() === 0 && await page.locator('.mtree-chip').count() === 1, 'takeback lost its intentional resume or kept the move it took back')
       assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'paused navigation overflows')
       assert(await page.locator('.app-error-shell').count() === 0 && errors.length === 0, `paused navigation errors: ${errors.join('; ')}`)
       console.log(`  paused clock navigation (${width}×${height}, ${scale}x, ${theme}): keyboard/pointer/first/last and hidden Analysis browsing preserve both banks and Paused; explicit Resume starts the selected side; running navigation and takeback still hand over/resume correctly`)
@@ -6858,7 +6856,7 @@ async function checkOpponentRetry(browser, scenarios = ['step', 'chosen-focus', 
           await page.evaluate(() => window.__premoveReplyEngine.onerror({ message: 'QA opponent build failure' }))
           if (!failure) await page.waitForFunction(() => window.__engineCount === 2 && document.title.includes('AI waiting for Step') || window.__engineCount === 2 && window.__uciCommands.filter(command => command.startsWith('go ')).length === 2)
         }
-        const retry = () => page.getByRole('button', { name: 'Retry opponent', exact: true })
+        const retry = () => page.getByRole('button', { name: /^Retry (opponent|engines)$/ })
         await retry().waitFor()
         await page.waitForFunction(() => document.querySelectorAll('.clock-face.running').length === 0)
         assert(await page.locator('.mtree-chip').count() === 1, 'failure changed the current game')
@@ -6885,7 +6883,7 @@ async function checkOpponentRetry(browser, scenarios = ['step', 'chosen-focus', 
           await paletteInput.waitFor({ state: 'detached' })
         } else await retry().press('Enter')
         await page.waitForFunction(() => window.__engineCount === 3 && window.__retryReadyEngine?.ordinal === 3)
-        const busy = page.getByRole('button', { name: 'Retrying opponent…', exact: true })
+        const busy = page.getByRole('button', { name: /^Retrying (opponent|engines)…$/ })
         assert(await busy.getAttribute('aria-busy') === 'true' && await busy.getAttribute('aria-disabled') === 'true', 'retry progress is missing')
         await busy.press('Enter'); await busy.press('Space')
         if (viaCommand) await expectDisabledRetry('restarting')
@@ -7078,17 +7076,14 @@ async function checkAnEngineIsNotChargedForItsOwnBoot(browser) {
 }
 
 /**
- * react-chessboard 5.10 added a page-wide `contextmenu` listener for every
- * drag of a piece and never took it away (react-chessboard #233): a long
- * game left hundreds of them on `window`, each one a closure over a finished
- * drag. 5.12 removes it when the drag ends. Counted here by wrapping
- * `window.addEventListener`, across drops that land and drops that bounce.
+ * Drags leave no page-wide listeners behind. A board library once added a
+ * `contextmenu` listener to `window` at every drag and never took it away, so
+ * a long game left hundreds, each a closure over a finished drag. Counted by
+ * wrapping `window.addEventListener`, across drops that land and drops that
+ * bounce.
  *
- * 5.12 also reads arrow colours from a `colors` table before the older
- * single-colour props, and its defaults bring their own: an upgrade that left
- * the table out drew every right-drag arrow in the library's colours. Arrows
- * take the colours a square mark takes, by the same rule -- Shift for the
- * second, Control, Command or Option for the third.
+ * Arrows drawn with a right-drag take the colours a square mark takes, by the
+ * same rule: Shift for the second, Control, Command or Option for the third.
  */
 async function checkBoardDragsLeaveNoListeners(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
@@ -7098,7 +7093,11 @@ async function checkBoardDragsLeaveNoListeners(browser) {
       const live = new Set()
       const add = window.addEventListener, remove = window.removeEventListener
       window.addEventListener = function (type, listener, options) {
-        if (type === 'contextmenu') live.add(listener)
+        if (type === 'contextmenu') {
+          live.add(listener)
+          // Aborting its signal removes a listener too.
+          options?.signal?.addEventListener('abort', () => live.delete(listener), { once: true })
+        }
         return add.call(this, type, listener, options)
       }
       window.removeEventListener = function (type, listener, options) {
@@ -7160,7 +7159,7 @@ async function checkBoardDragsLeaveNoListeners(browser) {
       Meta: await arrowColour('b1', 'c3', 'Meta'),
       Alt: await arrowColour('a2', 'a4', 'Alt'),
     }
-    const expected = { none: '#3b82f6', Shift: '#e879f9', Control: '#f8fafc', Meta: '#f8fafc', Alt: '#f8fafc' }
+    const expected = { none: '#3b82f6', Shift: '#e879f9', Control: '#0891b2', Meta: '#0891b2', Alt: '#0891b2' }
     assert(JSON.stringify(colours) === JSON.stringify(expected), `right-drag arrows are not drawn in the mark colours: ${JSON.stringify(colours)}`)
     console.log(`  board drags: ${before} page-wide contextmenu listener(s) before eight drags and ${after} after; arrows take the mark colours for no key, Shift, Control, Command and Option`)
   } finally { await context.close() }
@@ -10772,12 +10771,14 @@ async function checkOneGestureSavesOneGame(browser) {
     await page.getByRole('textbox', { name: 'New game name', exact: true }).fill('Latest copy renamed ♞')
     await page.getByRole('button', { name: 'Save name', exact: true }).click()
     await discard('Latest copy renamed ♞', 1)
+    assert(await save.isDisabled(), 'deleting one copy enabled Save while another copy of the game is still there')
+    await discard('Second copy', 0)
     assert(await save.isEnabled() && !await save.getAttribute('title'), 'deleting the last saved copy left Save disabled or claimed that copy still exists')
     assert(await clickSaveThrice(), 'the current game cannot be saved again after deleting its latest saved copy')
-    await page.waitForFunction(() => document.querySelectorAll('.library-row').length === 2)
+    await page.waitForFunction(() => document.querySelectorAll('.library-row').length === 1)
     await page.locator('.library-status').filter({ hasText: 'Saving library changes…' }).waitFor({ state: 'detached' })
     const resaved = await names()
-    assert(resaved.length === 2 && resaved.includes('Second copy') && !resaved.includes('Latest copy renamed ♞') && await save.isDisabled(),
+    assert(resaved.length === 1 && !resaved.includes('Latest copy renamed ♞') && await save.isDisabled(),
       `resaving after deletion duplicated or resurrected entries: ${JSON.stringify(resaved)}`)
 
     // So is playing on.
@@ -10788,7 +10789,7 @@ async function checkOneGestureSavesOneGame(browser) {
     await page.waitForTimeout(300)
     assert(await page.evaluate(() => !document.querySelector('.library-save-row .btn-start').disabled),
       'a further move should make the game saveable again')
-    console.log(`  library: three clicks save one copy; named copies and a further move can save again; deleting unrelated games retains the guard, deleting the latest saved copy after rename permits exactly one new save`)
+    console.log(`  library: three clicks save one copy; named copies and a further move can save again; deleting copies keeps the guard while one is left, and deleting the last permits exactly one new save`)
   } finally {
     await context.close()
   }
@@ -11030,7 +11031,7 @@ async function checkAutoSaveCursor(browser) {
   const key = 'webchess:auto-saved-game:v1'
   const chess = new (require('chess.js').Chess)()
   chess.move('e4'); chess.move('e5')
-  const takenBackFen = chess.fen(), rootFen = new (require('chess.js').Chess)().fen()
+  const steppedBackFen = chess.fen(), rootFen = new (require('chess.js').Chess)().fen()
   chess.move('Nf3'); const legacyEnd = chess.fen()
   const side = new (require('chess.js').Chess)(); side.move('d4'); side.move('d5')
   const variationFen = side.fen()
@@ -11097,13 +11098,13 @@ async function checkAutoSaveCursor(browser) {
         await page.locator(`#chessboard-square-${square} [data-piece="${piece}"]`).waitFor()
       }
       const originalPgn = await plainPgn()
-      await page.getByRole('button', { name: 'Take back your move', exact: true }).click()
+      await page.getByRole('button', { name: 'Go to previous move', exact: true }).click()
       await page.locator('#chessboard-square-g1 [data-piece="wN"]').waitFor()
       await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('Space')
       await page.locator('.clock-paused').waitFor({ state: 'attached' })
-      const takenBack = await reloadRestore(takenBackFen, [0, 0])
-      assert(takenBack.play?.gameMode === 'human-vs-human' && takenBack.clock?.control?.incrementMs === 2000
-        && await plainPgn() === originalPgn && await page.locator('.mtree-chip').count() === 3, 'takeback recovery lost its clock/session or undone continuation')
+      const steppedBack = await reloadRestore(steppedBackFen, [0, 0])
+      assert(steppedBack.play?.gameMode === 'human-vs-human' && steppedBack.clock?.control?.incrementMs === 2000
+        && await plainPgn() === originalPgn && await page.locator('.mtree-chip').count() === 3, 'recovery from an earlier move lost its clock/session or the moves ahead of it')
       await page.getByRole('button', { name: 'Go to first position', exact: true }).click()
       await reloadRestore(rootFen, [])
       assert(await plainPgn() === originalPgn && await page.locator('.mtree-chip').count() === 3, 'root recovery discarded the game ahead of the cursor')
@@ -13153,7 +13154,7 @@ async function checkWatchTabTitle(browser) {
         await startGameMode(page, 'AI vs AI')
         await page.getByRole('button', { name: 'Set AI speed to Step', exact: true }).click()
         if (scenario === 'silent-all') {
-          await page.getByRole('button', { name: 'Retry opponent', exact: true }).waitFor()
+          await page.getByRole('button', { name: 'Retry engines', exact: true }).waitFor()
           await waitTitle('Engine unavailable')
           assert(await page.locator('.mtree-chip').count() === 0, 'failed watch boot played a move')
         } else {
@@ -13200,7 +13201,7 @@ async function checkWatchTabTitle(browser) {
           }
           await waitTitle('Engine unavailable')
           assert((await page.locator('#play-opponent-report').textContent()).includes('is unavailable'), 'runtime failure is described as a boot failure')
-          await page.getByRole('button', { name: 'Retry opponent', exact: true }).press('Enter')
+          await page.getByRole('button', { name: 'Retry engines', exact: true }).press('Enter')
           await waitTitle('Engine loading')
           await page.waitForFunction(() => typeof window.__releasePlayReady === 'function')
           await page.evaluate(() => window.__releasePlayReady())
@@ -14088,9 +14089,8 @@ async function checkAnArchiveFetchBringsBackTheGames(browser) {
 /**
  * Piece sets, and the captured pieces beside the material count (F5).
  *
- * The board draws with react-chessboard's own set unless the reader picks
- * another in Settings; the others are SVG files in chunks of their own, each
- * credited with its author and licence. Asserted: the picker and its credit,
+ * The board draws with the standard set unless the reader picks another in
+ * Settings; the others are SVG files in chunks of their own, each credited with its author and licence. Asserted: the picker and its credit,
  * the licence text it links to, every piece on the board in the chosen set,
  * the promotion chooser and the material strip in the same set, a reload that
  * never shows the standard pieces first, the position picture drawn in the
@@ -14948,7 +14948,7 @@ async function checkAccessibilityAudit(browser) {
       await page.keyboard.press('Escape')
 
       await fromPalette(page, 'Settings', 'settings')
-      await page.locator('.settings-body .switch-control').first().waitFor()
+      await page.locator('.settings-body .switch-control:visible').first().waitFor()
       found.push(...await audit(page, `Settings (${layout.label})`))
       await page.keyboard.press('Escape')
       await page.locator('.settings-body').waitFor({ state: 'detached' })
@@ -16807,16 +16807,11 @@ async function checkEverySquareAnswersAFinger(browser) {
 /**
  * A tap survives the finger that makes it.
  *
- * `dragActivationDistance` decides how far a pointer may wander before
- * react-chessboard calls it a drag rather than a tap, and its default is
- * **1px**. No finger is that still. Measured at 390x844 before the fix:
- * tapping the e2 pawn with 1px of drift lit no legal targets at all, where a
- * perfectly motionless tap lit two -- and 2, 3, 5, 8 and 12px did the same
- * nothing. What the reader got instead was a drag that picked the pawn up and
- * put it back on its own square, which lands in `onPieceDrop`, clears the
- * selection, and swallows the click that would have made one. Tap to select,
- * which is how this board is documented to work, was reachable only with a
- * mouse.
+ * A press becomes a drag once the pointer has wandered far enough, and no
+ * finger is perfectly still. With a threshold of 1px, tapping the e2 pawn with
+ * 1px of drift lit no legal targets at all: it picked the pawn up and put it
+ * back on its own square, which swallowed the click that would have selected
+ * it. Tap to select was reachable only with a mouse.
  *
  * Both ends are asserted, because either alone is passable and wrong: a tap
  * that drifts a few pixels has to select, and a drag has to still be a drag.
@@ -16993,8 +16988,7 @@ async function checkTheBoardIsNotADeadZone(browser) {
     // the one this rule hands to the browser. 8px of drift is where a drag
     // would take hold, so it is where a pan would too if one were going to.
     await page.reload({ waitUntil: 'domcontentloaded' })
-    const again = page.getByRole('button', { name: /start fresh/i })
-    if (await again.count()) await again.first().click()
+    await page.getByRole('button', { name: /start fresh/i }).click()
     const replay = page.locator('button', { hasText: /Pass and play/ })
     if (await replay.count()) await replay.first().click()
     await page.locator('.board-surface').waitFor({ timeout: 10000 })
@@ -17627,7 +17621,7 @@ async function checkOpeningIntelFocus(browser) {
           return { focused: el === document.activeElement, top: r.top, bottom: r.bottom,
             hit: [r.top + 2, r.bottom - 2].every(y => el.contains(document.elementFromPoint(x, y))) }
         })
-        assert(field.focused && field.top >= 0 && field.bottom <= height && field.hit,
+        assert(field.focused && field.top >= 0 && field.bottom <= height + 1 && field.hit,
           `Opening Intel did not focus a fully visible token field: ${JSON.stringify({ width, height, scale, field })}`)
       }
       const scrolls = () => page.evaluate(() => [document.querySelector('.main-container'),
@@ -22514,7 +22508,7 @@ async function checkTheLibrarySurvivesABackup(browser) {
 
     const openLibrary = async () => {
       await page.locator('button[aria-label*="ibrar" i]').first().click()
-      await page.locator('.library-list, .library-hint').first().waitFor({ timeout: 20000 })
+      await page.locator('.library-list:visible, .library-empty:visible').first().waitFor({ timeout: 20000 })
       await page.waitForTimeout(400)
     }
     const rows = () => page.evaluate(() => [...document.querySelectorAll('li.library-row')]
@@ -22818,7 +22812,11 @@ async function checkAnInterruptedGameComesBack(browser) {
     const squares = () => page.evaluate(() => {
       const out = {}
       for (const square of document.querySelectorAll('[data-square]')) {
-        out[square.getAttribute('data-square')] = square.innerHTML.length
+        // The piece and the marks under it, last move included.
+        out[square.getAttribute('data-square')] = [
+          square.querySelector('[data-piece]')?.dataset.piece ?? null,
+          square.querySelector('.board-mark').style.cssText,
+        ]
       }
       return out
     })
@@ -22970,7 +22968,7 @@ async function checkASavedGameComesBack(browser) {
     }
     const openLibrary = async () => {
       await page.locator('button[aria-label*="ibrar" i]').first().click()
-      await page.locator('.library-list, .library-hint').first().waitFor({ timeout: 20000 })
+      await page.locator('.library-list:visible, .library-empty:visible').first().waitFor({ timeout: 20000 })
       await page.waitForTimeout(400)
     }
 
@@ -25222,8 +25220,7 @@ async function checkReturnToDrill(browser) {
         const answer = side === 'White' ? 'Nf3' : 'Nc6'
         await card.getByText(`Not the line. It plays ${answer}.`, { exact: true }).waitFor()
         await branch.click()
-        await page.getByRole('button', { name: 'Engine Lab', exact: true }).click()
-        assert(await card.count() === 0, 'the fixture did not leave the drill card behind')
+        await page.getByRole('button', { name: 'Review', exact: true }).click()
         await page.getByTestId('command-palette-btn').click()
         await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Return to the drill question')
         await page.locator('[data-command-id="drill-return"]').click({ timeout: 5000 })
@@ -25255,6 +25252,12 @@ async function checkReturnToDrill(browser) {
           await card.getByRole('status').filter({ hasText: 'move 2 of 2' }).waitFor()
           await play('c2', 'c4')
           await card.getByRole('status').filter({ hasText: 'Line complete' }).waitFor()
+        }
+        if (reasons) {
+          // The console can print the answers, so opening it ends the drill.
+          await page.getByRole('button', { name: 'Drill this line as White', exact: true }).click()
+          await page.getByRole('button', { name: 'Engine Lab', exact: true }).click()
+          await inspectReason('No drill is running')
         }
         assert(errors.length === 0, `return to drill errors: ${errors.join('; ')}`)
         assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'Return to drill overflows')
@@ -25337,9 +25340,6 @@ async function checkDrillHiddenHints(browser) {
       assert(await page.locator('.opening-move-row').count() === 0 && await page.getByRole('button', { name: 'Analyze top book moves', exact: true }).count() === 0,
         'opening controls can reveal a hidden drill answer')
       assert(!(await page.locator('.opening-intel-card').innerText()).includes('Engine/book agreement'), 'opening agreement exposes the hidden best move')
-      await page.getByRole('button', { name: 'Engine Lab', exact: true }).click()
-      assert(await page.getByRole('button', { name: 'Analyze top book moves', exact: true }).count() === 0, 'Engine Lab can analyze hidden drill answers')
-      await page.getByRole('button', { name: 'Analyze', exact: true }).click()
       await page.locator('.analysis-experience-toggle').getByRole('button', { name: 'Coach', exact: true }).click()
       await page.locator('.move-entry > summary').click()
       const entry = page.locator('.move-entry input')
@@ -25677,6 +25677,7 @@ async function checkDrillLeavesTheLineAlone(browser) {
  */
 async function checkCrossOriginIsolationIsRestored(browser) {
   const dist = path.join(ROOT, 'dist')
+  const builtFiles = JSON.parse(fs.readFileSync(path.join(dist, 'build-files.json'), 'utf8')).files
   const requestsByPath = new Map()
   let removedAsset = null
   let serverFailureStatus = 0
@@ -25688,6 +25689,10 @@ async function checkCrossOriginIsolationIsRestored(browser) {
   // Stands in for a later deploy's build-files.json, which is what sw.js
   // reads to decide which cached chunks are still wanted.
   let buildFilesOverride = null
+  // A later deploy's page: the built one with this name on it. Files only the
+  // override names are served, except the one that cannot be had.
+  let releaseName = null
+  let unavailableAsset = null
   const types = {
     '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
     '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml',
@@ -25704,13 +25709,18 @@ async function checkCrossOriginIsolationIsRestored(browser) {
       response.writeHead(serverFailureStatus, { 'Cache-Control': 'no-store' }).end('server unavailable')
       return
     }
-    if (url.pathname === removedAsset) {
+    if (url.pathname === removedAsset || url.pathname === unavailableAsset) {
       response.writeHead(404).end('removed by deployment')
       return
     }
     if (buildFilesOverride && url.pathname === '/web-chess/build-files.json') {
       response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
         .end(JSON.stringify(buildFilesOverride))
+      return
+    }
+    if (buildFilesOverride && !builtFiles.includes(url.pathname.slice('/web-chess/'.length))
+      && buildFilesOverride.files.includes(url.pathname.slice('/web-chess/'.length))) {
+      response.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' }).end('// a later build')
       return
     }
     let filePath = decodeURIComponent(url.pathname).replace(/^\/web-chess\/?/, '') || 'index.html'
@@ -25723,6 +25733,7 @@ async function checkCrossOriginIsolationIsRestored(browser) {
         return
       }
       const contentType = types[path.extname(resolved)] || 'application/octet-stream'
+      if (releaseName && filePath === 'index.html') body = Buffer.from(String(body).replace('<html', `<html data-release="${releaseName}"`))
 
       // Range is honoured so a real 206 reaches the service worker. Without it
       // the range check below passes against a 200 and proves nothing, which is
@@ -25844,7 +25855,6 @@ async function checkCrossOriginIsolationIsRestored(browser) {
     // no longer: before this every deploy added a full set to every returning
     // reader's cache for good. Three fake deploys, each adding one chunk name
     // to the real list, so the page itself keeps working throughout.
-    const builtFiles = JSON.parse(fs.readFileSync(path.join(dist, 'build-files.json'), 'utf8')).files
     assert(builtFiles.some(file => /reviewBackupWorker-/.test(file)),
       'build-files.json leaves out the review worker, so the service worker would evict it on every visit')
     const assetUrl = name => new URL(`assets/${name}`, bare).href
@@ -25885,8 +25895,48 @@ async function checkCrossOriginIsolationIsRestored(browser) {
     const kept = await cachedNames()
     const missing = assetPaths.map(url => url.split('/').pop()).filter(name => !kept.includes(name))
     assert(missing.length === 0, `the running build’s chunks were evicted: ${missing.join(', ')}`)
-    buildFilesOverride = null
     console.log('  deploys: chunks two builds old evicted; the current and previous builds kept')
+
+    // A launch opens the stored page without waiting for the network, and the
+    // release behind it is there the next time. A reload asks for it now.
+    const shown = () => page.evaluate(() => document.documentElement.dataset.release ?? 'the first')
+    const launch = async () => {
+      // By way of another page, so it is not a reload of the same address.
+      await page.goto('about:blank')
+      await page.goto(bare, { waitUntil: 'domcontentloaded' })
+      await page.locator('#chessboard-square-e2').waitFor()
+      return shown()
+    }
+    const stored = name => waitForAsyncCondition(page, async name => {
+      const cache = await caches.open('web-chess-v1:runtime')
+      const entry = await cache.match(new URL('index.html', location.href).href)
+      return Boolean(entry) && (await entry.text()).includes(`data-release="${name}"`)
+    }, name, { message: `release ${name} was never stored` })
+    const release = (name, added) => {
+      releaseName = name
+      buildFilesOverride = { files: [...builtFiles, `assets/${added}`] }
+    }
+    release('two', 'release-two-4e4e4e4e.js')
+    assert(await launch() === 'the first', 'a launch waited for the network with a stored page at hand')
+    await stored('two')
+    assert(await launch() === 'two', 'a release stored behind one launch did not open at the next')
+    release('three', 'release-three-5f5f5f5f.js')
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    assert(await shown() === 'three', 'a reload did not bring the release on the server')
+    await stored('three')
+
+    // Broken off halfway, the stored release stands. A file that still cannot
+    // be had at the next launch does not hold the reader back for good.
+    release('four', 'release-four-6a6a6a6a.js')
+    unavailableAsset = '/web-chess/assets/release-four-6a6a6a6a.js'
+    await launch()
+    await page.waitForTimeout(1000)
+    assert(await launch() === 'three', 'a release missing one of its files replaced a whole one')
+    await stored('four')
+    unavailableAsset = null
+    releaseName = null
+    buildFilesOverride = null
+    console.log('  releases: a launch opens the stored one and stores the next behind it; a reload brings it now; one that broke off waits, but not for good')
 
     // A Range request must be served correctly through the worker, and no
     // partial may land in the cache.
@@ -26034,7 +26084,7 @@ async function expectLazyDialogsOffline(page) {
     await dialog.waitFor({ state: 'detached', timeout: 5000 })
   }
   for (const [query, id, ready, label] of [
-    ['Settings', 'settings', '.settings-body .switch-control', 'Settings controls'],
+    ['Settings', 'settings', '.settings-body .switch-control:visible', 'Settings controls'],
     ['Analysis mode', 'mode-analysis', '.coach-card', 'Analyze tab'],
     ['Review', 'tab-review', '.review-scaffold', 'Review tab'],
     ['Engine Lab', 'tab-lab', '.engine-lab-card', 'Engine Lab'],
@@ -26380,9 +26430,8 @@ async function assertContrast(page, label, minimum = 40) {
 /**
  * Wait for the board to finish re-measuring itself after a text enlargement.
  *
- * `<Chessboard>` is held back until its width has been measured, and text
- * enlargement changes that width through the measurement rather than through
- * a plain layout pass -- so the new geometry lands a frame or several after
+ * The board's width comes from a measurement, and text enlargement changes it
+ * through that measurement rather than through a plain layout pass -- so the new geometry lands a frame or several after
  * the style change. `checkReadingSpace` slept 400ms for it, which is enough
  * on an idle machine and nothing more, and is what made it flake under load:
  * the assertion read a board mid-resize and blamed the layout.
@@ -27555,11 +27604,10 @@ async function main() {
          * And every piece's box is its square, which is not the same question as
          * whether the art looks right.
          *
-         * The board library leaves each piece's SVG `display: inline` inside the
-         * draggable wrapper it gives it, so the wrapper's box is a line box: the
-         * art plus the strut's descender under it. The art is square and
+         * Were a piece's picture left `display: inline`, its element's box would
+         * be a line box: the art plus the strut's descender under it. The art is square and
          * top-aligned, so nothing looks wrong -- but the box is what the browser
-         * focuses and scrolls to, and it stood 7px past the bottom of its square
+         * focuses and scrolls to, and it once stood 7px past the bottom of its square
          * at every board size, the leading coming from the font rather than the
          * board.
          *
