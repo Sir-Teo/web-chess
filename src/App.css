@@ -5875,15 +5875,6 @@ button.pv-move:focus-visible {
 }
 
 /* Keyboard shortcut reference */
-.settings-subhead {
-  margin: 0.9rem 0 0;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-}
-
 .settings-shortcuts {
   margin: 0.5rem 0;
   border-block: 1px solid var(--border-default);

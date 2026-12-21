@@ -34,7 +34,6 @@
      comfortably; on white the same teal is a pastel. Measured, not guessed --
      see accentContrast.test.ts. */
   --accent-ink: #2dd4bf;
-  --accent-hover: #34d399;
   --accent-muted: #0f766e;
   --accent-subtle: rgba(45, 212, 191, 0.14);
   --accent-glow: rgba(45, 212, 191, 0.26);
@@ -45,7 +44,6 @@
   --warning: #f59e0b;
   --warning-subtle: rgba(245, 158, 11, 0.12);
   --success: #10b981;
-  --success-subtle: rgba(16, 185, 129, 0.12);
   --info: #3b82f6;
   --info-subtle: rgba(59, 130, 246, 0.12);
   --threat-ink: #a78bfa;
@@ -157,7 +155,6 @@
   --shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.26);
   --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.42);
   --shadow-lg: 0 22px 60px rgba(0, 0, 0, 0.58);
-  --shadow-glow: 0 0 24px var(--accent-glow);
 
   /* ── Typography ────────────────────────────────── */
   --font-heading: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -217,7 +214,6 @@
      This clears 4.5 everywhere it lands: 5.97 on the pill, 7.14 on a card,
      7.58 on white. The fill keeps teal-600, because a fill is not read. */
   --accent-ink: #115e59;
-  --accent-hover: #0f766e;
   --accent-muted: #99f6e4;
   --accent-subtle: rgba(18, 100, 82, 0.09);
   --accent-glow: rgba(13, 148, 136, 0.22);
@@ -227,7 +223,6 @@
   --warning: #b45309;
   --warning-subtle: rgba(180, 83, 9, 0.10);
   --success: #047857;
-  --success-subtle: rgba(4, 120, 87, 0.10);
   --info: #1d4ed8;
   --info-subtle: rgba(29, 78, 216, 0.10);
   --threat-ink: #6d28d9;

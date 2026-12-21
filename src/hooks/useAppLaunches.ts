@@ -71,10 +71,3 @@ export function useAppLaunches(onLaunch: (launch: AppLaunch) => void) {
     }
   }, [])
 }
-
-/** For tests: forget the launch, as a new page would. */
-export function resetAppLaunches() {
-  handler = null
-  waiting.length = 0
-  installed = false
-}

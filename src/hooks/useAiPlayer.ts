@@ -724,8 +724,8 @@ export function useAiPlayer(enabled = true, full = false, nativeClock = false, p
         if (enabled && worker && isReadyRef.current) setStatus('ready')
     }, [cancelTablebaseRequest, clearRequestTimeout, clearStopAckTimeout, enabled, releaseStoppedSearch, settleRequest])
 
-    // Retry the conservative build after terminal failure. A synchronous guard
-    // also covers repeated activations before React commits the loading state.
+    // Start over from the chosen engine after terminal failure. A synchronous
+    // guard also covers repeated activations before React commits the loading state.
     const retry = useCallback(() => {
         if (!enabled || status !== 'error' || retryPendingRef.current) return
         retryPendingRef.current = true

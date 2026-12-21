@@ -85,5 +85,3 @@ export function useMistakeDeck() {
 
   return { summary, addReview, restore, backup, changed, reload }
 }
-
-export type MistakeDeck = ReturnType<typeof useMistakeDeck>
