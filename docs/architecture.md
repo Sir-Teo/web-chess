@@ -209,19 +209,28 @@ loads once and stays unisolated. The page and the worker each test the user
 agent with the expression in `engine/appleWebKit.ts`, and a test keeps the
 three copies equal.
 
-Content-hashed chunks and engine files asked for by full version
-(`?v=19.0.2`) are answered from the cache without asking the network; the
-app's document goes to the network first, with navigation preload so that
-starting the worker does not delay it.
+The app's own page (the scope root or `index.html`) opens from the cache at
+once, whatever the network is like; the network is asked behind it. A new
+release therefore shows at the launch after the one that found it, or at once
+for a reader who reloads the page, which asks the network first. Navigation
+preload lets that request leave while the worker is still starting.
+Content-hashed chunks and engine files asked for by full version (`?v=19.0.2`)
+are answered from the cache without asking. Everything else goes to the network
+first, with the cache behind a timeout. Lookups ignore `Vary`.
 
-For offline use the build writes `build-files.json`. After activating, and on
-each navigation to the app, the worker stores whichever of those files it lacks
-(so a dialog never opened online still opens offline, and a host that sends the
-headers itself, where the page never reloads, still gets a cache), keeps the
-current and previous builds' chunks and deletes the rest. Only the app's own
-document (the scope root or `index.html`) is stored as the shell; other pages in
-scope, such as `lichess-callback.html`, go to the network. Lookups ignore
-`Vary`. Lite asset names include the Stockfish major version. A full package version in the query string prevents stale loader reuse on patch upgrades. Storing a new major version evicts older majors.
+The build writes `build-files.json`, the list of its files. After activating,
+and whenever the page is fetched, the worker stores every listed file it lacks,
+so a dialog never opened online still opens offline and a host that sends the
+headers itself, where the page never reloads, still gets a cache. Only then does
+it replace the stored page, and last of all it drops chunks older than the
+build before. A download that breaks off leaves the stored release as it was.
+If the next launch cannot finish it either, the files the page itself names are
+enough, so one blocked file cannot hold a reader on an old release. Other pages
+in scope, such as `lichess-callback.html`, go to the network and are not stored.
+
+Lite engine names include the Stockfish major version, and the query carries the
+full package version, so a patch upgrade never reuses a stale loader. Storing a
+new major version evicts the others.
 
 ## Invariants
 
