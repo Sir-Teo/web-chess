@@ -768,11 +768,14 @@ function App() {
     else if (input) input.setSelectionRange(input.value.length, input.value.length)
   }, [labHistoryRecallTick])
   useLayoutEffect(() => {
-    // Feedback appears above the form; retain the active control as it moves.
+    // Feedback appears above the form. Show it, and then the active control,
+    // which wins where there is no room for both.
     const active = document.activeElement
-    if (active instanceof HTMLElement && labCommandInputRef.current?.form?.contains(active)) {
-      active.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
-    }
+    const form = labCommandInputRef.current?.form
+    if (!(active instanceof HTMLElement) || !form?.contains(active)) return
+    const notice = form.previousElementSibling
+    if (notice?.matches('[role="alert"]')) notice.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+    revealInViewport(active)
   }, [engineLabError])
   useEffect(() => () => { labConsoleCopyVersionRef.current += 1 }, [workspaceMode, analysisTab])
   const [engineLabOutputLines, setEngineLabOutputLines] = useState<string[]>([])
@@ -1668,6 +1671,17 @@ function App() {
   }, [settingsOpen, settingsControlsSettled])
   const settingsReady = settingsOpen && settingsControlsSettled
   useModalFocus(settingsReady, settingsBodyRef, closeSettings)
+  // Escape closes the sheet while its controls are still on the way, too.
+  useEffect(() => {
+    if (!settingsOpen || settingsReady) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || isCompositionKey(event) || !isPlainShortcut(event)) return
+      event.preventDefault()
+      closeSettings()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [closeSettings, settingsOpen, settingsReady])
   // The gear opens the compact settings list. "?" goes directly to the
   // expanded shortcuts and leaves its summary ready to close with Space.
   useEffect(() => {
