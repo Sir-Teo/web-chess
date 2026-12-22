@@ -19,14 +19,27 @@ export function useElementWidth(ref: RefObject<HTMLElement | null>, fallback: nu
  * Track an element's content height. Same caveat as {@link useElementWidth}:
  * only observe a box whose height its own contents do not decide.
  */
-export function useElementHeight(ref: RefObject<HTMLElement | null>, fallback: number): number {
-  return useElementExtent(ref, fallback, 'clientHeight')
+export function useElementHeight(ref: RefObject<HTMLElement | null>, fallback: number, options?: ExtentOptions): number {
+  return useElementExtent(ref, fallback, 'clientHeight', options)
+}
+
+/** Every reading is a render of whatever uses it, so a caller can say which readings matter, and how soon. */
+type ExtentOptions = {
+  /**
+   * What to keep of a reading. Readings that lead to the same layout should
+   * give the same number, so that none of them causes a render. Keep its
+   * identity until the answer could change: a new function measures again.
+   */
+  settle?: (extent: number) => number
+  /** Leave the first reading to the observer, after the first paint. For what nothing on screen waits for. */
+  afterPaint?: boolean
 }
 
 function useElementExtent(
   ref: RefObject<HTMLElement | null>,
   fallback: number,
   axis: 'clientWidth' | 'clientHeight',
+  { settle, afterPaint = false }: ExtentOptions = {},
 ): number {
   const [extent, setExtent] = useState(fallback)
   // The ref can attach later or move to a different element (for example when
@@ -35,6 +48,14 @@ function useElementExtent(
   const observedRef = useRef<HTMLElement | null>(null)
   const observerRef = useRef<ResizeObserver | null>(null)
   const measurementFrameRef = useRef<number | null>(null)
+  const settleRef = useRef(settle)
+
+  useLayoutEffect(() => {
+    if (settleRef.current === settle) return
+    settleRef.current = settle
+    const next = observedRef.current?.[axis] ?? 0
+    if (next > 0) setExtent(settle ? settle(next) : next)
+  }, [axis, settle])
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -50,13 +71,15 @@ function useElementExtent(
     if (!el) return
 
     const measure = () => {
-      const next = el[axis]
+      const reading = el[axis]
+      const next = reading > 0 ? settleRef.current?.(reading) ?? reading : 0
       if (next > 0) setExtent(previous => (previous === next ? previous : next))
     }
-    measure()
+    const observes = typeof ResizeObserver !== 'undefined'
+    if (!afterPaint || !observes) measure()
 
     // Older hosts without ResizeObserver retain render-time measurements.
-    if (typeof ResizeObserver === 'undefined') return
+    if (!observes) return
 
     // Updating layout during resize delivery can feed another observation in
     // the same cycle. Read the latest size once in the next frame instead.

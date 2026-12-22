@@ -12,6 +12,7 @@ import {
   boardChromeWidth,
   boardHeightBudget,
   boardSizing,
+  portraitBoardHasRoom,
   isLandscapePhoneViewport,
   isMobileViewport,
   type BoardViewport,
@@ -212,5 +213,32 @@ describe('board sizing', () => {
   it('scales the coordinates with the board, within readable bounds', () => {
     expect(size(desktop, 760).notationFontSizePx).toBeLessThanOrEqual(13)
     expect(size({ ...desktop, width: 950 }, 700).notationFontSizePx).toBeGreaterThanOrEqual(10)
+  })
+})
+
+describe('a phone whose board has room to spare', () => {
+  const phone = (height: number) => ({ width: 412, height, rem: 16, scrollbar: 0 })
+  const size = (height: number, containerHeight: number, quickStart: boolean, extraStackHeight: number) => boardSizing({
+    viewport: phone(height), stageHeight: height, containerHeight, leftPanelWidth: 0, rightPanelWidth: 0,
+    showEvalColumn: false, quickStart, extraStackHeight,
+  }).rendered
+
+  it('says so only when the exact container height cannot change the board', () => {
+    let roomy = 0
+    for (let height = 500; height <= 1000; height += 20) {
+      for (let container = 200; container <= height; container += 20) {
+        if (!portraitBoardHasRoom(phone(height), container)) continue
+        roomy += 1
+        for (const quickStart of [false, true]) {
+          for (const extra of [0, 40]) expect(size(height, container, quickStart, extra)).toBe(size(height, height, quickStart, extra))
+        }
+      }
+    }
+    expect(roomy).toBeGreaterThan(0)
+  })
+
+  it('never says so where the stage height is read', () => {
+    expect(portraitBoardHasRoom({ width: 1400, height: 900, rem: 16, scrollbar: 0 }, 900)).toBe(false)
+    expect(portraitBoardHasRoom({ width: 850, height: 400, rem: 16, scrollbar: 0 }, 400)).toBe(false)
   })
 })

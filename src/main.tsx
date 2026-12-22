@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from 'react'
+import { Component, startTransition, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
@@ -81,11 +81,16 @@ function analyzeTabLoading(): Promise<unknown> | null {
 }
 
 function renderApp() {
-  createRoot(document.getElementById('root')!).render(
+  const root = createRoot(document.getElementById('root')!)
+  // As a transition, React renders the first screen in short slices and lets
+  // the browser in between them. In one piece it held a phone's main thread
+  // for about half a second, with the page's own skeleton already on screen
+  // and taps on it waiting.
+  startTransition(() => root.render(
     <AppErrorBoundary>
       <App />
     </AppErrorBoundary>,
-  )
+  ))
 }
 
 // A reader who chose another set should not see the standard pieces first,

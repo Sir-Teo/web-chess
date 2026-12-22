@@ -4,8 +4,11 @@ export const MIN_SIDE_PANEL_WIDTH = 60
 export const MAX_SIDE_PANEL_WIDTH = 600
 /** Reserve more horizontal room than the emergency board floor near 901px. */
 export const COMFORTABLE_DESKTOP_BOARD_PX = 320
+/** What the left panel opens to. */
+export const DEFAULT_LEFT_PANEL_WIDTH = 320
+
 export type PanelWidths = { left: number; right: number }
-type FittedPanels = PanelWidths & { available: number }
+export type FittedPanels = PanelWidths & { available: number }
 
 /** Keep the preferred widths when they fit, reserving a complete desktop board. */
 export function sidePanelSizing(viewport: BoardViewport, preferred: PanelWidths, showEvalColumn: boolean): FittedPanels {

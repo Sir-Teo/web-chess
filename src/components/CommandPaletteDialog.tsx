@@ -4,6 +4,7 @@ import { MAX_SEARCH_QUERY_LENGTH } from '../engine/searchTerms'
 import { type Command, rankCommands, readRecentCommandIds, rememberCommandId } from './commandPalette'
 import { isCompositionKey, isPlainShortcut } from './shortcutKeys'
 import { IconClose, IconSearch } from './icons'
+import { buildPaletteCommands, type PaletteContext } from './paletteCommands'
 import './NewGameDialog.css'
 import './CommandPaletteDialog.css'
 
@@ -195,4 +196,9 @@ export function CommandPaletteDialog({ open, commands, onClose }: Props) {
             </div>
         </div>
     )
+}
+
+/** The palette over what the app can do right now; mounted while it is open. */
+export function CommandPalette({ context, onClose }: { context: PaletteContext; onClose: () => void }) {
+    return <CommandPaletteDialog open commands={buildPaletteCommands(context)} onClose={onClose} />
 }

@@ -69,7 +69,6 @@ import { narrativeTags } from './engine/narrativeTags'
 import type { ReviewBookRow } from './engine/reviewBook'
 import type { ReviewPhaseFilter } from './engine/analysis'
 import { keyMoments } from './engine/keyMoments'
-import type { WhyLine } from './engine/whyLines'
 import { engineFileUrls, scheduleEnginePrefetch } from './engine/enginePrefetch'
 import { isReviewFault, reviewFaults, stepToReviewFault } from './engine/reviewNavigation'
 import { normalizeSpinOptionInput } from './engine/options'
@@ -127,8 +126,8 @@ import {
 import { boardKeyboardDestination, isBoardSquare } from './engine/boardAccessibility'
 import { syncRenderedBoardAccessibility } from './components/boardAccessibilitySync'
 import { isBoardInputLocked, isPromotionMove } from './engine/boardInput'
-import { boardSizing, isLandscapePhoneViewport, isMobileViewport } from './engine/boardSizing'
-import { maximumSidePanelWidth, resizeSidePanel, sidePanelSizing, type PanelWidths } from './engine/panelSizing'
+import { boardSizing, isLandscapePhoneViewport, isMobileViewport, portraitBoardHasRoom } from './engine/boardSizing'
+import { maximumSidePanelWidth, sidePanelSizing } from './engine/panelSizing'
 import {
   applyPremove,
   canPremove,
@@ -158,7 +157,7 @@ import {
   type ClockState,
 } from './engine/chessClock'
 import { describeGameEnd, describeGameEndFromPath, gameResultScore } from './engine/gameEnd'
-import { materialBalance, type MaterialMove } from './engine/material'
+import { materialBalance } from './engine/material'
 import { hasMatingMaterial } from './engine/matingMaterial'
 import {
   resignDisabledReason,
@@ -186,10 +185,6 @@ import { isReviewPracticeAnswer } from './engine/reviewPractice'
 import { createPracticeJudge, type PracticeJudge, type PracticeVerdict } from './engine/practiceJudge'
 import { AUTOMATIC_SEARCH_CAP_MS, REVIEW_SEARCH_CAP_MS, withSearchCap } from './engine/searchCaps'
 import {
-  type DrillLine,
-  drillProgress,
-  drillUnavailableReason,
-  expectedDrillMove,
   isDrillTurn,
   judgeDrillMove,
   opponentMovesFrom,
@@ -240,12 +235,15 @@ import { useElementHeight } from './hooks/useElementWidth'
 import { useModalFocus } from './hooks/useModalFocus'
 import { useDisarmAfter } from './hooks/useDisarmAfter'
 import { useMoveSound } from './hooks/useMoveSound'
-import { IconClock, IconBot, IconDraw, IconBarChart, IconSearch, IconSwords, IconKnightMark, IconPlus, IconMoveList, IconChevronRight, IconRefresh, IconFlag, IconFlip, IconDownload, IconBooks, IconUsers, IconZap, IconSettings, IconPlay, IconStop, IconTrendingUp } from './components/icons'
+import { IconClock, IconBot, IconDraw, IconBarChart, IconSearch, IconSwords, IconKnightMark, IconPlus, IconMoveList, IconChevronRight, IconRefresh, IconFlag, IconFlip, IconDownload, IconBooks, IconUsers, IconZap, IconSettings, IconPlay, IconTrendingUp } from './components/icons'
 import { isCompositionKey, isPlainShortcut, isTypingTarget } from './components/shortcutKeys'
-import { CommandPaletteDialog } from './components/CommandPaletteDialog'
-import type { Command } from './components/commandPalette'
+import type { PaletteContext } from './components/paletteCommands'
 import { COMMAND_PALETTE_ARIA_KEYSHORTCUTS, commandPaletteShortcutLabel, isCommandPaletteChord } from './components/commandPalette'
 import { analyzeTabChunk } from './components/analyzeTabChunk'
+import { analysisRowsChunk } from './components/analysisRowsChunk'
+import { useLineDrill, type DrillState, type ExerciseFocusRequest } from './hooks/useLineDrill'
+import { useReviewPractice, type LinePreview, type PracticeRun, type ReviewPracticeState } from './hooks/useReviewPractice'
+import { activateOnKeyboard, useSidePanelResize } from './hooks/useSidePanelResize'
 import { lazyChunk } from './components/lazyChunk'
 import { pieceImage, usePieceArt } from './components/pieceArt'
 import type { PieceCode } from './engine/pieceSets'
@@ -291,7 +289,8 @@ function GraphPlaceholder() {
 }
 
 /** The Review tab's own parts, in one chunk, fetched the same way. */
-const reviewTabChunk = lazyChunk(() => import('./components/reviewTabParts'))
+const reviewTabChunk = lazyChunk(() =>
+  Promise.all([import('./components/reviewTabParts'), analysisRowsChunk.load()]).then(([parts]) => parts))
 const loadReviewTabParts = reviewTabChunk.load
 const KeyMoments = reviewTabChunk.part(parts => parts.KeyMoments)
 const SavedReviews = reviewTabChunk.part(parts => parts.SavedReviews)
@@ -304,6 +303,14 @@ const DeckReviewNote = reviewTabChunk.part(parts => parts.DeckReviewNote)
 /** The Analyze tab, fetched in idle time; `main.tsx` waits for it when the first screen shows it. */
 const loadAnalyzeTab = analyzeTabChunk.load
 const AnalyzeTab = analyzeTabChunk.part(parts => parts.AnalyzeTab)
+const ExperienceToggle = analysisRowsChunk.part(rows => rows.ExperienceToggle)
+const KeepSearchingSwitch = analysisRowsChunk.part(rows => rows.KeepSearchingSwitch)
+const DrillCard = analysisRowsChunk.part(rows => rows.DrillCard)
+const DrillRow = analysisRowsChunk.part(rows => rows.DrillRow)
+const DrillStrip = analysisRowsChunk.part(rows => rows.DrillStrip)
+const PlayFromHereRow = analysisRowsChunk.part(rows => rows.PlayFromHereRow)
+const PracticeStrip = analysisRowsChunk.part(rows => rows.PracticeStrip)
+const ReviewGameButtonRow = analysisRowsChunk.part(rows => rows.ReviewGameButtonRow)
 /**
  * The Settings sheet's controls, closed until asked for: fetched in idle time,
  * and when the sheet opens first. The sheet itself (`settings-body`) stays
@@ -312,6 +319,9 @@ const AnalyzeTab = analyzeTabChunk.part(parts => parts.AnalyzeTab)
 const settingsChunk = lazyChunk(() => import('./components/SettingsControls'))
 const loadSettingsControls = settingsChunk.load
 const SettingsControls = settingsChunk.part(parts => parts.SettingsControls)
+/** The command palette and its list of commands: fetched in idle time, so the first Ctrl+K opens it at once. */
+const paletteChunk = lazyChunk(() => import('./components/CommandPaletteDialog'))
+const CommandPalette = paletteChunk.part(parts => parts.CommandPalette)
 const AutoSaveRecoveryDialog = lazy(() =>
   import('./components/AutoSaveRecoveryDialog').then(module => ({ default: module.AutoSaveRecoveryDialog })),
 )
@@ -338,29 +348,6 @@ type Orientation = 'white' | 'black'
 type PromotionPiece = 'q' | 'r' | 'b' | 'n'
 type PendingPromotion = { from: Square; to: Square }
 type ImportSweepProgress = { done: number; total: number; sampledFrom?: number }
-type ReviewPracticeState = {
-  beforeFen: string
-  /** The node the exercise began from -- on the game, which is where Done goes back to. */
-  beforeNodeId: string
-  expectedUci: string
-  expectedSan: string
-  moveLabel: string
-  attempts: number
-  hintRequested: boolean
-  /** The review's depth, which the judge of another move searches to. */
-  depth: number
-  status: 'ready' | 'checking' | 'retry' | 'correct'
-  /**
-   * A move other than the engine's, shown on the board while the judge
-   * decides whether it is as good. Nothing is recorded until it is.
-   */
-  checking?: { uci: string; move: Move; fen: string }
-  /** What the judge made of the last move it was asked about, and which move that was. */
-  lastCheck?: { kind: 'rejected' | 'unknown'; san: string }
-  solvedFen?: string
-  /** The move that solved it, when that was not the engine's own. */
-  solvedSan?: string
-}
 
 // Classic scrollbars take layout width from the stacked mobile layout; overlay
 // scrollbars (every touch browser) take none. Measured once — it is a property
@@ -389,7 +376,6 @@ const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 const readReducedMotion = () => typeof window !== 'undefined' && Boolean(window.matchMedia?.(REDUCED_MOTION_QUERY).matches)
 
 const SAMPLE_PGN_CACHE_LIMIT = 12
-const DEFAULT_LEFT_PANEL_WIDTH = 320
 const PROMOTION_OPTIONS: Array<{ piece: PromotionPiece; label: string }> = [
   { piece: 'q', label: 'Queen' },
   { piece: 'r', label: 'Rook' },
@@ -695,7 +681,9 @@ function App() {
   const [expandedOpeningName, setExpandedOpeningName] = useState<string | null>(null)
   // The stage is sized by the row it sits in, never by the board inside it, so
   // it is safe to measure and size the board from.
-  const stageHeight = useElementHeight(boardStageRef, viewport.height)
+  const settleStageHeight = useCallback((height: number) =>
+    isMobileViewport(viewport) && !isLandscapePhoneViewport(viewport) ? viewport.height : height, [viewport])
+  const stageHeight = useElementHeight(boardStageRef, viewport.height, { settle: settleStageHeight })
   // The opening pill stays on one line (long names ellipsize), so its height
   // does not depend on the board size this measurement helps choose.
   const boardOpeningRef = useRef<HTMLDivElement>(null)
@@ -706,9 +694,11 @@ function App() {
    * only ever report what was already drawn; the container between the two bars
    * is the number that says how much there is. See `boardSizing`.
    */
-  const containerHeight = useElementHeight(mainContainerRef, viewport.height)
+  const settleContainerHeight = useCallback((height: number) =>
+    portraitBoardHasRoom(viewport, height) ? viewport.height : height, [viewport])
+  const containerHeight = useElementHeight(mainContainerRef, viewport.height, { settle: settleContainerHeight })
   // Measuring this header never changes its size: only whether it stays pinned.
-  const analysisHeaderHeight = useElementHeight(analysisHeaderRef, 0)
+  const analysisHeaderHeight = useElementHeight(analysisHeaderRef, 0, { afterPaint: isMobileLayout })
   const scrollAnalysisHeader = !isMobileLayout && rightWidth > 0
     && analysisHeaderHeight > containerHeight * 0.35
   const hasAutoOpenedAnalysisLeftRef = useRef(initialWorkspaceMode === 'analysis')
@@ -946,7 +936,7 @@ function App() {
    * after another. Plies rather than rows, so a deeper reading that regrades
    * a move mid-run cannot hand the run a different position.
    */
-  const [practiceRun, setPracticeRun] = useState<{ plies: number[]; at: number } | null>(null)
+  const [practiceRun, setPracticeRun] = useState<PracticeRun | null>(null)
   const reviewPracticeAwaitingAnswer = Boolean(reviewPractice && reviewPractice.status !== 'correct'
     && !reviewPractice.hintRequested && reviewPractice.attempts < 2)
   const reviewPracticeChecking = reviewPractice?.status === 'checking' ? reviewPractice.checking ?? null : null
@@ -1020,9 +1010,7 @@ function App() {
    * Keep the captured line and root for Restart. `expectedFen` limits judging
    * to the question being asked; browsing elsewhere pauses the drill.
    */
-  const [drill, setDrill] = useState<
-    { line: DrillLine; rootFen: string; expectedFen: string; expectedNodeId?: string; ply: number; misses: number; revealed: boolean } | null
-  >(null)
+  const [drill, setDrill] = useState<DrillState | null>(null)
   const [importSweepProgress, setImportSweepProgress] = useState<ImportSweepProgress>({ done: 0, total: 0 })
   const skipFullAnalyzeFenRef = useRef<string | null>(null)
   const importSweepQueueRef = useRef<ImportSweepTarget[]>([])
@@ -1133,7 +1121,7 @@ function App() {
 
   // ── Click-to-move (tap support) ───────────────────────
   const restoreBoardFocusRef = useRef<{ square: Square; origin: Element | null; fen: string } | null>(null)
-  const exerciseQuestionFocusRef = useRef<{ kind: 'drill' | 'practice'; fen: string } | null>(null)
+  const exerciseQuestionFocusRef = useRef<ExerciseFocusRequest | null>(null)
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null)
   const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null)
   // Squares the reader right-clicked. Arrows they drag are the board's own
@@ -1151,6 +1139,11 @@ function App() {
   const [touchDrawing, setTouchDrawing] = useState(false)
   const [drawnArrows, setDrawnArrows] = useState<DrawnArrow[]>([])
   const [drawInProgress, setDrawInProgress] = useState<{ from: string; to: string | null } | null>(null)
+  const requestBoardReveal = useCallback((target: 'stage' | 'board' = 'stage') => {
+    boardRevealTargetRef.current = target
+    setBoardRevealTick(tick => tick + 1)
+  }, [])
+
   const endTouchDrawing = useCallback(() => {
     setTouchDrawing(false)
     setDrawInProgress(null)
@@ -1179,7 +1172,7 @@ function App() {
    * and the wrong thing to do to *read* one, so pointing only previews it.
    * Nothing else moves -- not the evaluation, not the move list, not the engine.
    */
-  const [linePreview, setLinePreview] = useState<{ fen: string; uci: string; label: string; moves: readonly MaterialMove[] } | null>(null)
+  const [linePreview, setLinePreview] = useState<LinePreview | null>(null)
   const rightClickAnchorRef = useRef<string | null>(null)
   const promotionDialogRef = useRef<HTMLDivElement>(null)
 
@@ -1762,6 +1755,7 @@ function App() {
       void loadTrendGraphs().catch(() => undefined)
       void loadAnalyzeTab().catch(() => undefined)
       loadSettingsControls().then(() => setSettingsControlsSettled(true), () => undefined)
+      void paletteChunk.load().catch(() => undefined)
       if (!analysisShown) return
       void loadReviewTabParts().catch(() => undefined)
       void loadEngineLabPanel().catch(() => undefined)
@@ -4823,146 +4817,30 @@ function App() {
     setSelectedSquare(null)
   }, [])
 
-  /**
-   * Walk a run of UCI moves onto the board, the way `playPvLine` does.
-   *
-   * `addMove` de-dupes by UCI, so replaying moves that are already in the tree
-   * navigates the existing line rather than growing a second copy of it — which
-   * is what makes a drill of a saved line leave that line exactly as it was.
-   */
-  const playDrillMoves = useCallback((moves: string[]) => {
-    let landed: Move | null = null
-    for (const uci of moves) {
-      let move: Move | null
-      try {
-        move = game.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] })
-      } catch {
-        break
-      }
-      if (!move) break
-      gameTree.addMove(move, game.fen())
-      landed = move
-    }
-    if (landed) playMoveSound(landed)
-    setFen(game.fen())
-    return landed
-  }, [game, gameTree, playMoveSound])
-
-  /**
-   * The line on the board, as something that can be drilled.
-   *
-   * The line the reader is standing in rather than the game's main line, for
-   * the same reason the review follows that line: a variation is a repertoire
-   * line as much as the game is.
-   */
-  const drillableLine = useMemo(() => {
-    const root = currentLineNodes[0]
-    if (!root) return null
-    const moves = currentLineNodes.slice(1).map(node => node.uci).filter((uci): uci is string => Boolean(uci))
-    let rootTurn: 'w' | 'b'
-    try {
-      rootTurn = new Chess(root.fen).turn()
-    } catch {
-      return null
-    }
-    return { rootFen: root.fen, moves, rootTurn }
-  }, [currentLineNodes])
-
-  const startDrill = useCallback((side: 'white' | 'black', recorded?: { line: DrillLine; rootFen: string }) => {
-    // Restart belongs to the captured line, even after visiting another branch.
-    const source = recorded ? { ...recorded.line, rootFen: recorded.rootFen } : drillableLine
-    if (!source || source.rootFen !== gameTree.root.fen) return
-    const line: DrillLine = { moves: source.moves, side, rootTurn: source.rootTurn }
-    if (drillUnavailableReason(line)) return
-
-    // Every start takes the board back, including Restart while a drill is
-    // already active. A boolean drill-running effect cannot catch that case.
+  /** An exercise owns the board: replay, drawing, searches and the other exercise stop. */
+  const takeBoardForDrill = useCallback(() => {
     setAutoplay(false)
     endTouchDrawing()
     cancelStaleBackgroundAnalysis()
     stop()
     setReviewPractice(null)
-    setHintMove(null)
-    // Face the side being drilled. Producing Black's moves from White's side of
-    // the board is a second puzzle on top of the one being practised, and every
-    // trainer turns it round. Left turned round afterwards: having studied
-    // Black's repertoire, Black's view is the one to keep.
-    setOrientation(side)
-    // Back to the top of the line, then play whatever the opponent owns before
-    // the first question.
-    gameTree.navigateTo(gameTree.root.id)
-    game.load(source.rootFen)
-    const opening = opponentMovesFrom(line, 0)
-    playDrillMoves(opening)
-    setDrill({
-      line,
-      rootFen: source.rootFen,
-      expectedFen: game.fen(),
-      expectedNodeId: gameTree.currentPath().at(-1)?.id,
-      ply: opening.length,
-      misses: 0,
-      revealed: false,
-    })
-    clearBoardSelection()
-    // A drill asks the reader for a move, and on a phone the Drill button sits
-    // far enough down the panel that the board is off screen. Same reveal as
-    // `Play from here`, the practice button and the review list. The setter
-    // rather than `requestBoardReveal`, which is declared further down.
-    setBoardRevealTick(tick => tick + 1)
-  }, [cancelStaleBackgroundAnalysis, clearBoardSelection, drillableLine, endTouchDrawing, game, gameTree, playDrillMoves, stop])
-
-  const returnToDrill = useCallback(() => {
-    const question = drill?.expectedNodeId ? gameTree.getNode(drill.expectedNodeId) : undefined
-    if (!drill || !question || question.fen !== drill.expectedFen || gameTree.root.fen !== drill.rootFen
-      || !isDrillTurn(drill.line, drill.ply)) return
+  }, [cancelStaleBackgroundAnalysis, endTouchDrawing, stop])
+  const takeBoardForReveal = useCallback(() => {
     setAutoplay(false)
-    cancelStaleBackgroundAnalysis()
-    stop()
-    setReviewPractice(null)
     endTouchDrawing()
-    setOrientation(drill.line.side)
-    navigateAndPause(gameTree.navigateTo(question.id))
-    setBoardRevealTick(tick => tick + 1)
-    setAnalysisTab(previous => previous === 'engine-lab' ? 'analyze' : previous)
-    exerciseQuestionFocusRef.current = { kind: 'drill', fen: drill.expectedFen }
-  }, [cancelStaleBackgroundAnalysis, drill, endTouchDrawing, gameTree, navigateAndPause, stop])
-
-  const endDrill = useCallback(() => {
-    setDrill(null)
     clearBoardSelection()
-  }, [clearBoardSelection])
-
-  /**
-   * A drill belongs to the analysis board and does not follow you out of it.
-   *
-   * Its card is only drawn there, but the interception in `applyHumanMove` is
-   * not mode-aware — so a drill left running while you started a game would sit
-   * invisibly behind the board rejecting moves that were not the line. Leaving
-   * Analysis is as clear an "I am done with this" as pressing Stop.
-   */
-  useEffect(() => {
-    if (workspaceMode === 'analysis' && analysisTab !== 'engine-lab') return
-    setDrill(null)
-  }, [analysisTab, workspaceMode])
-
-  const drillLineForSide = (side: 'white' | 'black'): DrillLine | null =>
-    drillableLine ? { moves: drillableLine.moves, side, rootTurn: drillableLine.rootTurn } : null
-  const drillWhiteReason = drillableLine
-    ? drillUnavailableReason(drillLineForSide('white')!)
-    : 'There is no line on the board to drill.'
-  const drillBlackReason = drillableLine
-    ? drillUnavailableReason(drillLineForSide('black')!)
-    : 'There is no line on the board to drill.'
-  const drillQuestion = drill?.expectedNodeId ? gameTree.getNode(drill.expectedNodeId) : undefined
-  const canReturnToDrill = Boolean(drill && drillQuestion?.fen === drill.expectedFen && gameTree.root.fen === drill.rootFen)
-  const drillReturnReason = !drill ? 'No drill is running'
-    : !isDrillTurn(drill.line, drill.ply) ? 'The drill is complete'
-      : !canReturnToDrill ? 'That question is no longer in this study; restart the drill'
-        : drill.expectedFen === fen ? 'Already at the drill question' : null
-  const drillRevealReason = !drill ? 'No drill is running'
-    : !isDrillTurn(drill.line, drill.ply) ? 'The drill is complete'
-      : drill.expectedFen !== fen ? 'Return to the drill question first'
-        : drill.revealed ? 'The move is already shown' : null
+  }, [clearBoardSelection, endTouchDrawing])
+  const clearHint = useCallback(() => setHintMove(null), [])
+  const leaveEngineLab = useCallback(() => setAnalysisTab(tab => tab === 'engine-lab' ? 'analyze' : tab), [])
+  const {
+    canReturnToDrill, drillBlackReason, drillReturnReason, drillRevealReason, drillWhiteReason,
+    endDrill, playDrillMoves, returnToDrill, revealDrillMove, startDrill,
+  } = useLineDrill({
+    drill, setDrill, lineNodes: currentLineNodes, fen, setFen, game, gameTree,
+    drillBoardShown: workspaceMode === 'analysis' && analysisTab !== 'engine-lab',
+    playMoveSound, takeBoardForDrill, takeBoardForReveal, clearHint, leaveEngineLab, setOrientation, navigateAndPause,
+    clearBoardSelection, requestBoardReveal, exerciseQuestionFocusRef,
+  })
   const practiceRevealReason = !reviewPractice ? 'Start a review practice question first'
     : reviewPractice.status === 'correct' ? 'This practice question is already solved'
       : reviewPractice.status === 'checking' ? 'Your move is being checked'
@@ -5912,11 +5790,6 @@ function App() {
     setSampleLoadError(null)
   }, [abortSampleFetch])
 
-  const requestBoardReveal = useCallback((target: 'stage' | 'board' = 'stage') => {
-    boardRevealTargetRef.current = target
-    setBoardRevealTick(tick => tick + 1)
-  }, [])
-
   const replayFinishedGame = useCallback(() => {
     cancelPendingAiMove()
     pause()
@@ -5929,26 +5802,6 @@ function App() {
     boardStageRef.current?.focus({ preventScroll: true })
     requestBoardReveal('board')
   }, [cancelPendingAiMove, goFirst, pause, requestBoardReveal])
-
-  const revealDrillMove = useCallback(() => {
-    if (drillRevealReason || !drill) return
-    setDrill(previous => previous && previous === drill ? { ...previous, revealed: true } : previous)
-    setAutoplay(false)
-    endTouchDrawing()
-    clearBoardSelection()
-    exerciseQuestionFocusRef.current = { kind: 'drill', fen: drill.expectedFen }
-    requestBoardReveal()
-  }, [clearBoardSelection, drill, drillRevealReason, endTouchDrawing, requestBoardReveal])
-
-  const revealPracticeMove = useCallback(() => {
-    if (practiceRevealReason || !reviewPractice) return
-    setReviewPractice(previous => previous === reviewPractice ? { ...previous, hintRequested: true } : previous)
-    setAutoplay(false)
-    endTouchDrawing()
-    clearBoardSelection()
-    exerciseQuestionFocusRef.current = { kind: 'practice', fen: reviewPractice.beforeFen }
-    requestBoardReveal()
-  }, [clearBoardSelection, endTouchDrawing, practiceRevealReason, requestBoardReveal, reviewPractice])
 
   useEffect(() => {
     const request = exerciseQuestionFocusRef.current
@@ -7022,6 +6875,21 @@ function App() {
     playerColor: playerColorToTurn(playerColor),
     endedOffBoard: Boolean(endedOffBoard),
   })
+  const takeBoardForPractice = useCallback(() => {
+    setDrill(null)
+    setAutoplay(false)
+    endTouchDrawing()
+  }, [endTouchDrawing])
+  const {
+    advancePracticeRun, exitReviewPractice, goToKeyMoment, keyMomentAction, playWhyLine, practiceRunStep,
+    revealPracticeMove, showWhyLinePreview, startPracticeRun,
+  } = useReviewPractice({
+    reviewPractice, setReviewPractice, practiceRun, setPracticeRun, setLinePreview, reviewRows, reviewLineNodes,
+    reviewLineNodesRef, practicable: reviewKeyMoments.practicable, depth: currentReviewReport?.settings.depth ?? searchDepth,
+    analysisExperience, practiceRevealReason, practiceJudge, gameTreeRef, boardStageRef, pinnedReviewBoardShownRef,
+    exerciseQuestionFocusRef, takeBoardForPractice, takeBoardForReveal, clearImportSweep, navigateAndPonder,
+    playMoveSound, requestBoardReveal,
+  })
   const moveEntryDisabledReason = pendingPromotion ? 'Choose a promotion piece on the board.'
     : reviewPracticeChecking ? `Checking ${reviewPracticeChecking.move.san}.`
     : isAiThinking ? 'Waiting for the engine’s move.'
@@ -7071,348 +6939,21 @@ function App() {
       : aiPlayer.retrying ? 'The opponent is restarting.'
         : aiPlayerStatus === 'loading' ? 'The opponent is starting.'
           : 'The opponent is already available.'
-  const paletteCommands = useMemo<Command[]>(() => [
-    { id: 'new-game', label: 'New game', shortcut: 'N', keywords: ['restart', 'reset'], run: openNewGameDialog },
-    { id: 'enter-move', label: 'Enter a move by name',
-      hint: moveEntryCommandReason ?? 'Focus the field for Nf3, e4 or e2e4',
-      keywords: ['type', 'keyboard', 'san', 'coordinates', 'notation'], disabled: Boolean(moveEntryCommandReason), run: requestMoveEntry },
-    { id: 'flip-board', label: 'Flip board', shortcut: 'F', keywords: ['orientation', 'rotate', 'side'],
-      run: () => setOrientation(value => (value === 'white' ? 'black' : 'white')) },
-    { id: 'pgn', label: 'PGN and FEN', hint: 'Import, export, share', keywords: ['paste', 'copy', 'link', 'position'],
-      run: openPgnDialog },
-    { id: 'setup-position', label: 'Set up position', hint: 'Edit the pieces and rules of the current position',
-      keywords: ['fen', 'diagram', 'board', 'pieces', 'editor'], run: () => openPgnDialog(undefined, 'fen') },
-    { id: 'export-pgn', label: 'Export PGN',
-      hint: mainLineNodes.length <= 1 && !isPositionStudy ? 'No game or position study to export yet'
-        : isPositionStudy ? 'Save the starting position and its notes'
-          : 'Download or copy the whole game with notes and variations',
-      keywords: ['download', 'file', 'notes', 'variations'],
-      disabled: mainLineNodes.length <= 1 && !isPositionStudy,
-      run: () => openPgnDialog(undefined, 'export') },
-    { id: 'copy-fen', label: 'Copy FEN', hint: 'The position on the board', keywords: ['clipboard', 'position', 'share'],
-      run: copyFen },
-    { id: 'copy-position-link', label: 'Copy position link', hint: 'A link to the exact position on the board',
-      keywords: ['clipboard', 'fen', 'share', 'url', 'send', 'board'], run: copyPositionLink },
-    {
-      id: 'copy-pgn',
-      label: 'Copy PGN',
-      hint: isPositionStudy ? 'The starting position and its notes'
-        : mainLineNodes.length > 1 ? 'The whole game, variations and all' : 'No moves to copy yet',
-      keywords: ['clipboard', 'game', 'export', 'share'],
-      disabled: mainLineNodes.length <= 1 && !isPositionStudy,
-      run: copyPgn,
-    },
-    {
-      id: 'copy-game-link',
-      label: 'Copy game link',
-      hint: mainLineNodes.length > 1 ? 'A link to this game’s main line' : 'No moves to share yet',
-      keywords: ['clipboard', 'share', 'url', 'send', 'link'],
-      disabled: mainLineNodes.length <= 1,
-      run: copyGameLink,
-    },
-    {
-      id: 'download-position-image',
-      label: 'Download position image',
-      hint: 'A picture of the board as it stands',
-      keywords: ['png', 'picture', 'image', 'screenshot', 'diagram', 'save', 'export', 'board'],
-      run: () => { void handOverPositionImage(false) },
-    },
-    ...(shareSheetAvailable ? [{
-      id: 'share-position-image',
-      label: 'Share position image',
-      hint: 'A picture of the board, to another app',
-      keywords: ['png', 'picture', 'image', 'send', 'diagram', 'board'],
-      run: () => { void handOverPositionImage(true) },
-    }, {
-      id: 'share-review',
-      label: 'Share review',
-      hint: currentReviewReport && !isBatchReviewing ? 'Each side’s accuracy and mistakes, with a link to the game' : 'Review this game first',
-      keywords: ['send', 'accuracy', 'report', 'link'],
-      disabled: !currentReviewReport || isBatchReviewing,
-      run: () => { void shareReview() },
-    }] : []),
-    {
-      id: 'open-lichess',
-      label: 'Open in Lichess',
-      hint: 'This line, on the Lichess analysis board',
-      keywords: ['lichess', 'external', 'explorer', 'study', 'second opinion'],
-      run: openInLichess,
-    },
-    {
-      id: 'open-chess-com',
-      label: 'Open in Chess.com',
-      hint: 'This position, on the Chess.com analysis board',
-      keywords: ['chess.com', 'chesscom', 'external', 'second opinion'],
-      run: openInChessCom,
-    },
-    { id: 'library', label: 'Library', hint: 'Saved games', keywords: ['save', 'open', 'backup'],
-      run: openLibraryDialog },
-    { id: 'save-library', label: 'Save game to Library',
-      hint: mainLineNodes.length <= 1 && !isPositionStudy ? 'Make a move or load a position study before saving'
-        : isPositionStudy ? 'Name and save this position study' : 'Name and save this game with its notes and variations',
-      keywords: ['keep', 'store', 'position', 'study', 'notes', 'variations'],
-      disabled: mainLineNodes.length <= 1 && !isPositionStudy,
-      run: openLibraryDialog },
-    { id: 'mode-play', label: 'Play mode', keywords: ['workspace'], run: () => handleWorkspaceModeChange('play') },
-    { id: 'mode-analysis', label: 'Analysis mode', keywords: ['workspace', 'engine'],
-      run: () => handleWorkspaceModeChange('analysis') },
-    { id: 'tab-analyze', label: 'Analyze', keywords: ['engine', 'evaluation'], run: () => handleAnalysisTabChange('analyze') },
-    { id: 'tab-review', label: 'Review', keywords: ['accuracy', 'mistakes'], run: () => handleAnalysisTabChange('review') },
-    { id: 'tab-lab', label: 'Engine Lab', keywords: ['uci', 'options'], run: () => handleAnalysisTabChange('engine-lab') },
-    {
-      id: 'review-game',
-      label: 'Review game',
-      // From Play the engine is off, not loading, so like the result card's
-      // offer this switches to Analysis and reviews once the engine is up.
-      hint: reviewFromPlay ? 'Opens Analysis and reviews the game' : reviewGameDisabledReason ?? undefined,
-      keywords: ['accuracy', 'blunders', 'report'],
-      // Shown disabled rather than hidden, with the reason as the hint: a
-      // reader looking for it should learn what it needs, not wonder whether
-      // they misremembered the name.
-      disabled: !reviewFromPlay && Boolean(reviewGameDisabledReason),
-      run: reviewFromPlay ? reviewFinishedGame : () => {
-        handleAnalysisTabChange('review')
-        startBatchReview()
-      },
-    },
-    {
-      id: 'review-my-games',
-      label: 'Review your recent games',
-      hint: bulkActivity ?? 'Fetch your games from Lichess or Chess.com and review them in the background',
-      keywords: ['bulk', 'batch', 'all games', 'lichess', 'chess.com', 'archive', 'import', 'username', 'background'],
-      run: openBulkDialog,
-    },
-    {
-      id: 'insights',
-      label: 'Insights from your games',
-      hint: 'Where your reviewed games go wrong: phases, openings, repeated mistakes and the clock',
-      keywords: ['insights', 'statistics', 'stats', 'patterns', 'weaknesses', 'openings', 'phase', 'time trouble', 'clock'],
-      run: openInsightsDialog,
-    },
-    {
-      id: 'play-it-out',
-      label: 'Play it out',
-      hint: 'Find a better move, face a reply and finish the idea',
-      keywords: ['training', 'session', 'practice', 'continuation'],
-      run: () => openPlayOut(),
-    },
-    {
-      id: 'practise-mistakes',
-      label: 'Practise your mistakes',
-      hint: deckDue > 0 ? `${deckDue} due today` : 'Positions from your reviewed games, asked again on a schedule',
-      keywords: ['deck', 'drill', 'flashcards', 'spaced repetition', 'blunders', 'puzzles', 'practice'],
-      run: openDeckDialog,
-    },
-    {
-      id: 'take-back',
-      label: 'Take back',
-      shortcut: 'Z',
-      hint: takebackReason ?? 'Undo back to your last turn',
-      keywords: ['undo', 'takeback', 'revert', 'oops'],
-      disabled: Boolean(takebackReason),
-      run: takebackMove,
-    },
-    {
-      id: 'retry-analysis-engine',
-      label: 'Retry analysis engine',
-      hint: analysisRetryReason ?? 'Keep this position and restart the unavailable analysis engine',
-      keywords: ['recover', 'failed', 'unavailable', 'restart', 'stockfish'],
-      disabled: Boolean(analysisRetryReason),
-      run: handleRetryEngine,
-    },
-    {
-      id: 'retry-opponent',
-      label: 'Retry opponent',
-      hint: opponentRetryReason ?? 'Keep this game and restart the unavailable opponent',
-      keywords: ['engine', 'recover', 'failed', 'unavailable', 'restart'],
-      disabled: Boolean(opponentRetryReason),
-      run: retryAiPlayer,
-    },
-    {
-      id: 'hint',
-      label: 'Hint',
-      shortcut: 'H',
-      hint: hintReason ?? 'Ask the engine what it would play',
-      keywords: ['help', 'suggest', 'stuck', 'best move', 'advice'],
-      disabled: Boolean(hintReason),
-      run: requestHint,
-    },
-    {
-      id: 'threats',
-      label: 'What is threatened?',
-      shortcut: 'T',
-      hint: workspaceMode === 'analysis' ? undefined : 'Analysis mode only',
-      keywords: ['threat', 'danger', 'null move', 'opponent'],
-      disabled: workspaceMode !== 'analysis' || isProbingThreat,
-      run: () => requestThreatRef.current(),
-    },
-    {
-      id: 'toggle-keep-searching',
-      label: continuousAnalysis ? 'Stop searching once the depth is reached' : 'Keep searching until the board moves',
-      hint: analysisExperience === 'pro' ? 'Automatic analysis, in the Pro view' : 'Pro view only',
-      keywords: ['infinite', 'engine', 'depth', 'continuous', 'analysis'],
-      disabled: analysisExperience !== 'pro',
-      run: () => setContinuousAnalysis(value => !value),
-    },
-    {
-      id: 'toggle-sound',
-      label: soundEnabled ? 'Turn move sounds off' : 'Turn move sounds on',
-      keywords: ['audio', 'sound', 'mute', 'quiet'],
-      run: () => setSoundEnabled(value => !value),
-    },
-    {
-      id: 'toggle-auto-flip',
-      label: autoFlipBoard ? 'Stop turning the board for each player' : 'Turn the board for each player',
-      hint: 'Pass and play: face whoever is on move',
-      keywords: ['flip', 'rotate', 'orientation', 'pass and play', 'two players', 'auto'],
-      run: () => setAutoFlipBoard(value => !value),
-    },
-    {
-      id: 'autoplay',
-      label: autoplay ? 'Stop autoplay' : 'Autoplay the moves',
-      shortcut: 'Space',
-      hint: autoplayReason ?? 'Step through the moves on a timer',
-      keywords: ['replay', 'play through', 'watch', 'animate', 'auto'],
-      disabled: Boolean(autoplayReason),
-      run: toggleAutoplay,
-    },
-    { id: 'go-first', label: 'Go to first position', shortcut: 'Home', keywords: ['start', 'beginning'], run: goFirst },
-    { id: 'go-last', label: 'Go to last position', shortcut: 'End', keywords: ['end', 'latest'], run: goLast },
-    {
-      id: 'prev-variation',
-      label: 'Previous variation',
-      shortcut: '↑',
-      hint: atVariationFork ? undefined : 'No other line at this move',
-      keywords: ['line', 'branch', 'alternative', 'sibling'],
-      disabled: !atVariationFork,
-      run: () => goSiblingVariation(-1),
-    },
-    {
-      id: 'next-variation',
-      label: 'Next variation',
-      shortcut: '↓',
-      hint: atVariationFork ? undefined : 'No other line at this move',
-      keywords: ['line', 'branch', 'alternative', 'sibling'],
-      disabled: !atVariationFork,
-      run: () => goSiblingVariation(1),
-    },
-    {
-      id: 'next-mistake',
-      label: 'Next costly move',
-      hint: reviewFaultCount > 0
-        ? `${countLabel(reviewFaultCount, 'costly move')} in the reviewed line`
-        : 'Run Review Game first',
-      // `mistake` stays a keyword: it is what a reader will type, even though
-      // it is not what the set is.
-      keywords: ['mistake', 'blunder', 'inaccuracy', 'error', 'jump', 'skip', 'review'],
-      disabled: !nextReviewFaultRow,
-      run: () => goToReviewFault(1),
-    },
-    {
-      id: 'previous-mistake',
-      label: 'Previous costly move',
-      hint: reviewFaultCount > 0
-        ? `${countLabel(reviewFaultCount, 'costly move')} in the reviewed line`
-        : 'Run Review Game first',
-      keywords: ['mistake', 'blunder', 'inaccuracy', 'error', 'jump', 'back', 'review'],
-      disabled: !previousReviewFaultRow,
-      run: () => goToReviewFault(-1),
-    },
-    {
-      id: 'play-from-here',
-      label: 'Play from this position',
-      hint: playFromHereDisabledReason ?? 'Take the move against the engine',
-      keywords: ['practice', 'train', 'convert', 'try again', 'engine'],
-      disabled: Boolean(playFromHereDisabledReason),
-      run: playFromCurrentPosition,
-    },
-    {
-      id: 'drill-white',
-      label: 'Drill this line as White',
-      hint: drillWhiteReason ?? 'Play the line back from memory',
-      keywords: ['repertoire', 'opening', 'memory', 'practice', 'train', 'prepare'],
-      disabled: Boolean(drillWhiteReason),
-      run: () => startDrill('white'),
-    },
-    {
-      id: 'drill-black',
-      label: 'Drill this line as Black',
-      hint: drillBlackReason ?? 'Play the line back from memory',
-      keywords: ['repertoire', 'opening', 'memory', 'practice', 'train', 'prepare'],
-      disabled: Boolean(drillBlackReason),
-      run: () => startDrill('black'),
-    },
-    {
-      id: 'drill-return',
-      label: 'Return to the drill question',
-      hint: drillReturnReason ?? 'Resume the exact question with your progress and hints intact',
-      keywords: ['repertoire', 'resume', 'continue', 'back', 'paused', 'practice'],
-      disabled: Boolean(drillReturnReason),
-      run: returnToDrill,
-    },
-    {
-      id: 'drill-reveal',
-      label: 'Show the drill move',
-      hint: drillRevealReason ?? 'Reveal the prepared move without counting a wrong attempt',
-      keywords: ['repertoire', 'hint', 'help', 'answer', 'stuck', 'reveal'],
-      disabled: Boolean(drillRevealReason),
-      run: revealDrillMove,
-    },
-    {
-      id: 'practice-reveal',
-      label: 'Show the practice move',
-      hint: practiceRevealReason ?? 'Reveal the reviewed best move without counting a wrong attempt',
-      keywords: ['review', 'hint', 'answer', 'help', 'stuck', 'reveal'],
-      disabled: Boolean(practiceRevealReason),
-      run: revealPracticeMove,
-    },
-    {
-      id: 'drill-stop',
-      label: 'Stop drilling',
-      hint: drill ? 'Leave the line where it is' : 'No drill is running',
-      keywords: ['repertoire', 'exit', 'end', 'memory'],
-      disabled: !drill,
-      run: endDrill,
-    },
-    /*
-     * The two bars' only other handle is a 14px strip between panels, which
-     * most readers will never find, and collapsing them is what they most
-     * want when the board is short of height.
-     *
-     * Named the way the strip names itself, so searching "top bar" finds the
-     * same words the handle carries. Disabled rather than hidden on a phone,
-     * where the bars have no handle at all (`display: none !important`) and
-     * cannot be collapsed -- the same courtesy the Pro-only commands get.
-     *
-     * The reason avoids the word "desktop": it contains "top", so on a phone,
-     * where every row shows its reason, typing "top bar" would match the
-     * bottom bar's row too. It is also the truer word, because the condition
-     * is the window's width.
-     */
-    {
-      id: 'toggle-top-bar',
-      label: topPanelOpen ? 'Collapse top bar' : 'Expand top bar',
-      hint: isMobileLayout ? 'Needs a wider window' : 'The modes and actions above the board',
-      keywords: ['hide', 'show', 'bar', 'collapse', 'expand', 'room', 'space', 'chrome', 'fullscreen'],
-      disabled: isMobileLayout,
-      run: () => setTopPanelOpen(value => !value),
-    },
-    {
-      id: 'toggle-bottom-bar',
-      label: bottomPanelOpen ? 'Collapse bottom bar' : 'Expand bottom bar',
-      hint: isMobileLayout ? 'Needs a wider window' : 'The move navigation and status below the board',
-      keywords: ['hide', 'show', 'bar', 'collapse', 'expand', 'room', 'space', 'chrome', 'fullscreen'],
-      disabled: isMobileLayout,
-      run: () => setBottomPanelOpen(value => !value),
-    },
-    { id: 'settings', label: 'Settings', keywords: ['preferences', 'engine', 'options'],
-      run: () => { rememberModalTrigger(); setSettingsOpen(true) } },
-  ], [analysisExperience, atVariationFork, bulkActivity, deckDue, openBulkDialog, openDeckDialog, openPlayOut, openInsightsDialog, autoFlipBoard, autoplay, autoplayReason, bottomPanelOpen, continuousAnalysis, copyFen, copyGameLink, copyPgn, copyPositionLink, currentReviewReport, handOverPositionImage, isBatchReviewing, shareReview, shareSheetAvailable, drill, reviewFinishedGame, reviewFromPlay, drillBlackReason, drillWhiteReason, endDrill, isMobileLayout, startDrill, topPanelOpen,
-    goToReviewFault, handleAnalysisTabChange, handleWorkspaceModeChange, goFirst, goLast, moveEntryCommandReason, requestMoveEntry,
-      goSiblingVariation, hintReason, isProbingThreat, isPositionStudy, mainLineNodes.length, nextReviewFaultRow, openInChessCom, openInLichess,
-      previousReviewFaultRow, requestHint, openLibraryDialog, toggleAutoplay, drillRevealReason, revealDrillMove, drillReturnReason, returnToDrill, practiceRevealReason, revealPracticeMove,
-      openNewGameDialog, openPgnDialog, playFromCurrentPosition, playFromHereDisabledReason, rememberModalTrigger, opponentRetryReason, retryAiPlayer, analysisRetryReason, handleRetryEngine,
-      reviewFaultCount, reviewGameDisabledReason, soundEnabled, startBatchReview, takebackMove, takebackReason, workspaceMode])
+  const paletteContext: PaletteContext | null = showCommandPalette ? {
+    analysisExperience, analysisRetryReason, atVariationFork, autoFlipBoard, autoplay, autoplayReason, bottomPanelOpen,
+    bulkActivity, continuousAnalysis, copyFen, copyGameLink, copyPgn, copyPositionLink, currentReviewReport, deckDue,
+    drillBlackReason, drillReturnReason, drillRevealReason, drillRunning: drill !== null, drillWhiteReason, endDrill, goFirst,
+    goLast, goSiblingVariation, goToReviewFault, handOverPositionImage, handleAnalysisTabChange, handleRetryEngine,
+    handleWorkspaceModeChange, hintReason, isBatchReviewing, isMobileLayout, isPositionStudy, isProbingThreat,
+    mainLineLength: mainLineNodes.length, moveEntryCommandReason, nextReviewFaultRow, openBulkDialog, openDeckDialog,
+    openInChessCom, openInLichess, openInsightsDialog, openLibraryDialog, openNewGameDialog, openPgnDialog, openPlayOut,
+    opponentRetryReason, playFromCurrentPosition, playFromHereDisabledReason, practiceRevealReason, previousReviewFaultRow,
+    rememberModalTrigger, requestHint, requestMoveEntry, requestThreat: () => requestThreatRef.current(), retryAiPlayer,
+    returnToDrill, revealDrillMove, revealPracticeMove, reviewFaultCount, reviewFinishedGame, reviewFromPlay,
+    reviewGameDisabledReason, setAutoFlipBoard, setBottomPanelOpen, setContinuousAnalysis, setOrientation, setSettingsOpen,
+    setSoundEnabled, setTopPanelOpen, shareReview, shareSheetAvailable, soundEnabled, startBatchReview, startDrill,
+    takebackMove, takebackReason, toggleAutoplay, topPanelOpen, workspaceMode,
+  } : null
 
   /*
    * Every one of these is a press on a list *inside* the panel, and the stacked
@@ -7461,198 +7002,6 @@ function App() {
     analysisStatusRef.current?.focus({ preventScroll: true })
   }, [showDeckDialog, showBulkDialog, showInsightsDialog, workspaceMode])
 
-  const startReviewPractice = useCallback((
-    beforeNode: GameNode,
-    expectedUci: string,
-    expectedSan: string,
-    moveLabel: string,
-    depth: number,
-  ) => {
-    // The new exercise owns the board; a prepared line must not judge its
-    // answers, and replay/drawing must not take its input away.
-    setDrill(null)
-    setAutoplay(false)
-    endTouchDrawing()
-    const chess = gameTreeRef.current.navigateTo(beforeNode.id)
-    setReviewPractice({
-      beforeFen: beforeNode.fen,
-      beforeNodeId: beforeNode.id,
-      expectedUci,
-      expectedSan,
-      moveLabel,
-      attempts: 0,
-      hintRequested: false,
-      depth,
-      status: 'ready',
-    })
-    // Booted now, while the reader thinks, so the first move judged does not wait for it.
-    practiceJudge().warm()
-    navigateAndPonder(chess)
-    requestBoardReveal()
-    boardStageRef.current?.focus({ preventScroll: true })
-  }, [endTouchDrawing, navigateAndPonder, practiceJudge, requestBoardReveal])
-
-  /**
-   * Leave the exercise.
-   *
-   * A solved one leaves the board inside the variation the answer became,
-   * and the review follows the line you are standing in -- so the panel read
-   * "No major swings found in this reviewed line" with no Practice button on
-   * it, while the game's critical moments, and the next one to practise, sat
-   * one node back on the main line. Done goes back to the position the
-   * exercise began from, which is on the game. The solved line stays in the
-   * tree for anyone who wants to walk it.
-   */
-  const exitReviewPractice = useCallback(() => {
-    const active = reviewPractice
-    setReviewPractice(null)
-    setPracticeRun(null)
-    if (active?.status !== 'correct') return
-    const tree = gameTreeRef.current
-    if (!tree.getNode(active.beforeNodeId)) return
-    navigateAndPonder(tree.navigateTo(active.beforeNodeId))
-  }, [navigateAndPonder, reviewPractice])
-
-  /** Ask a reviewed move as a practice question, alone or as one step of a run. */
-  const practiceReviewRow = useCallback((row: ReviewRow, run: { plies: number[]; at: number } | null) => {
-    const beforeNode = reviewLineNodesRef.current[row.ply - 1]
-    if (!beforeNode || !row.bestMove) return
-    const prefix = row.sideToMove === 'w' ? `${row.moveNumber}.` : `${row.moveNumber}...`
-    setPracticeRun(run)
-    startReviewPractice(beforeNode, row.bestMove, row.bestMoveSan ?? row.bestMove, `${prefix} ${row.san}`,
-      currentReviewReport?.settings.depth ?? searchDepth)
-  }, [currentReviewReport?.settings.depth, searchDepth, startReviewPractice])
-
-  const startPracticeRun = useCallback(() => {
-    const [first] = reviewKeyMoments.practicable
-    if (!first) return
-    practiceReviewRow(first, { plies: reviewKeyMoments.practicable.map(row => row.ply), at: 0 })
-  }, [practiceReviewRow, reviewKeyMoments.practicable])
-
-  /** The run's step the board is on, if the practice question showing is one. */
-  const practiceRunStep = practiceRun && reviewPractice
-    && reviewLineNodes[(practiceRun.plies[practiceRun.at] ?? 0) - 1]?.id === reviewPractice.beforeNodeId
-    ? practiceRun : null
-
-  const advancePracticeRun = useCallback(() => {
-    if (!practiceRun) return
-    const at = practiceRun.at + 1
-    const row = reviewRows.find(candidate => candidate.ply === practiceRun.plies[at])
-    if (!row) {
-      setPracticeRun(null)
-      return
-    }
-    practiceReviewRow(row, { plies: practiceRun.plies, at })
-  }, [practiceReviewRow, practiceRun, reviewRows])
-
-  /**
-   * To the position a key moment was played from. A step ends any practice
-   * question, as stepping through costly moves always has; a row of the list
-   * leaves it be, as Critical Moments did.
-   */
-  const goToKeyMoment = useCallback((row: ReviewRow, step: boolean) => {
-    const beforeNode = reviewLineNodesRef.current[row.ply - 1]
-    if (!beforeNode) return
-    if (step) {
-      setReviewPractice(null)
-      setPracticeRun(null)
-    }
-    navigateAndPonder(gameTreeRef.current.navigateTo(beforeNode.id))
-    // The position is above the panel it was pressed in, on a phone.
-    if (!pinnedReviewBoardShownRef.current) requestBoardReveal()
-  }, [navigateAndPonder, requestBoardReveal])
-
-  const tryReviewBestMove = useCallback((beforeNode: GameNode, bestMove?: string) => {
-    setReviewPractice(null)
-    const chess = gameTreeRef.current.navigateTo(beforeNode.id)
-    if (!bestMove || bestMove.length < 4) {
-      navigateAndPonder(chess)
-      return
-    }
-
-    let move: Move | null
-    try {
-      move = chess.move({
-        from: bestMove.slice(0, 2) as Square,
-        to: bestMove.slice(2, 4) as Square,
-        promotion: bestMove[4] as PromotionPiece | undefined,
-      })
-    } catch {
-      navigateAndPonder(chess)
-      return
-    }
-
-    if (!move) {
-      navigateAndPonder(chess)
-      return
-    }
-
-    clearImportSweep()
-    gameTreeRef.current.addMove(move, chess.fen())
-    navigateAndPonder(chess)
-  }, [clearImportSweep, navigateAndPonder])
-
-  /**
-   * Point at or focus a move of a why-line: show where it lands. The line
-   * starts from the position before the fault or the one after it, wherever
-   * the board is, so the moves counted for the material readout are that
-   * position's path rather than the board's.
-   */
-  const showWhyLinePreview = useCallback((row: ReviewRow, why: WhyLine, step: PvMove) => {
-    const startIndex = why.from === 'before' ? row.ply - 1 : row.ply
-    const start = reviewLineNodesRef.current[startIndex]
-    if (start?.fen !== why.fen) return
-    setLinePreview({
-      fen: step.fenAfter, uci: step.uci, label: step.numbered,
-      moves: [
-        ...reviewLineNodesRef.current.slice(1, startIndex + 1).flatMap(node => node.move ? [node.move] : []),
-        ...why.steps.slice(0, step.index + 1),
-      ],
-    })
-  }, [])
-
-  /**
-   * Click a move of a why-line: walk the line onto the board from where it
-   * starts, up to that move, as clicking a move of any engine line does. It
-   * lands as a variation, or as the game itself where the game went that way,
-   * and ends a practice question the way stepping to a key moment does.
-   */
-  const playWhyLine = useCallback((row: ReviewRow, why: WhyLine, step: PvMove) => {
-    const start = reviewLineNodesRef.current[why.from === 'before' ? row.ply - 1 : row.ply]
-    if (start?.fen !== why.fen) return
-    setReviewPractice(null)
-    setPracticeRun(null)
-    setLinePreview(null)
-    clearImportSweep()
-    const chess = gameTreeRef.current.navigateTo(start.id)
-    let landed: Move | null = null
-    for (const move of why.steps.slice(0, step.index + 1)) {
-      let played: Move | null
-      try {
-        played = chess.move({ from: move.uci.slice(0, 2), to: move.uci.slice(2, 4), promotion: move.uci[4] })
-      } catch {
-        break
-      }
-      if (!played) break
-      gameTreeRef.current.addMove(played, chess.fen())
-      landed = played
-    }
-    if (landed) playMoveSound(landed)
-    navigateAndPonder(chess)
-    if (!pinnedReviewBoardShownRef.current) requestBoardReveal()
-  }, [clearImportSweep, navigateAndPonder, playMoveSound, requestBoardReveal])
-
-  /** A key moment's own action: Coach practises the position, Pro plays the engine's move. */
-  const keyMomentAction = useCallback((row: ReviewRow) => {
-    const beforeNode = reviewLineNodesRef.current[row.ply - 1]
-    if (!beforeNode) return
-    if (analysisExperience === 'beginner') {
-      practiceReviewRow(row, null)
-      return
-    }
-    tryReviewBestMove(beforeNode, row.bestMove)
-  }, [analysisExperience, practiceReviewRow, tryReviewBestMove])
-
   // ── Step: advance one AI move ─────────────────────────
   const handleStep = useCallback(() => {
     if (readBoardEnding() || aiMoveScheduledRef.current || aiPlayerStatusRef.current === 'error') return
@@ -7682,118 +7031,11 @@ function App() {
   // ── Flip ──────────────────────────────────────────────
   const flipBoard = () => setOrientation(v => v === 'white' ? 'black' : 'white')
 
-  // ── Resize ────────────────────────────────────────────
-  const DEFAULT_LEFT = DEFAULT_LEFT_PANEL_WIDTH
-  const DEFAULT_RIGHT = 320
-  const keyboardResizeStep = 40
-
-  const activateOnKeyboard = (event: ReactKeyboardEvent<HTMLElement>, action: () => void) => {
-    if (event.defaultPrevented || !isPlainShortcut(event.nativeEvent) || isCompositionKey(event.nativeEvent)
-      || (event.key !== 'Enter' && event.key !== ' ')) return
-    event.preventDefault()
-    if (!event.repeat) action()
-  }
-
-  const applyPanelResize = (side: keyof PanelWidths, width: number) => {
-    const next = resizeSidePanel(fittedPanels, side, width)
-    if (!leftPanelUnavailable) setLeftWidth(next.left)
-    setRightWidth(next.right)
-  }
-
+  const { handleLeftResizeKeyDown, handleRightResizeKeyDown, startLeftResize, startRightResize } = useSidePanelResize({
+    fittedPanels, leftPanelUnavailable, setLeftWidth, setRightWidth, preferredLeftWidthRef, preferredRightWidthRef,
+  })
   const toggleTopPanel = () => setTopPanelOpen(value => !value)
   const toggleBottomPanel = () => setBottomPanelOpen(value => !value)
-  const toggleLeftPanel = () => setLeftWidth(value => (value === 0 ? preferredLeftWidthRef.current : 0))
-  const toggleRightPanel = () => setRightWidth(value => (value === 0 ? preferredRightWidthRef.current : 0))
-
-  const handleLeftResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || !isPlainShortcut(event.nativeEvent) || isCompositionKey(event.nativeEvent)) return
-    if (event.key === 'Enter' || event.key === ' ') {
-      activateOnKeyboard(event, toggleLeftPanel)
-      return
-    }
-    if (event.key === 'Home') {
-      event.preventDefault()
-      setLeftWidth(0)
-      return
-    }
-    if (event.key === 'End') {
-      event.preventDefault()
-      applyPanelResize('left', DEFAULT_LEFT)
-      return
-    }
-    if (event.key === 'ArrowLeft') {
-      event.preventDefault()
-      applyPanelResize('left', layoutLeftWidth - keyboardResizeStep)
-      return
-    }
-    if (event.key === 'ArrowRight') {
-      event.preventDefault()
-      applyPanelResize('left', layoutLeftWidth + keyboardResizeStep)
-    }
-  }
-
-  const handleRightResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || !isPlainShortcut(event.nativeEvent) || isCompositionKey(event.nativeEvent)) return
-    if (event.key === 'Enter' || event.key === ' ') {
-      activateOnKeyboard(event, toggleRightPanel)
-      return
-    }
-    if (event.key === 'Home') {
-      event.preventDefault()
-      setRightWidth(0)
-      return
-    }
-    if (event.key === 'End') {
-      event.preventDefault()
-      applyPanelResize('right', DEFAULT_RIGHT)
-      return
-    }
-    if (event.key === 'ArrowLeft') {
-      event.preventDefault()
-      applyPanelResize('right', layoutRightWidth + keyboardResizeStep)
-      return
-    }
-    if (event.key === 'ArrowRight') {
-      event.preventDefault()
-      applyPanelResize('right', layoutRightWidth - keyboardResizeStep)
-    }
-  }
-
-  const startLeftResize = (e: React.MouseEvent) => {
-    e.preventDefault()
-    document.body.classList.add('resizing')
-    const startX = e.clientX
-    const startW = layoutLeftWidth
-    const onMove = (mv: MouseEvent) => {
-      const w = startW + mv.clientX - startX
-      applyPanelResize('left', w)
-    }
-    const onUp = () => {
-      document.body.classList.remove('resizing')
-      document.removeEventListener('mousemove', onMove)
-      document.removeEventListener('mouseup', onUp)
-    }
-    document.addEventListener('mousemove', onMove)
-    document.addEventListener('mouseup', onUp)
-  }
-
-  const startRightResize = (e: React.MouseEvent) => {
-    e.preventDefault()
-    document.body.classList.add('resizing')
-    const startX = e.clientX
-    const startW = layoutRightWidth
-    const onMove = (mv: MouseEvent) => {
-      const w = startW - (mv.clientX - startX)
-      applyPanelResize('right', w)
-    }
-    const onUp = () => {
-      document.body.classList.remove('resizing')
-      document.removeEventListener('mousemove', onMove)
-      document.removeEventListener('mouseup', onUp)
-    }
-    document.addEventListener('mousemove', onMove)
-    document.addEventListener('mouseup', onUp)
-  }
 
   // The strip says what the position is: once the game is over there is no
   // side to move, so it gives the result instead.
@@ -7882,160 +7124,6 @@ function App() {
    * this is the other half, where the reader plays it.
    */
   /**
-   * The Coach/Pro switch, on both tabs it governs.
-   *
-   * It only ever rendered on Analyze, and it decides what Review shows too --
-   * the engine columns in the move list, the ACPL tile, the Book vs Engine
-   * card. So a reader on Review could see the pro detail appear and disappear
-   * with no control in front of them to explain it.
-   */
-  const experienceToggle = (
-    <div className="analysis-experience-toggle" role="group" aria-label="Analysis experience">
-      {([
-        { id: 'beginner', label: 'Coach' },
-        { id: 'pro', label: 'Pro' },
-      ] as const).map(option => (
-        <button
-          key={option.id}
-          type="button"
-          className={`mode-pill ${analysisExperience === option.id ? 'active' : ''}`}
-          aria-pressed={analysisExperience === option.id}
-          onClick={() => setAnalysisExperience(option.id)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  )
-
-
-  /**
-   * The switch behind `continuousAnalysis`, drawn under the Coach/Pro toggle
-   * on both analysis tabs and only in Pro, for the reason given there.
-   */
-  const keepSearchingSwitch = analysisExperience === 'pro' && (
-    <label
-      className="switch-control keep-searching-switch"
-      title="Search the position until the board moves, instead of stopping at the depth slider. Stop still stops it, and a hidden tab pauses it."
-    >
-      <input
-        type="checkbox"
-        checked={continuousAnalysis}
-        onChange={event => setContinuousAnalysis(event.target.checked)}
-        data-testid="keep-searching"
-      />
-      <span>Keep searching until the board moves</span>
-    </label>
-  )
-
-  const drillFeedback = drill && (() => {
-    const { done, total } = drillProgress(drill.line, drill.ply)
-    const finished = done >= total
-    const awayFromLine = !finished && drill.expectedFen !== fen
-    const expected = expectedDrillMove(drill.line, drill.ply)
-    const answerSan = drill.revealed && expected ? uciToSan(drill.expectedFen, expected) ?? expected : null
-    const canReturn = canReturnToDrill
-    const progress = finished
-      ? `Line complete — ${total} ${total === 1 ? 'move' : 'moves'} practised.`
-      : awayFromLine
-        ? `Paused at move ${done + 1} of ${total} — the board has moved off the line.`
-        : `Playing ${drill.line.side === 'white' ? 'White' : 'Black'} · move ${done + 1} of ${total}`
-    const detail = awayFromLine
-      ? canReturn
-        ? 'Return to the question you left, or restart from the beginning.'
-        : 'That question is no longer in this study. Restart to practise the line again.'
-      : !finished && answerSan
-        ? drill.misses > 0 ? `Not the line. It plays ${answerSan}.` : `The line plays ${answerSan}.`
-        : !finished && drill.misses > 0 ? 'Not the line. Try again.' : null
-    // Every rejected answer needs a fresh live update, including attempts
-    // after the hint has already been revealed and its wording stays the same.
-    const attempt = !finished && !awayFromLine && drill.misses > 0 ? `Attempt ${drill.misses}.` : null
-    const spoken = `Drill. ${[progress, ...(detail ? [detail] : []), ...(attempt ? [attempt] : [])]
-      .map(text => text.endsWith('.') ? text : `${text}.`).join(' ')}`
-    return { done, total, finished, awayFromLine, answerSan, canReturn, progress, detail, spoken }
-  })()
-
-  const drillCard = drill && drillFeedback && (() => {
-    const { finished, awayFromLine, canReturn, progress, detail } = drillFeedback
-    return (
-      <section className="panel-card drill-card" aria-label="Line drill">
-        <h3><span className="section-icon"><IconSwords /></span> Drill</h3>
-        {/* The board strip owns automatic announcements. Keep this detail
-            readable without repeating the same live result from two places. */}
-        <div className="drill-feedback" role="status" aria-live="off" aria-atomic="true">
-          <p className="drill-progress">{progress}</p>
-          {detail && <p className="drill-miss panel-copy small">{detail}</p>}
-        </div>
-        <div className="inline-actions">
-          {!finished && !awayFromLine && !drill.revealed && (
-            <button type="button" className="btn-cancel" onClick={revealDrillMove}>
-              Show move
-            </button>
-          )}
-          {awayFromLine && <button type="button" className="btn-cancel" onClick={returnToDrill}
-            onFocus={event => {
-              const button = event.currentTarget
-              requestAnimationFrame(() => {
-                // Nested native focus scrolling can leave part of this action
-                // above the viewport. Correct only the control still focused.
-                if (document.activeElement !== button) return
-                const bounds = button.getBoundingClientRect()
-                if (bounds.top < 0 || bounds.bottom > window.innerHeight) {
-                  button.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
-                }
-              })
-            }}
-            disabled={!canReturn} title={canReturn ? 'Continue without resetting your progress.' : 'Restart to practise this line again.'}>
-            Return to drill
-          </button>}
-          <button type="button" className="btn-cancel" onClick={() => startDrill(drill.line.side, drill)}>
-            Restart
-          </button>
-          <button type="button" className="btn-cancel" onClick={endDrill}>
-            {finished ? 'Done' : 'Stop drilling'}
-          </button>
-        </div>
-      </section>
-    )
-  })()
-
-  /**
-   * What the strip says while a drill is running, from the same three numbers
-   * the card reads. Short, because the strip is a row of pills and this one
-   * has to fit beside the turn: the card below carries the whole sentence and
-   * the buttons.
-   */
-  const drillStripStatus = (() => {
-    if (!drill || !drillFeedback) return null
-    const { done, total, finished, awayFromLine, answerSan, spoken } = drillFeedback
-    if (finished) return { tone: 'correct', label: 'Drill · done', spoken }
-    if (awayFromLine) return { tone: 'away', label: `Drill · paused ${done + 1}/${total}`, spoken }
-    if (answerSan) return { tone: drill.misses > 0 ? 'retry' : 'ready', label: `Answer ${answerSan} · ${done + 1}/${total}`, spoken }
-    if (drill.misses > 0) return { tone: 'retry', label: `Not the line · ${done + 1}/${total}`, spoken }
-    return { tone: 'ready', label: `Drill · ${done + 1}/${total}`, spoken }
-  })()
-
-  const playFromHereRow = (
-    <div className="inline-actions play-from-here-row">
-      <button
-        type="button"
-        className="play-from-here-btn"
-        onClick={playFromCurrentPosition}
-        disabled={Boolean(playFromHereDisabledReason)}
-        title={playFromHereDisabledReason ?? 'Take the move against the engine from this position'}
-        aria-label={playFromHereDisabledReason
-          ? `Play from here unavailable. ${playFromHereDisabledReason}`
-          : 'Play from here against the engine'}
-      >
-        <IconSwords /> Play from here
-      </button>
-    </div>
-  )
-
-  {/* Its own row: three buttons across would squeeze "Play from here" to
-      its minimum, and the two are different offers -- take this position
-      against the engine, or play this whole line back from memory. */}
-  /**
    * The two rows that leave the analysis rather than read it.
    *
    * On a desktop they sit under the tab's own button, where there is room for
@@ -8045,50 +7133,18 @@ function App() {
    * Chosen here rather than with `order` in the stylesheet, which would leave
    * the focus order out of step with what is on screen.
    */
-  const reviewGameButtonRow = (
-    <div className={`inline-actions ${reviewFinished ? 'review-rerun-row' : ''}`}>
-      <button
-        type="button"
-        className={`batch-review-btn ${isBatchReviewing ? 'btn-primary' : ''} ${reviewFinished ? 'quiet' : ''}`}
-        onClick={isBatchReviewing ? stopBatchReview : () => startBatchReview()}
-        disabled={Boolean(reviewGameDisabledReason)}
-        title={reviewGameDisabledReason ?? (reviewFinished
-          ? 'Search again anything missing, at the current depth and engine; readings this review already has are kept.'
-          : undefined)}
-        aria-label={reviewGameButtonLabel}
-        onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault() }}
-      >
-        {isBatchReviewing ? <IconStop /> : <IconSearch />} {reviewGameButtonText}
-      </button>
-    </div>
+  const experienceToggle = <ExperienceToggle value={analysisExperience} onChange={setAnalysisExperience} />
+  const keepSearchingSwitch = analysisExperience === 'pro'
+    && <KeepSearchingSwitch checked={continuousAnalysis} onChange={setContinuousAnalysis} />
+  const drillCard = drill && (
+    <DrillCard drill={drill} fen={fen} canReturn={canReturnToDrill} onReveal={revealDrillMove} onReturn={returnToDrill}
+      onRestart={() => startDrill(drill.line.side, drill)} onEnd={endDrill} />
   )
-
-  const drillRow = (
-    <div className="inline-actions drill-row">
-      <span className="drill-row-label">Drill this line</span>
-      {/* Per side, because a repertoire is: the same line is one thing to know
-          as White and a different thing to know as Black. */}
-      <button
-        type="button"
-        className="drill-btn"
-        onClick={() => startDrill('white')}
-        disabled={Boolean(drillWhiteReason)}
-        title={drillWhiteReason ?? 'Play this line from memory as White'}
-        aria-label={drillWhiteReason ? `Drill as White unavailable. ${drillWhiteReason}` : 'Drill this line as White'}
-      >
-        White
-      </button>
-      <button
-        type="button"
-        className="drill-btn"
-        onClick={() => startDrill('black')}
-        disabled={Boolean(drillBlackReason)}
-        title={drillBlackReason ?? 'Play this line from memory as Black'}
-        aria-label={drillBlackReason ? `Drill as Black unavailable. ${drillBlackReason}` : 'Drill this line as Black'}
-      >
-        Black
-      </button>
-    </div>
+  const playFromHereRow = <PlayFromHereRow reason={playFromHereDisabledReason} onPlay={playFromCurrentPosition} />
+  const drillRow = <DrillRow whiteReason={drillWhiteReason} blackReason={drillBlackReason} onStart={startDrill} />
+  const reviewGameButtonRow = (
+    <ReviewGameButtonRow busy={isBatchReviewing} finished={reviewFinished} reason={reviewGameDisabledReason}
+      label={reviewGameButtonLabel} text={reviewGameButtonText} onStop={stopBatchReview} onStart={() => startBatchReview()} />
   )
 
   const gameModeLabel = gameMode === 'human-vs-human'
@@ -8821,84 +7877,13 @@ function App() {
                 )}
               </span>
               <span className="board-meta-move">{moveNumberLabel}</span>
-              {reviewPractice && (
-                <div
-                  className={`board-meta-practice ${reviewPractice.status}`}
-                  data-review-practice
-                >
-                  {practiceRunStep && (
-                    <span className="practice-run-count" aria-label={`Moment ${practiceRunStep.at + 1} of ${practiceRunStep.plies.length}`}>
-                      {practiceRunStep.at + 1}/{practiceRunStep.plies.length}
-                    </span>
-                  )}
-                  <span
-                    role="status"
-                    aria-live="polite"
-                    aria-label={reviewPractice.status === 'correct'
-                      ? reviewPractice.solvedSan
-                        ? `Correct. ${reviewPractice.solvedSan} is as good as the engine's move, ${reviewPractice.expectedSan}.`
-                        : `Correct. The best move was ${reviewPractice.expectedSan}.`
-                      : reviewPracticeChecking
-                        ? `Checking ${reviewPracticeChecking.move.san} against the engine's move.`
-                        : !reviewPracticeAwaitingAnswer
-                          ? reviewPractice.status === 'retry'
-                            ? `Try again. The best move is ${reviewPractice.expectedSan}. Attempt ${reviewPractice.attempts}.`
-                            : `The best move is ${reviewPractice.expectedSan}. Play it on the board.`
-                          : reviewPractice.status === 'retry'
-                            ? reviewPractice.lastCheck?.kind === 'unknown'
-                              ? `${reviewPractice.lastCheck.san} could not be checked, so it does not count. The position was reset; try again.`
-                              : `Not quite. The position was reset; try another move. Attempt ${reviewPractice.attempts}.`
-                            : `Practice the position before ${reviewPractice.moveLabel}. Find a better move.`}
-                  >
-                    {reviewPractice.status === 'correct'
-                      ? reviewPractice.solvedSan
-                        ? `Correct · ${reviewPractice.solvedSan} · engine ${reviewPractice.expectedSan}`
-                        : `Correct · ${reviewPractice.expectedSan}`
-                      : reviewPracticeChecking
-                        ? `Checking ${reviewPracticeChecking.move.san}…`
-                        : !reviewPracticeAwaitingAnswer
-                          ? `Answer · ${reviewPractice.expectedSan}`
-                          : reviewPractice.status === 'retry'
-                            ? reviewPractice.lastCheck?.kind === 'unknown'
-                              ? 'Couldn’t check · try again'
-                              : 'Not quite · try again'
-                            : `Practice · improve on ${reviewPractice.moveLabel}`}
-                  </span>
-                  {reviewPracticeAwaitingAnswer && !reviewPracticeChecking && (
-                    <button type="button" onClick={revealPracticeMove}>
-                      Show move
-                    </button>
-                  )}
-                  {/* A run of the review's moments: on to the next once this
-                      one is answered, solved or shown. */}
-                  {practiceRunStep && !reviewPracticeAwaitingAnswer && !reviewPracticeChecking
-                    && practiceRunStep.at < practiceRunStep.plies.length - 1 && (
-                    <button type="button" className="practice-run-next" onClick={advancePracticeRun}
-                      aria-label={`Next moment, ${practiceRunStep.at + 2} of ${practiceRunStep.plies.length}`}>
-                      Next moment · {practiceRunStep.at + 2}/{practiceRunStep.plies.length}
-                    </button>
-                  )}
-                  <button type="button" onClick={exitReviewPractice}>
-                    {reviewPractice.status === 'correct' ? 'Done' : 'Exit'}
-                  </button>
-                </div>
-              )}
-              {/* A drill says everything it has to say in a card down the
-                  panel, which on a phone is below the fold, so its verdict
-                  goes here, where the moves are made -- the same slot the
-                  review's practice uses, for the same reason. The card keeps
-                  the controls and the detail. */}
-              {drill && drillStripStatus && (
-                <span
-                  className={`board-meta-drill ${drillStripStatus.tone}`}
-                  role="status"
-                  aria-live="polite"
-                  aria-atomic="true"
-                  aria-label={drillStripStatus.spoken}
-                >
-                  {drillStripStatus.label}
-                </span>
-              )}
+              <Suspense fallback={null}>
+                {reviewPractice && (
+                  <PracticeStrip practice={reviewPractice} awaitingAnswer={reviewPracticeAwaitingAnswer} run={practiceRunStep}
+                    onReveal={revealPracticeMove} onNext={advancePracticeRun} onExit={exitReviewPractice} />
+                )}
+                {drill && <DrillStrip drill={drill} fen={fen} canReturn={canReturnToDrill} />}
+              </Suspense>
               {/* The board is showing a position the game has not reached, and
                   it has to say so: without this the only difference between a
                   preview and the game is that the reader remembers hovering. */}
@@ -9248,14 +8233,10 @@ function App() {
               theme={boardTheme}
             />
           )}
+
+          {paletteContext && <CommandPalette context={paletteContext} onClose={closeCommandPalette} />}
         </Suspense>
         </LazyDialogBoundary>
-
-        <CommandPaletteDialog
-          open={showCommandPalette}
-          commands={paletteCommands}
-          onClose={closeCommandPalette}
-        />
 
         {/* ── Right panel ── */}
         {/* An <aside> is a landmark whether or not it is named, so it is

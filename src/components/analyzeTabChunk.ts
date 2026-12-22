@@ -1,4 +1,5 @@
 import type { PersistedAppSettings } from '../engine/appSettings'
+import { analysisRowsChunk } from './analysisRowsChunk'
 import { lazyChunk } from './lazyChunk'
 
 /**
@@ -6,7 +7,8 @@ import { lazyChunk } from './lazyChunk'
  * Play. Its own module so that `main.tsx`, which waits for it when the first
  * screen is the Analyze tab, and `App.tsx`, which shows it, share one fetch.
  */
-export const analyzeTabChunk = lazyChunk(() => import('./AnalyzeTab'))
+export const analyzeTabChunk = lazyChunk(() =>
+  Promise.all([import('./AnalyzeTab'), analysisRowsChunk.load()]).then(([tab]) => tab))
 
 /**
  * Whether the first screen shows the Analyze tab: the reader left the app in

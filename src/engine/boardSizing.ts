@@ -136,6 +136,24 @@ export function boardHeightBudget(viewport: BoardViewport, stageHeight: number, 
     - extraStackHeight
 }
 
+/** How tall the board may be on an upright phone, room or no room. */
+function portraitBoardLimit(viewport: Pick<BoardViewport, 'height'>): number {
+  return Math.max(300, Math.round(viewport.height * 0.46))
+}
+
+/**
+ * Whether the stage and its container, on an upright phone, leave the board
+ * its full size however tall exactly they are. Measuring them can then change
+ * nothing: the stage's own height is never read there, and the container only
+ * caps a board it is too short for. `ABOVE_BOARD_ALLOWANCE_REM` is more than
+ * any row above the board or reserved below it takes.
+ */
+export function portraitBoardHasRoom(viewport: BoardViewport, containerHeight: number): boolean {
+  return isMobileViewport(viewport) && !isLandscapePhoneViewport(viewport)
+    && boardHeightBudget(viewport, containerHeight, ABOVE_BOARD_ALLOWANCE_REM * viewport.rem) >= portraitBoardLimit(viewport)
+}
+const ABOVE_BOARD_ALLOWANCE_REM = 9
+
 /**
  * The width to draw the board at. `rendered` is that width with the desktop
  * floor of {@link MIN_DESKTOP_BOARD_PX} applied; it is 0 only in a viewport
@@ -166,7 +184,7 @@ export function boardSizing({
       ? Math.max(MIN_TOUCH_BOARD_PX, Math.min(heightBudget, viewport.width / 2 - chromeWidth))
       : Math.max(
         MIN_TOUCH_BOARD_PX,
-        Math.min(Math.max(300, Math.round(viewport.height * 0.46)), portraitRoom),
+        Math.min(portraitBoardLimit(viewport), portraitRoom),
       ),
   )
 
