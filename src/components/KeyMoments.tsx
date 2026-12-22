@@ -10,6 +10,7 @@ import {
     type KeyMoments as KeyMomentsData,
 } from '../engine/keyMoments'
 import { COACH_NOTE_LABELS, type CoachNote } from '../engine/coachNotes'
+import { formatAccuracyValue } from '../engine/panelReadings'
 import { REVIEW_LABELS } from '../engine/reviewLabels'
 import { alreadyLosing, moveImpactLabel } from '../engine/reviewImpact'
 import { explainFault, needsWhyLine, type WhyLine, type WhyReading } from '../engine/whyLines'
@@ -30,6 +31,10 @@ import { IconAlert, IconChevronLeft, IconChevronRight, IconPlay, IconShare } fro
 
 type Props = {
     moments: KeyMomentsData
+    /** Of the whole reviewed line, whatever the report below is filtered to. */
+    accuracy: { white: number | null; black: number | null }
+    /** Whose moves are the reader's, when that is known. */
+    readerSide?: 'w' | 'b' | null
     /** Where the board stands, counted from the reviewed line's root. */
     boardNodeIndex: number
     /** Whether a row's position is still in the reviewed line. */
@@ -77,7 +82,7 @@ const movePrefix = (row: ReviewRow) => (row.sideToMove === 'w' ? `${row.moveNumb
 const moveName = (row: ReviewRow) => `${movePrefix(row)} ${row.san}`
 
 export function KeyMoments({
-    moments, boardNodeIndex, reachable, experience, notes, hideAnswers, emptyCopy, onGoTo, onStep, onRowAction, onPractice, onPlayOut,
+    moments, accuracy, readerSide, boardNodeIndex, reachable, experience, notes, hideAnswers, emptyCopy, onGoTo, onStep, onRowAction, onPractice, onPlayOut,
     positions, readings, onWhyPreview, onWhyPreviewEnd, onWhyPlay, onShare, ref,
 }: Props) {
     const headingId = useId()
@@ -161,7 +166,16 @@ export function KeyMoments({
 
     return (
         <section ref={ref} className="critical-moments-card key-moments-card" aria-labelledby={headingId} data-testid="key-moments">
-            <h3 id={headingId}><span className="section-icon"><IconAlert /></span> Key moments</h3>
+            <div className="key-moments-heading">
+                <h3 id={headingId}><span className="section-icon"><IconAlert /></span> Key moments</h3>
+                {(accuracy.white !== null || accuracy.black !== null) && (
+                    <p className="key-moments-accuracy" data-testid="headline-accuracy">
+                        Accuracy
+                        <span>White{readerSide === 'w' && ' (you)'} <strong>{formatAccuracyValue(accuracy.white)}</strong></span>
+                        <span>Black{readerSide === 'b' && ' (you)'} <strong>{formatAccuracyValue(accuracy.black)}</strong></span>
+                    </p>
+                )}
+            </div>
             {summary
                 ? <p className="key-moments-summary" data-testid="key-moments-summary">{summary}</p>
                 : <p className="panel-copy small">{emptyCopy}</p>}

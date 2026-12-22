@@ -1,0 +1,180 @@
+/* ── Your openings ────────────────────────────────────
+   A board to walk your moves on, what you play in the position beside it,
+   and the places you leave it most underneath. */
+.repertoire-dialog {
+    --deck-move-highlight: color-mix(in srgb, var(--accent) 38%, transparent);
+    max-width: 720px;
+}
+
+.repertoire-dialog .dialog-body {
+    padding: 0.9rem 1.4rem;
+}
+
+.repertoire-sides {
+    margin-bottom: 0.8rem;
+}
+
+.repertoire-sides .archive-source-btn,
+.repertoire-dialog .btn-cancel,
+.repertoire-dialog .btn-start,
+.repertoire-dialog .deck-remove,
+.repertoire-pgn summary {
+    min-height: 44px;
+}
+
+.repertoire-walk {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.9rem 1.2rem;
+    align-items: start;
+}
+
+.repertoire-board,
+.repertoire-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    min-width: 0;
+}
+
+.repertoire-departures,
+.repertoire-clear {
+    grid-column: 1 / -1;
+}
+
+.repertoire-departures h3 {
+    margin: 0 0 0.45rem;
+    font-size: 0.95rem;
+    color: var(--text-heading);
+}
+
+.repertoire-path,
+.repertoire-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.repertoire-path p {
+    flex: 1 1 8rem;
+    margin: 0;
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+.repertoire-row {
+    justify-content: flex-end;
+}
+
+.repertoire-clear p,
+.repertoire-note {
+    margin: 0;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--text-primary);
+}
+
+.repertoire-clear p {
+    flex: 1 1 14rem;
+}
+
+.repertoire-moves {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.repertoire-moves li {
+    display: flex;
+    gap: 0.35rem;
+}
+
+.repertoire-move {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.15rem 0.6rem;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.repertoire-move:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-card-hover);
+}
+
+.repertoire-yours .repertoire-move {
+    border-color: var(--accent);
+    background: var(--accent-subtle);
+}
+
+.repertoire-san {
+    font-size: 0.85rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}
+
+.repertoire-detail {
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.repertoire-pgn {
+    margin-top: 0.9rem;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.repertoire-pgn summary {
+    display: flex;
+    align-items: center;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.repertoire-pgn .input-textarea {
+    display: block;
+    width: 100%;
+    min-height: 6rem;
+    margin: 0.35rem 0 0.5rem;
+}
+
+.repertoire-pgn input[type="file"] {
+    max-width: 100%;
+    margin-bottom: 0.6rem;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+@media (max-width: 640px) {
+    .repertoire-dialog .dialog-body {
+        padding-inline: 1rem;
+    }
+
+    .repertoire-walk {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* Small enough that your move shows under it without scrolling. */
+    .repertoire-dialog .deck-board {
+        width: min(100%, 18rem);
+    }
+}

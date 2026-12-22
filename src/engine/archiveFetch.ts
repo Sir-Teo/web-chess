@@ -52,6 +52,8 @@ export type FetchArchiveOptions = {
   signal?: AbortSignal
   /** Overridden by the tests, which have no network. */
   requesters?: Partial<Record<ArchiveSource, ArchiveRequester>>
+  /** The most games one fetch may bring back, when it is not `MAX_ARCHIVE_GAMES`. */
+  ceiling?: number
   /** Overridden by the tests, which cannot wait twenty seconds. */
   timeoutMs?: number
 }
@@ -133,7 +135,7 @@ async function fetchLichessGames(
   max: number,
   options: FetchArchiveOptions,
 ): Promise<string[]> {
-  const response = await request('lichess', lichessArchiveUrl(username, max), options, 'application/x-chess-pgn')
+  const response = await request('lichess', lichessArchiveUrl(username, max, options.ceiling), options, 'application/x-chess-pgn')
   if (!response.ok) throw new Error(archiveErrorMessage('lichess', response.status, username))
   return splitPgnGames(await response.text())
 }
@@ -211,7 +213,7 @@ export async function fetchArchiveGames(
   max: number,
   options: FetchArchiveOptions = {},
 ): Promise<string[]> {
-  const count = clampArchiveGameCount(max)
+  const count = clampArchiveGameCount(max, options.ceiling)
   const games = source === 'lichess'
     ? await fetchLichessGames(username, count, options)
     : await fetchChessComGames(username, count, options)
@@ -223,5 +225,5 @@ export async function fetchArchiveGames(
   // box. Anything that does not carry a tag pair or a numbered move is not a
   // game, and an answer made only of those is no games at all, which the panel
   // already has a sentence for.
-  return latestGamesFromPgn(games.filter(looksLikeGame), count)
+  return latestGamesFromPgn(games.filter(looksLikeGame), count, options.ceiling)
 }

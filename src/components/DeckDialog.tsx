@@ -155,11 +155,13 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged, o
   }, [at, cardId, deckLoaded, open])
 
   // Booted while the reader looks at the first card, so the first judgement does not wait for it.
+  // An opening is answered from the repertoire, with no engine.
+  const needsJudge = Boolean(card && !card.opening)
   useEffect(() => {
-    if (!open || !cardId) return
+    if (!open || !needsJudge) return
     judgeRef.current ??= createPracticeJudge(profile)
     judgeRef.current.warm()
-  }, [cardId, open, profile])
+  }, [cardId, needsJudge, open, profile])
 
   /**
    * Record how a card went. The session moves on at once -- the count and a
@@ -185,15 +187,18 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged, o
     }
     const verdict = immediateVerdict(card, move.uci)
     if (verdict === 'correct') {
-      setAnswer(previous => ({ ...previous, status: 'solved', shown: move, message: `Correct: ${move.san}.` }))
+      setAnswer(previous => ({ ...previous, status: 'solved', shown: move, message: card.opening && move.uci !== card.bestUci
+        ? `Correct: ${move.san} is one of your moves here, with ${card.bestSan}.` : `Correct: ${move.san}.` }))
       await resolve(card, true, answer.wrongTries)
       return
     }
-    if (verdict === 'played') {
-      setAnswer(previous => ({
-        ...previous, wrongTries: previous.wrongTries + 1, status: 'retry', shown: null,
-        message: `${move.san} is the move from the game. Look for a better one.`,
-      }))
+    if (verdict !== 'judge') {
+      let message = `${move.san} is not the move you chose to play here. Try again.`
+      if (verdict === 'played') {
+        message = card.opening ? `${move.san} is what you have played here instead. Which move is yours?`
+          : `${move.san} is the move from the game. Look for a better one.`
+      }
+      setAnswer(previous => ({ ...previous, wrongTries: previous.wrongTries + 1, status: 'retry', shown: null, message }))
       return
     }
     const generation = generationRef.current
@@ -262,7 +267,7 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged, o
         <header className="dialog-header">
           <span className="dialog-icon"><IconRefresh /></span>
           <div className="deck-heading">
-            <h2 id={titleId}>Your mistakes</h2>
+            <h2 id={titleId}>Daily practice</h2>
             {deck && (
               <p className="deck-progress">
                 {card ? `${plural(remaining, 'card')} left today` : 'Done for today'}
@@ -279,7 +284,8 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged, o
               {total === 0 ? (
                 <p>
                   Your deck is empty. When you review a game, your mistakes, blunders and missed chances from it come
-                  here, to be asked again until the better move comes without thinking.
+                  here, to be asked again until the better move comes without thinking. So do the moves of your openings
+                  you leave, once Your openings has your games.
                 </p>
               ) : (
                 <>
@@ -302,8 +308,13 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged, o
             <div className="deck-card">
               <p className="deck-prompt" ref={promptRef} tabIndex={-1}>
                 <strong>{sideName} to move.</strong>{' '}
-                In {card.title || 'a reviewed game'}, {card.moveLabel} was {DECK_LABEL_WORDS[card.label]}
-                {card.games.length > 1 ? `, played in ${card.games.length} games` : ''}. Find a better move.
+                {card.opening ? (
+                  <>
+                    {card.opening.path ? `After ${card.opening.path}, what` : 'What'} do you play?
+                    {card.opening.left > 0 && ` You played something else here in ${card.opening.left} of ${plural(card.opening.games, 'game')}.`}
+                  </>
+                ) : <>In {card.title || 'a reviewed game'}, {card.moveLabel} was {DECK_LABEL_WORDS[card.label]}
+                {card.games.length > 1 ? `, played in ${card.games.length} games` : ''}. Find a better move.</>}
               </p>
               <PracticeBoard key={`${at}:${card.id}`} position={position} side={card.side} theme={theme} pieces={pieces}
                 enabled={canMove} highlighted={highlighted} onMove={attempt} />

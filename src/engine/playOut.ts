@@ -85,7 +85,8 @@ export function batchMoves(items: BulkItem[], cards: DeckCard[], saved: SavedRev
  * limit across filters and let a player deliberately replay a focus for free. */
 export function selectExercises(cards: DeckCard[], now: number, filter?: FocusMove[]): Exercise[] {
   const focus = filter && new Map(filter.map(move => [move.id, move]))
-  const eligible = focus ? cards.filter(card => focus.has(card.id)) : cards
+  // An opening move has no better move to find and no line to play out.
+  const eligible = cards.filter(card => !card.opening && (!focus || focus.has(card.id)))
   const day = localDay(now)
   const room = NEW_CARDS_PER_DAY - cards.filter(card => card.introducedOn === day).length
   const queue = deckQueue(eligible, now, Infinity)

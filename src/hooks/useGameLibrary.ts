@@ -29,7 +29,7 @@ export type LibraryWriteResult =
 export const LIBRARY_FULL_ERROR = `The library holds ${MAX_LIBRARY_GAMES} games. Delete one before saving another.`
 export const LIBRARY_EMPTY_PGN_ERROR = 'There is nothing to save yet — play or import a game first.'
 export const LIBRARY_PGN_TOO_LONG_ERROR = 'That game is too long to save.'
-export const DECK_RESTORED_NOTE = 'The mistake deck in it was merged into yours.'
+export const DECK_RESTORED_NOTE = 'The practice deck and openings in it were merged into yours.'
 
 /**
  * Owns the saved-games list. Deliberately thin: every decision it makes lives

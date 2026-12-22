@@ -52,6 +52,8 @@ type Props = {
     onImportBackup: (json: string) => LibraryWriteResult
     /** Cards in the mistake deck, which the backup carries too. */
     deckCards?: number
+    /** Games and lines in the repertoire the backup carries. */
+    repertoireGames?: number
     /**
      * Whether anything saved here will outlive the tab. False when the browser
      * refuses both stores -- private mode, an enterprise policy, a full quota.
@@ -78,11 +80,18 @@ const MATCHES_DOWNLOAD_ERROR = 'The browser could not start the selection downlo
 const BACKUP_DOWNLOAD_ERROR = 'The browser could not start the backup download. Try Export backup again.'
 
 /** What one backup file held: the games, and the mistake deck when there is one. */
-function backupExportedText(games: number, deckCards: number): string {
-    const deck = `your mistake deck of ${deckCards} ${deckCards === 1 ? 'card' : 'cards'}`
-    if (games === 0) return deckCards > 0 ? `Exported ${deck}.` : 'Exported 0 games.'
-    const exported = `Exported ${games} ${games === 1 ? 'game' : 'games'}`
-    return deckCards > 0 ? `${exported} and ${deck}.` : `${exported}.`
+function backupExportedText(games: number, deckCards: number, repertoireGames: number): string {
+    const parts = [
+        games > 0 && `${games} ${games === 1 ? 'game' : 'games'}`,
+        deckCards > 0 && `your mistake deck of ${deckCards} ${deckCards === 1 ? 'card' : 'cards'}`,
+        repertoireGames > 0 && 'your openings',
+    ].filter(Boolean)
+    if (!parts.length) return 'Exported 0 games.'
+    return `Exported ${parts.length < 2 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`}.`
+}
+/** "your mistake deck and your openings", for what goes with the games. */
+function backupExtras(deckCards: number, repertoireGames: number): string {
+    return [deckCards > 0 && 'your mistake deck', repertoireGames > 0 && 'your openings'].filter(Boolean).join(' and ')
 }
 const backupPartDownloadError = (index: number) => `The browser could not start backup part ${index + 1}. Try that part again.`
 const ROW_BUTTONS = '.library-favorite, .library-row-actions > button'
@@ -126,6 +135,7 @@ export function LibraryDialog({
     onExportPgn,
     onImportBackup,
     deckCards = 0,
+    repertoireGames = 0,
     storageIsDurable,
     historical,
 }: Props) {
@@ -376,6 +386,7 @@ export function LibraryDialog({
         }
     }
 
+    const extras = backupExtras(deckCards, repertoireGames)
     const handleExport = () => {
         let parts: string[]
         try {
@@ -393,7 +404,7 @@ export function LibraryDialog({
             setError(null)
             setStatus(parts.length > 1
                 ? `Your library needs ${parts.length} backup files. Download every part below. To restore the full library, import each part.`
-                : backupExportedText(stats.count, deckCards))
+                : backupExportedText(stats.count, deckCards, repertoireGames))
         } catch {
             setStatus(null)
             setError(BACKUP_DOWNLOAD_ERROR)
@@ -826,10 +837,10 @@ export function LibraryDialog({
                         className="btn-cancel"
                         onClick={handleExport}
                         aria-describedby={error === BACKUP_DOWNLOAD_ERROR ? errorId : undefined}
-                        disabled={!games.length && deckCards === 0}
+                        disabled={!games.length && !extras}
                         title={games.length
-                            ? `Every saved game with its details${deckCards > 0 ? ', and your mistake deck,' : ''} as one file to keep`
-                            : deckCards > 0 ? 'Your mistake deck, as one file to keep'
+                            ? `Every saved game with its details${extras ? `, and ${extras},` : ''} as one file to keep`
+                            : extras ? `${extras.replace('your', 'Your')}, as one file to keep`
                                 : 'Nothing to back up yet — save a game first.'}
                     >
                         <IconDownload /> Export backup

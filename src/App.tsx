@@ -235,7 +235,7 @@ import { useElementHeight } from './hooks/useElementWidth'
 import { useModalFocus } from './hooks/useModalFocus'
 import { useDisarmAfter } from './hooks/useDisarmAfter'
 import { useMoveSound } from './hooks/useMoveSound'
-import { IconClock, IconBot, IconDraw, IconBarChart, IconSearch, IconSwords, IconKnightMark, IconPlus, IconMoveList, IconChevronRight, IconRefresh, IconFlag, IconFlip, IconDownload, IconBooks, IconUsers, IconZap, IconSettings, IconPlay, IconTrendingUp } from './components/icons'
+import { IconClock, IconBot, IconDraw, IconBarChart, IconSearch, IconSwords, IconKnightMark, IconPlus, IconMoveList, IconRefresh, IconFlag, IconFlip, IconDownload, IconBooks, IconUsers, IconZap, IconSettings, IconPlay, IconTrendingUp } from './components/icons'
 import { isCompositionKey, isPlainShortcut, isTypingTarget } from './components/shortcutKeys'
 import type { PaletteContext } from './components/paletteCommands'
 import { COMMAND_PALETTE_ARIA_KEYSHORTCUTS, commandPaletteShortcutLabel, isCommandPaletteChord } from './components/commandPalette'
@@ -249,6 +249,8 @@ import { pieceImage, usePieceArt } from './components/pieceArt'
 import type { PieceCode } from './engine/pieceSets'
 import { MaterialCount } from './components/MaterialCount'
 import type { DeckOffer } from './components/DeckReviewNote'
+import type { RepertoireTarget } from './components/RepertoireDialog'
+import { StartCard } from './components/StartCard'
 import { decideDeckSides, deckGameTitle, withPlayerName, type DeckSide, type PlayedHere } from './engine/deckSides'
 import type { ReviewToAdd } from './engine/deckActions'
 import { useMistakeDeck } from './hooks/useMistakeDeck'
@@ -299,6 +301,7 @@ const ReviewBookCard = reviewTabChunk.part(parts => parts.ReviewBookCard)
 const ReviewVerification = reviewTabChunk.part(parts => parts.ReviewVerification)
 const ReviewRunNotes = reviewTabChunk.part(parts => parts.ReviewRunNotes)
 const ReviewMoveList = reviewTabChunk.part(parts => parts.ReviewMoveList)
+const RepertoireNote = reviewTabChunk.part(parts => parts.RepertoireNote)
 const DeckReviewNote = reviewTabChunk.part(parts => parts.DeckReviewNote)
 /** The Analyze tab, fetched in idle time; `main.tsx` waits for it when the first screen shows it. */
 const loadAnalyzeTab = analyzeTabChunk.load
@@ -333,6 +336,9 @@ const BulkReviewDialog = lazy(() =>
   import('./components/BulkReviewDialog').then(module => ({ default: module.BulkReviewDialog })),
 )
 /** Insights reads every saved review, so it and its reader load only when opened. */
+const RepertoireDialog = lazy(() =>
+  import('./components/RepertoireDialog').then(module => ({ default: module.RepertoireDialog })),
+)
 const InsightsDialog = lazy(() =>
   import('./components/InsightsDialog').then(module => ({ default: module.InsightsDialog })),
 )
@@ -1061,6 +1067,20 @@ function App() {
   /** Games the PGN dialog handed over to review in the background. */
   const [bulkHandover, setBulkHandover] = useState<BulkHandover | null>(null)
   const [showInsightsDialog, setShowInsightsDialog] = useState(false)
+  /** The repertoire dialog is open, at this side and position. */
+  const [repertoireAt, setRepertoireAt] = useState<RepertoireTarget | null>(null)
+  /** One sheet at a time: whatever opens one puts the others away. */
+  const closeSheets = useCallback(() => {
+    setShowNewGameDialog(false)
+    setShowPgnDialog(false)
+    setShowLibraryDialog(false)
+    setDeckView(null)
+    setShowBulkDialog(false)
+    setShowInsightsDialog(false)
+    setRepertoireAt(null)
+    setShowCommandPalette(false)
+    setSettingsOpen(false)
+  }, [])
   const mistakeDeck = useMistakeDeck()
   const [showCommandPalette, setShowCommandPalette] = useState(false)
   /**
@@ -1404,7 +1424,7 @@ function App() {
   const canGoBack = currentPathNodes.length > 1
   const canGoForward = gameTree.current.children.length > 0
   const appModalOpen = showNewGameDialog || showPgnDialog || showLibraryDialog || showDeckDialog || showBulkDialog || showInsightsDialog
-    || showCommandPalette || autoSaveRecovery !== null
+    || repertoireAt !== null || showCommandPalette || autoSaveRecovery !== null
   const promotionDialogOpen = pendingPromotion !== null
   const topChromeHidden = appModalOpen || promotionDialogOpen
   const backgroundUiHidden = appModalOpen || settingsOpen || promotionDialogOpen
@@ -1414,7 +1434,8 @@ function App() {
       ? 'Loading library…'
       : showDeckDialog ? 'Loading your mistakes…'
         : showBulkDialog ? 'Loading your games…'
-          : showInsightsDialog ? 'Loading Insights…' : 'Loading import tools…'
+          : showInsightsDialog ? 'Loading Insights…'
+            : repertoireAt ? 'Loading your openings…' : 'Loading import tools…'
   const shortcutsSuspended =
     appModalOpen || settingsOpen || promotionDialogOpen
 
@@ -3803,7 +3824,7 @@ function App() {
    * same notes in either view -- a missed chance is one in Pro too -- though
    * only Coach view prints a note beside the grade.
    */
-  const reviewKeyMoments = useMemo(() => keyMoments(
+  const everyKeyMoment = useMemo(() => keyMoments(
     reportedReviewRows,
     reviewCoachNotes ?? readCoachNotes(reviewRows, ply => reviewLineNodes[ply]?.fen),
   ), [reportedReviewRows, reviewCoachNotes, reviewLineNodes, reviewRows])
@@ -3907,20 +3928,20 @@ function App() {
   }, [gameMode, gameStarted, mainLineNodes, playerColor, workspaceMode])
 
   /** What the last finished review did with the deck, for the line it reviewed. */
-  const [deckOffer, setDeckOffer] = useState<{ lineEndId: string; offer: DeckOffer } | null>(null)
+  const [deckOffer, setDeckOffer] = useState<{ lineEndId: string; offer: DeckOffer; sides?: DeckSide[] } | null>(null)
   /** That review, kept while the reader is asked which side was theirs. */
   const deckReviewRef = useRef<{ lineEndId: string; review: Omit<ReviewToAdd, 'sides'>; white?: string; black?: string } | null>(null)
   const addReviewToDeck = mistakeDeck.addReview
   const sendReviewToDeck = useCallback((lineEndId: string, review: Omit<ReviewToAdd, 'sides'>, sides: DeckSide[]) => {
-    setDeckOffer({ lineEndId, offer: { kind: 'saving' } })
+    setDeckOffer({ lineEndId, sides, offer: { kind: 'saving' } })
     addReviewToDeck({ ...review, sides }).then(addition => {
       setDeckOffer(current => current?.lineEndId === lineEndId
-        ? { lineEndId, offer: { kind: 'added', added: addition.added, repeated: addition.repeated, found: addition.found } }
+        ? { lineEndId, sides, offer: { kind: 'added', added: addition.added, repeated: addition.repeated, found: addition.found } }
         : current)
     }, (reason: unknown) => {
       const why = reason instanceof Error ? ` ${reason.message}` : ''
       setDeckOffer(current => current?.lineEndId === lineEndId
-        ? { lineEndId, offer: { kind: 'error', message: `Your mistakes could not be added to your deck.${why}` } }
+        ? { lineEndId, sides, offer: { kind: 'error', message: `Your mistakes could not be added to your deck.${why}` } }
         : current)
     })
   }, [addReviewToDeck])
@@ -3948,6 +3969,7 @@ function App() {
       title: deckGameTitle(pgnHeaders, playedHere),
       depth: currentReviewReport.settings.depth,
       lineKey: reviewLineKey(line),
+      headers: pgnHeaders,
     }
     completedDeckReviewRef.current = { report, lineEndId, review, rootId: line[0]?.id }
     deckDeclinedReportRef.current = null
@@ -3988,9 +4010,25 @@ function App() {
     deckReviewRef.current = null
     setDeckOffer(null)
   }, [])
+  /**
+   * Whose moves in this review are the reader's, when it is one side's: what
+   * the review just settled, or a name it knows. Practice asks those moves,
+   * not the opponent's.
+   */
+  const readerSide = useMemo(() => {
+    const settled = deckOffer && currentReviewReport?.lineEndId === deckOffer.lineEndId ? deckOffer.sides : undefined
+    if (settled) return settled.length === 1 ? settled[0]! : null
+    const decision = decideDeckSides({ headers: pgnHeaders, myNames: playerNames, rootId: undefined, playedHere: null })
+    return decision.kind !== 'ask' && decision.sides.length === 1 ? decision.sides[0]! : null
+  }, [currentReviewReport?.lineEndId, deckOffer, pgnHeaders, playerNames])
+  const reviewKeyMoments = useMemo(() => readerSide && reviewSideFilter === 'both'
+    ? { ...everyKeyMoment, practicable: everyKeyMoment.practicable.filter(row => row.sideToMove === readerSide) }
+    : everyKeyMoment, [everyKeyMoment, readerSide, reviewSideFilter])
+  const headlineAccuracy = useMemo(() => summarizeAccuracy(reviewRows), [reviewRows])
   const shownDeckOffer = deckOffer && currentReviewReport?.lineEndId === deckOffer.lineEndId && !isBatchReviewing
     ? deckOffer.offer
     : null
+  const reviewedMoves = useMemo(() => reviewLineNodes.slice(1).map(node => node.uci), [reviewLineNodes])
   const deckDue = mistakeDeck.summary?.due ?? 0
   /** A name picked from pasted games in the background review is remembered as the reader's. */
   const rememberPlayerName = useCallback((name: string) => setPlayerNames(names => withPlayerName(names, name)), [])
@@ -5524,14 +5562,9 @@ function App() {
   const openNewGameDialogForMode = useCallback((mode: GameMode, event?: SyntheticEvent<HTMLElement>) => {
     rememberModalTrigger(event)
     setNewGameMode(mode)
-    setSettingsOpen(false)
-    setShowPgnDialog(false)
-    setShowLibraryDialog(false)
-    setDeckView(null)
-    setShowBulkDialog(false)
-    setShowInsightsDialog(false)
+    closeSheets()
     setShowNewGameDialog(true)
-  }, [rememberModalTrigger])
+  }, [closeSheets, rememberModalTrigger])
   const openNewGameDialog = useCallback((event?: SyntheticEvent<HTMLElement>) => {
     openNewGameDialogForMode(gameMode, event)
   }, [gameMode, openNewGameDialogForMode])
@@ -5541,63 +5574,43 @@ function App() {
     rememberModalTrigger(event)
     setPgnDialogInitialTab(initialTab)
     setPgnDialogArchiveLink(null)
-    setSettingsOpen(false)
-    setShowNewGameDialog(false)
-    setShowLibraryDialog(false)
-    setDeckView(null)
-    setShowBulkDialog(false)
-    setShowInsightsDialog(false)
+    closeSheets()
     setShowPgnDialog(true)
-  }, [rememberModalTrigger])
+  }, [closeSheets, rememberModalTrigger])
   const reloadMistakeDeck = mistakeDeck.reload
   const openLibraryDialog = useCallback((event?: SyntheticEvent<HTMLElement>) => {
     rememberModalTrigger(event)
-    setSettingsOpen(false)
-    setShowNewGameDialog(false)
-    setShowPgnDialog(false)
-    setDeckView(null)
-    setShowBulkDialog(false)
-    setShowInsightsDialog(false)
+    closeSheets()
     setShowLibraryDialog(true)
     // Read again, so a backup made now carries the deck as it is, not as it was at startup.
     reloadMistakeDeck().catch(() => {})
-  }, [rememberModalTrigger, reloadMistakeDeck])
+  }, [closeSheets, rememberModalTrigger, reloadMistakeDeck])
   const openDeckDialog = useCallback((event?: SyntheticEvent<HTMLElement>, training?: PlayOutRequest) => {
     rememberModalTrigger(event)
-    setSettingsOpen(false)
-    setShowNewGameDialog(false)
-    setShowPgnDialog(false)
-    setShowLibraryDialog(false)
-    setShowCommandPalette(false)
-    setShowBulkDialog(false)
-    setShowInsightsDialog(false)
+    closeSheets()
     setDeckView(training ?? 'quick')
-  }, [rememberModalTrigger])
+  }, [closeSheets, rememberModalTrigger])
   const openPlayOut = useCallback((request: PlayOutRequest = { kind: 'daily' }) => {
     openDeckDialog(undefined, request)
   }, [openDeckDialog])
   const openBulkDialog = useCallback((event?: SyntheticEvent<HTMLElement>) => {
     rememberModalTrigger(event)
-    setSettingsOpen(false)
-    setShowNewGameDialog(false)
-    setShowPgnDialog(false)
-    setShowLibraryDialog(false)
-    setShowCommandPalette(false)
-    setDeckView(null)
-    setShowInsightsDialog(false)
+    closeSheets()
     setShowBulkDialog(true)
-  }, [rememberModalTrigger])
+  }, [closeSheets, rememberModalTrigger])
   const openInsightsDialog = useCallback((event?: SyntheticEvent<HTMLElement>) => {
     rememberModalTrigger(event)
-    setSettingsOpen(false)
-    setShowNewGameDialog(false)
-    setShowPgnDialog(false)
-    setShowLibraryDialog(false)
-    setShowCommandPalette(false)
-    setDeckView(null)
-    setShowBulkDialog(false)
+    closeSheets()
     setShowInsightsDialog(true)
-  }, [rememberModalTrigger])
+  }, [closeSheets, rememberModalTrigger])
+  const openRepertoireAt = useCallback((target: RepertoireTarget, event?: SyntheticEvent<HTMLElement>) => {
+    rememberModalTrigger(event)
+    closeSheets()
+    setRepertoireAt(target)
+  }, [closeSheets, rememberModalTrigger])
+  const openRepertoireDialog = useCallback((event?: SyntheticEvent<HTMLElement>) => {
+    openRepertoireAt({ side: 'w', path: [] }, event)
+  }, [openRepertoireAt])
   /** "Review all": the PGN dialog's games go to the background list, and its opener gets focus back after. */
   const reviewManyGames = useCallback((handover: BulkHandover) => {
     setBulkHandover(handover)
@@ -5695,6 +5708,10 @@ function App() {
     setShowInsightsDialog(false)
     restoreModalTriggerFocus()
   }, [restoreModalTriggerFocus])
+  const closeRepertoireDialog = useCallback(() => {
+    setRepertoireAt(null)
+    restoreModalTriggerFocus()
+  }, [restoreModalTriggerFocus])
 
   // ── Back closes what is open ─────────────────────────
   /**
@@ -5712,18 +5729,11 @@ function App() {
    * asked before the reader has done anything, not a sheet they opened.
    */
   const overlayIsOpen = showNewGameDialog || showPgnDialog || showLibraryDialog || showDeckDialog || showBulkDialog ||
-    showInsightsDialog || showCommandPalette || settingsOpen
+    showInsightsDialog || repertoireAt !== null || showCommandPalette || settingsOpen
   const closeEveryOverlay = useCallback(() => {
-    setShowNewGameDialog(false)
-    setShowPgnDialog(false)
-    setShowLibraryDialog(false)
-    setDeckView(null)
-    setShowBulkDialog(false)
-    setShowInsightsDialog(false)
-    setShowCommandPalette(false)
-    setSettingsOpen(false)
+    closeSheets()
     restoreModalTriggerFocus()
-  }, [restoreModalTriggerFocus])
+  }, [closeSheets, restoreModalTriggerFocus])
   const handleDialogLoadError = useCallback(() => {
     closeEveryOverlay()
     announce('That dialog could not be loaded. Reload the page to try again. Your game is still available.', 10000)
@@ -5762,13 +5772,8 @@ function App() {
     if (!nextOpen) { closeSettings(); return }
     event.currentTarget.querySelector('summary')?.focus({ preventScroll: true })
     rememberModalTriggerRef.current()
+    closeSheets()
     setSettingsOpen(true)
-    setShowNewGameDialog(false)
-    setShowPgnDialog(false)
-    setShowLibraryDialog(false)
-    setDeckView(null)
-    setShowBulkDialog(false)
-    setShowInsightsDialog(false)
   }
 
   const abortSampleFetch = useCallback(() => {
@@ -6203,17 +6208,11 @@ function App() {
   useEffect(() => {
     if (!pendingArchiveLink || !autoSaveReady || autoSaveRecovery) return
     setPendingArchiveLink(null)
-    setShowCommandPalette(false)
-    setShowNewGameDialog(false)
-    setShowLibraryDialog(false)
-    setDeckView(null)
-    setShowBulkDialog(false)
-    setShowInsightsDialog(false)
-    setSettingsOpen(false)
+    closeSheets()
     setPgnDialogInitialTab('import')
     setPgnDialogArchiveLink(pendingArchiveLink)
     setShowPgnDialog(true)
-  }, [autoSaveReady, autoSaveRecovery, pendingArchiveLink])
+  }, [autoSaveReady, autoSaveRecovery, closeSheets, pendingArchiveLink])
 
   /**
    * Nothing is recoverable once the auto-save slot is gone, so a failed
@@ -6357,13 +6356,7 @@ function App() {
     cancelSampleLoad()
     cancelPendingAiMove()
     cancelStaleBackgroundAnalysis()
-    setShowPgnDialog(false)
-    setShowNewGameDialog(false)
-    setShowLibraryDialog(false)
-    setDeckView(null)
-    setShowBulkDialog(false)
-    setShowInsightsDialog(false)
-    setSettingsOpen(false)
+    closeSheets()
     setWorkspaceMode('analysis')
 
     newGame()
@@ -6396,6 +6389,7 @@ function App() {
     if (lost > 0) announce(sharedLinkTruncated(played.length), NOTICE_EXPLAIN_MS)
     return true
   }, [
+    closeSheets,
     announce, cancelPendingAiMove, cancelSampleLoad, cancelStaleBackgroundAnalysis, clearBatchReview,
     clearBoardSelection, clearImportSweep, game, gameTree, newGame, requestBoardReveal, setPgnHeaders,
   ])
@@ -6431,13 +6425,7 @@ function App() {
         }
         return
       }
-      setShowPgnDialog(false)
-      setShowNewGameDialog(false)
-      setShowLibraryDialog(false)
-      setDeckView(null)
-      setShowBulkDialog(false)
-      setShowInsightsDialog(false)
-      setSettingsOpen(false)
+      closeSheets()
       if (handleFenLoad(sharedFen, { forceAnalysis: true }).ok) {
         dismissAutoSaveRecovery()
         setShowCommandPalette(false)
@@ -6477,15 +6465,7 @@ function App() {
       const { openSharedLaunch: open } = await import('./engine/sharedLaunch')
       await open(fields, {
         announce: explain,
-        closeOverlays: () => {
-          setShowCommandPalette(false)
-          setShowNewGameDialog(false)
-          setShowLibraryDialog(false)
-          setDeckView(null)
-          setShowBulkDialog(false)
-          setShowInsightsDialog(false)
-          setSettingsOpen(false)
-        },
+        closeOverlays: closeSheets,
         openImport: () => openPgnDialog(),
         closeImport: () => setShowPgnDialog(false),
         loadFen: fen => { handleFenLoad(fen, { forceAnalysis: true }) },
@@ -6497,7 +6477,7 @@ function App() {
     } finally {
       if (sharedGameFetchRef.current === controller) sharedGameFetchRef.current = null
     }
-  }, [announce, handleAnalysisPgnImport, handleFenLoad, openPgnDialog])
+  }, [announce, closeSheets, handleAnalysisPgnImport, handleFenLoad, openPgnDialog])
 
   useEffect(() => {
     if (!pendingLaunch || !autoSaveReady || autoSaveRecovery) return
@@ -6946,7 +6926,7 @@ function App() {
     goLast, goSiblingVariation, goToReviewFault, handOverPositionImage, handleAnalysisTabChange, handleRetryEngine,
     handleWorkspaceModeChange, hintReason, isBatchReviewing, isMobileLayout, isPositionStudy, isProbingThreat,
     mainLineLength: mainLineNodes.length, moveEntryCommandReason, nextReviewFaultRow, openBulkDialog, openDeckDialog,
-    openInChessCom, openInLichess, openInsightsDialog, openLibraryDialog, openNewGameDialog, openPgnDialog, openPlayOut,
+    openInChessCom, openInLichess, openInsightsDialog, openLibraryDialog, openRepertoireDialog, openNewGameDialog, openPgnDialog, openPlayOut,
     opponentRetryReason, playFromCurrentPosition, playFromHereDisabledReason, practiceRevealReason, previousReviewFaultRow,
     rememberModalTrigger, requestHint, requestMoveEntry, requestThreat: () => requestThreatRef.current(), retryAiPlayer,
     returnToDrill, revealDrillMove, revealPracticeMove, reviewFaultCount, reviewFinishedGame, reviewFromPlay,
@@ -7142,6 +7122,9 @@ function App() {
   )
   const playFromHereRow = <PlayFromHereRow reason={playFromHereDisabledReason} onPlay={playFromCurrentPosition} />
   const drillRow = <DrillRow whiteReason={drillWhiteReason} blackReason={drillBlackReason} onStart={startDrill} />
+  const deckReviewNote = shownDeckOffer && (
+    <DeckReviewNote offer={shownDeckOffer} onChoose={chooseDeckSides} onDecline={declineDeck} onPractise={openDeckDialog} />
+  )
   const reviewGameButtonRow = (
     <ReviewGameButtonRow busy={isBatchReviewing} finished={reviewFinished} reason={reviewGameDisabledReason}
       label={reviewGameButtonLabel} text={reviewGameButtonText} onStop={stopBatchReview} onStart={() => startBatchReview()} />
@@ -8091,7 +8074,7 @@ function App() {
         </section>
 
         <LazyDialogBoundary
-          key={`${showNewGameDialog}:${showPgnDialog}:${showLibraryDialog}:${showDeckDialog}:${showBulkDialog}:${showInsightsDialog}:${autoSaveRecovery !== null}`}
+          key={`${showNewGameDialog}:${showPgnDialog}:${showLibraryDialog}:${showDeckDialog}:${showBulkDialog}:${showInsightsDialog}:${repertoireAt !== null}:${autoSaveRecovery !== null}`}
           onError={handleDialogLoadError}
         >
         <Suspense fallback={<DialogLoadingFallback label={dialogLoadingLabel}
@@ -8100,7 +8083,8 @@ function App() {
               : showLibraryDialog ? closeLibraryDialog
                 : showDeckDialog ? closeDeckDialog
                   : showBulkDialog ? closeBulkDialog
-                    : showInsightsDialog ? closeInsightsDialog : dismissAutoSaveRecovery} />}>
+                    : showInsightsDialog ? closeInsightsDialog
+                      : repertoireAt ? closeRepertoireDialog : dismissAutoSaveRecovery} />}>
           {showNewGameDialog && (
             <NewGameDialog
               key={`${newGameMode}-${sideChoice}-${aiDifficulty}-${timeControlId}`}
@@ -8174,6 +8158,7 @@ function App() {
               onExportPgn={library.exportPgn}
               onImportBackup={importLibraryBackup}
               deckCards={mistakeDeck.summary?.total ?? 0}
+              repertoireGames={mistakeDeck.repertoireGames}
               storageIsDurable={libraryStorageIsDurable()}
               historical={{ loadingId: sampleLoadingId, error: sampleLoadError, onLoad: sample => void loadHistoricalSample(sample) }}
             />
@@ -8229,8 +8214,22 @@ function App() {
               onOpenGame={openReviewFromDialog}
               onReviewGames={openBulkDialog}
               onPlayOut={openPlayOut}
+              onOpenRepertoire={openRepertoireAt}
               art={pieceArt}
               theme={boardTheme}
+            />
+          )}
+
+          {repertoireAt && (
+            <RepertoireDialog
+              target={repertoireAt}
+              onClose={closeRepertoireDialog}
+              playerNames={playerNames}
+              onRememberName={rememberPlayerName}
+              onChanged={mistakeDeck.changed}
+              onPractise={openDeckDialog}
+              theme={boardTheme}
+              pieces={pieceArt?.board}
             />
           )}
 
@@ -8401,77 +8400,12 @@ function App() {
                       </div>
                     </div>
                   )}
-                  {/* The first screen: a player who opens the app wants a game,
-                      and a returning one wants the game they had last time. */}
                   {startCardShown && (
-                    <div className="start-card" data-testid="start-card">
-                      <h3>Quick start</h3>
-                      <button
-                        type="button"
-                        className="btn-primary start-card-primary"
-                        onClick={quickStartAgainstEngine}
-                        aria-label={`Play Stockfish: ${quickStartSummary}`}
-                        data-testid="quick-start"
-                      >
-                        <IconBot />
-                        <span>
-                          Play Stockfish{' '}
-                          <span className="start-card-summary">{quickStartSummary}</span>
-                        </span>
-                        <IconChevronRight aria-hidden="true" />
-                      </button>
-                      {/* A pending second decision can outlive today's quick queue. */}
-                      {(deckDue > 0 || mistakeDeck.summary?.training) && (
-                        <button type="button" className="start-card-deck" onClick={event => openDeckDialog(event, { kind: 'daily' })} data-testid="play-it-out">
-                          <IconPlay />
-                          <span>
-                            Play it out{' '}
-                            <span className="start-card-summary">
-                              {mistakeDeck.summary?.training === 'resume' ? 'Resume your follow-up'
-                                : deckDue ? 'Up to three positions · about five minutes' : 'Today’s practice'}
-                            </span>
-                          </span>
-                          <IconChevronRight aria-hidden="true" />
-                        </button>
-                      )}
-                      {deckDue > 0 && (
-                        <button type="button" className="start-card-deck" onClick={openDeckDialog} data-testid="deck-due">
-                          <IconRefresh />
-                          <span>
-                            Practise your mistakes{' '}
-                            <span className="start-card-summary">
-                              {deckDue} due today
-                              {(mistakeDeck.summary?.streak ?? 0) > 1 && ` · ${mistakeDeck.summary!.streak} days in a row`}
-                            </span>
-                          </span>
-                          <IconChevronRight aria-hidden="true" />
-                        </button>
-                      )}
-                      <button type="button" className="start-card-deck" onClick={openBulkDialog} data-testid="bulk-review">
-                        <IconBarChart />
-                        <span>
-                          {bulkActivity ? 'Reviewing your games' : 'Review your recent games'}{' '}
-                          <span className="start-card-summary">{bulkActivity ?? 'From Lichess or Chess.com, in the background'}</span>
-                        </span>
-                        <IconChevronRight aria-hidden="true" />
-                      </button>
-                      <div className="inline-actions start-card-row">
-                        <button type="button" onClick={openNewGameDialog} title="Choose the level, side and clock">
-                          <IconSettings /> Choose settings
-                        </button>
-                        <button type="button" onClick={quickStartPassAndPlay} title="Two players on this device">
-                          <IconUsers /> Pass and play
-                        </button>
-                      </div>
-                      <div className="inline-actions start-card-row">
-                        <button type="button" onClick={openPgnDialog} title="Paste a PGN, fetch your games, or set up a position">
-                          <IconDownload /> Analyze a game
-                        </button>
-                        <button type="button" onClick={() => handleWorkspaceModeChange('analysis')} title="The engine, the review and a library of famous games">
-                          <IconSearch /> Analysis board
-                        </button>
-                      </div>
-                    </div>
+                    <StartCard quickStartSummary={quickStartSummary} onQuickStart={quickStartAgainstEngine}
+                      deck={mistakeDeck.summary} repertoireGames={mistakeDeck.repertoireGames} bulkActivity={bulkActivity}
+                      onDeck={openDeckDialog} onRepertoire={openRepertoireDialog} onBulk={openBulkDialog}
+                      onNewGame={openNewGameDialog} onPassAndPlay={quickStartPassAndPlay} onPgn={openPgnDialog}
+                      onAnalysis={() => handleWorkspaceModeChange('analysis')} />
                   )}
                   {blunderNudgeAboveMoves && blunderNudgeCard}
                   <div className="right-section play-moves-section">
@@ -8719,11 +8653,15 @@ function App() {
                   )}
                 <Suspense fallback={<p className="panel-copy small" role="status">Loading the review…</p>}>
                   {!reviewFinished && reviewGameButtonRow}
-                  {/* The review's summary and the way back into it, first once
-                      it has run: the moments are what a review is for. */}
+                  {/* Who the reader was comes before the moments: it says whose
+                      to practise. Then the review's summary and the way back
+                      into it, which is what a review is for. */}
+                  {shownDeckOffer?.kind === 'ask' && deckReviewNote}
                   {showsReviewReport && (
                     <KeyMoments
                       moments={reviewKeyMoments}
+                      accuracy={headlineAccuracy}
+                      readerSide={readerSide}
                       boardNodeIndex={boardNodeIndex}
                       reachable={row => Boolean(reviewLineNodes[row.ply - 1])}
                       experience={analysisExperience}
@@ -8747,8 +8685,10 @@ function App() {
                       ref={keyMomentsRef}
                     />
                   )}
-                  {shownDeckOffer && (
-                    <DeckReviewNote offer={shownDeckOffer} onChoose={chooseDeckSides} onDecline={declineDeck} onPractise={openDeckDialog} />
+                  {shownDeckOffer?.kind !== 'ask' && deckReviewNote}
+                  {showsReviewReport && (
+                    <RepertoireNote moves={reviewedMoves} headers={pgnHeaders} version={mistakeDeck.version}
+                      onOpen={openRepertoireAt} onShow={ply => { const node = reviewLineNodes[ply - 1]; if (node) navigateReviewNode(node) }} />
                   )}
                   {reviewFinished && reviewGameButtonRow}
                   {!isMobileLayout && playFromHereRow}

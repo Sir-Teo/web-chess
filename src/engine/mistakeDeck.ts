@@ -17,7 +17,23 @@ import type { CoachNote } from './coachNotes'
  * day rather than from 09:00, and a streak ends at their midnight, not UTC's.
  */
 
-export type DeckLabel = 'blunder' | 'mistake' | 'miss'
+export type DeckLabel = 'blunder' | 'mistake' | 'miss' | 'opening'
+
+/**
+ * What an opening card is about (`repertoireCards.ts`): a position of your
+ * repertoire, whose answer is the move you chose rather than the engine's.
+ */
+export type OpeningCard = {
+  /** The moves that lead there, as "1. e4 c5 2. Nf3". */
+  path: string
+  /** Your games that reached it, and those in which you played something else. */
+  games: number
+  left: number
+  /** When a reviewed game last did, or null. */
+  leftAt: number | null
+  /** Other moves of your repertoire here, as good an answer. */
+  also: string[]
+}
 
 /** FSRS's memory state, stored as plain numbers. `null` on a card never asked. */
 export type DeckSchedule = {
@@ -45,6 +61,8 @@ export type PlayOutResult = {
 }
 
 export type DeckCard = {
+  /** Present exactly when the label is `opening`. */
+  opening?: OpeningCard
   context?: CardContext
   playOut?: PlayOutResult
   /** The position (without move counters) and the move played in it. */
@@ -52,6 +70,7 @@ export type DeckCard = {
   /** The position before the move, as a full FEN. */
   fen: string
   side: 'w' | 'b'
+  /** An opening card you have never left has the answer itself here. */
   playedUci: string
   playedSan: string
   bestUci: string
@@ -76,7 +95,7 @@ export const NEW_CARDS_PER_DAY = 8
 export const MAX_DECK_CARDS = 2000
 const MAX_GAMES_PER_CARD = 20
 
-const LABEL_ORDER: Record<DeckLabel, number> = { blunder: 0, miss: 1, mistake: 2 }
+const LABEL_ORDER: Record<DeckLabel, number> = { blunder: 0, miss: 1, mistake: 2, opening: 3 }
 
 /** The reader's calendar day for a time, as YYYY-MM-DD. */
 export function localDay(time: number): string {
@@ -98,6 +117,11 @@ export function positionKey(fen: string): string {
 
 export function deckCardId(fen: string, playedUci: string): string {
   return `${positionKey(fen)}|${playedUci.toLowerCase()}`
+}
+
+/** One opening card for a position and side, whichever move is the answer. */
+export function openingCardId(side: 'w' | 'b', fen: string): string {
+  return `open:${side}|${positionKey(fen)}`
 }
 
 /**
@@ -233,10 +257,20 @@ export function mergeIntoDeck(
 export type DeckQueue = {
   /** Cards asked before, due today: learning steps first, then the most overdue. */
   due: DeckCard[]
-  /** Never-asked cards allowed today, blunders first, then misses, then mistakes. */
+  /**
+   * Never-asked cards allowed today: opening moves and mistakes by turns, so
+   * that neither holds up the other. Mistakes go blunders first, then misses;
+   * openings go latest left first, then the most played.
+   */
   fresh: DeckCard[]
   /** Never-asked cards waiting for a later day. */
   waiting: number
+}
+
+/** Openings left in a reviewed game, the latest first; then left at all; then the most played. */
+export function byOpeningPriority(a: { opening?: OpeningCard }, b: { opening?: OpeningCard }): number {
+  const x = a.opening!, y = b.opening!
+  return (y.leftAt ?? 0) - (x.leftAt ?? 0) || Number(y.left > 0) - Number(x.left > 0) || y.games - x.games
 }
 
 /** What to practise today. */
@@ -250,9 +284,15 @@ export function deckQueue(cards: readonly DeckCard[], now: number, newPerDay = N
       return learning(a) - learning(b) || a.schedule!.due - b.schedule!.due
     })
   const introducedToday = cards.filter(card => card.introducedOn === today).length
-  const unseen = cards
-    .filter(card => !card.schedule)
+  const mistakes = cards
+    .filter(card => !card.schedule && !card.opening)
     .sort((a, b) => LABEL_ORDER[a.label] - LABEL_ORDER[b.label] || b.games.length - a.games.length || a.addedAt - b.addedAt)
+  const openings = cards.filter(card => !card.schedule && card.opening).sort(byOpeningPriority)
+  const unseen: DeckCard[] = []
+  for (let index = 0; index < Math.max(mistakes.length, openings.length); index += 1) {
+    if (openings[index]) unseen.push(openings[index]!)
+    if (mistakes[index]) unseen.push(mistakes[index]!)
+  }
   const room = Math.max(0, newPerDay - introducedToday)
   return { due, fresh: unseen.slice(0, room), waiting: Math.max(0, unseen.length - room) }
 }
@@ -345,6 +385,15 @@ function readPlayOut(value: unknown): PlayOutResult | undefined {
   return { version: 1, day: value.day, first: value.first, uci: value.uci, second: value.second }
 }
 
+function readOpening(value: unknown): OpeningCard | null {
+  if (!isObject(value) || typeof value.path !== 'string' || value.path.length > 600) return null
+  if (!isNumber(value.games) || value.games < 0 || !isNumber(value.left) || value.left < 0) return null
+  return {
+    path: value.path, games: value.games, left: value.left, leftAt: isNumber(value.leftAt) ? value.leftAt : null,
+    also: Array.isArray(value.also) ? value.also.filter((move): move is string => isText(move, 5) && UCI.test(move)).slice(0, 8) : [],
+  }
+}
+
 /** A card read back from storage or a backup file, or null when it is not one. */
 export function readDeckCard(value: unknown): DeckCard | null {
   if (!isObject(value)) return null
@@ -352,7 +401,9 @@ export function readDeckCard(value: unknown): DeckCard | null {
   if (!isText(fen, 120) || fen.trim().split(/\s+/).length < 4) return null
   if (!isText(playedUci, 5) || !UCI.test(playedUci) || !isText(bestUci, 5) || !UCI.test(bestUci)) return null
   if (value.side !== 'w' && value.side !== 'b') return null
-  if (value.label !== 'blunder' && value.label !== 'mistake' && value.label !== 'miss') return null
+  if (value.label !== 'blunder' && value.label !== 'mistake' && value.label !== 'miss' && value.label !== 'opening') return null
+  const opening = value.label === 'opening' ? readOpening(value.opening) : undefined
+  if (opening === null) return null
   if (!isText(value.playedSan, 16) || !isText(value.bestSan, 16) || !isText(value.moveLabel, 32)) return null
   if (typeof value.title !== 'string' || value.title.length > 400) return null
   if (!isNumber(value.depth) || value.depth < 1 || value.depth > 128 || !isNumber(value.addedAt)) return null
@@ -361,8 +412,9 @@ export function readDeckCard(value: unknown): DeckCard | null {
   if (schedule === undefined) return null
   if (value.introducedOn !== null && !(typeof value.introducedOn === 'string' && DAY.test(value.introducedOn))) return null
   return {
+    ...(opening ? { opening } : {}),
     context: readContext(value.context), playOut: readPlayOut(value.playOut),
-    id: deckCardId(fen, playedUci), fen, side: value.side, playedUci, playedSan: value.playedSan,
+    id: opening ? openingCardId(value.side, fen) : deckCardId(fen, playedUci), fen, side: value.side, playedUci, playedSan: value.playedSan,
     bestUci, bestSan: value.bestSan, label: value.label, depth: value.depth, title: value.title,
     moveLabel: value.moveLabel, games: (value.games as string[]).slice(-MAX_GAMES_PER_CARD), addedAt: value.addedAt,
     schedule, introducedOn: value.introducedOn as string | null,
@@ -391,7 +443,13 @@ export function withRemovedCard(removed: readonly string[], id: string): string[
 }
 
 /** The deck as it goes into a library backup. */
-export type DeckBackup = { cards: DeckCard[]; days: string[]; removed: string[] }
+export type DeckBackup = {
+  cards: DeckCard[]
+  days: string[]
+  removed: string[]
+  /** The repertoire its opening cards come from; read by `mergeRepertoire`. */
+  repertoire?: unknown
+}
 
 /**
  * A backup's deck merged into this one. A card in both keeps whichever was

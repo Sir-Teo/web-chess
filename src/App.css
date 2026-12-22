@@ -3664,6 +3664,26 @@ button.pv-move:focus-visible {
    narrow panel -- with the count holding a fixed width the two buttons were
    squeezed to their icons and the row spilled 28px past a 200px panel, the
    only row in this panel that did when it was the review's jump row. */
+.key-moments-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 0.75rem;
+}
+
+.key-moments-accuracy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.6rem;
+  margin: 0 0 0.4rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.key-moments-accuracy strong { color: var(--text-primary); }
+
 .key-moments-summary {
   margin: 0 0 0.5rem;
   color: var(--text-primary);

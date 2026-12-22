@@ -52,6 +52,7 @@ export type PaletteContext = {
   openInChessCom: () => void
   openInLichess: () => void
   openInsightsDialog: () => void
+  openRepertoireDialog: () => void
   openLibraryDialog: () => void
   openNewGameDialog: () => void
   openPgnDialog: (trigger?: undefined, tab?: 'fen' | 'export') => void
@@ -101,7 +102,7 @@ export function buildPaletteCommands(context: PaletteContext): Command[] {
     handleAnalysisTabChange, handleRetryEngine, handleWorkspaceModeChange, hintReason, isBatchReviewing,
     isMobileLayout, isPositionStudy, isProbingThreat, mainLineLength, moveEntryCommandReason,
     nextReviewFaultRow, openBulkDialog, openDeckDialog, openInChessCom, openInLichess, openInsightsDialog,
-    openLibraryDialog, openNewGameDialog, openPgnDialog, openPlayOut, opponentRetryReason,
+    openLibraryDialog, openRepertoireDialog, openNewGameDialog, openPgnDialog, openPlayOut, opponentRetryReason,
     playFromCurrentPosition, playFromHereDisabledReason, practiceRevealReason, previousReviewFaultRow,
     rememberModalTrigger, requestHint, requestMoveEntry, requestThreat, retryAiPlayer, returnToDrill,
     revealDrillMove, revealPracticeMove, reviewFaultCount, reviewFinishedGame, reviewFromPlay,
@@ -228,6 +229,13 @@ export function buildPaletteCommands(context: PaletteContext): Command[] {
       run: openInsightsDialog,
     },
     {
+      id: 'repertoire',
+      label: 'Your openings',
+      hint: 'The opening moves you play, read from your own games, and where you leave them',
+      keywords: ['repertoire', 'opening', 'book', 'lines', 'prep', 'preparation', 'tree', 'explorer', 'pgn'],
+      run: openRepertoireDialog,
+    },
+    {
       id: 'play-it-out',
       label: 'Play it out',
       hint: 'Find a better move, face a reply and finish the idea',
@@ -236,9 +244,9 @@ export function buildPaletteCommands(context: PaletteContext): Command[] {
     },
     {
       id: 'practise-mistakes',
-      label: 'Practise your mistakes',
-      hint: deckDue > 0 ? `${deckDue} due today` : 'Positions from your reviewed games, asked again on a schedule',
-      keywords: ['deck', 'drill', 'flashcards', 'spaced repetition', 'blunders', 'puzzles', 'practice'],
+      label: 'Practise your mistakes and openings',
+      hint: deckDue > 0 ? `${deckDue} due today` : 'Your mistakes and the opening moves you left, asked again on a schedule',
+      keywords: ['deck', 'drill', 'flashcards', 'spaced repetition', 'blunders', 'puzzles', 'practice', 'daily', 'openings', 'today'],
       run: openDeckDialog,
     },
     {

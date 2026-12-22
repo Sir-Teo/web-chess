@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DeckAddition, DeckSummary, ReviewToAdd, StoredDeck } from '../engine/deckActions'
 import type { DeckBackup } from '../engine/mistakeDeck'
+import type { RepertoireData } from '../engine/repertoire'
 
 /** The deck's code, fetched in idle time: nothing on the first screen waits for it. */
 const loadDeckActions = () => import('../engine/deckActions')
@@ -16,16 +17,27 @@ const REFRESH_MS = 5 * 60_000
 export function useMistakeDeck() {
   const [summary, setSummary] = useState<DeckSummary | null>(null)
   const deckRef = useRef<StoredDeck | null>(null)
+  /** The repertoire, held only for the backup: it is asked for between a press and a download. */
+  const repertoireRef = useRef<RepertoireData | null>(null)
+  const [repertoireGames, setRepertoireGames] = useState(0)
+  /** Counts the changes, for what reads the stored deck or repertoire itself. */
+  const [version, setVersion] = useState(0)
 
-  const apply = useCallback(async (deck: StoredDeck) => {
+  const apply = useCallback(async (deck: StoredDeck, repertoire?: RepertoireData) => {
     deckRef.current = deck
+    setVersion(count => count + 1)
+    if (repertoire) {
+      repertoireRef.current = repertoire
+      setRepertoireGames(repertoire.lines.length + repertoire.book.length)
+    }
     const actions = await loadDeckActions()
     setSummary(actions.summarizeDeck(deck, Date.now()))
   }, [])
 
   const reload = useCallback(async () => {
     const actions = await loadDeckActions()
-    await apply(await actions.loadDeck())
+    const [deck, repertoire] = await Promise.all([actions.loadDeck(), actions.loadRepertoire().catch(() => undefined)])
+    await apply(deck, repertoire)
   }, [apply])
 
   useEffect(() => {
@@ -58,15 +70,15 @@ export function useMistakeDeck() {
   const addReview = useCallback(async (review: ReviewToAdd): Promise<DeckAddition> => {
     const actions = await loadDeckActions()
     const addition = await actions.addReviewToDeck(review)
-    await apply(addition.deck)
+    await apply(addition.deck, addition.repertoire)
     return addition
   }, [apply])
 
   /** Merge the deck a library backup carried. Rejects when the deck cannot be written. */
   const restore = useCallback(async (value: unknown) => {
     const actions = await loadDeckActions()
-    const { deck, restored } = await actions.restoreDeckBackup(value)
-    await apply(deck)
+    const { deck, repertoire, restored } = await actions.restoreDeckBackup(value)
+    await apply(deck, repertoire)
     return restored
   }, [apply])
 
@@ -76,12 +88,14 @@ export function useMistakeDeck() {
    */
   const backup = useCallback((): DeckBackup | null => {
     const deck = deckRef.current
-    if (!deck || (deck.cards.length === 0 && deck.removed.length === 0)) return null
-    return { cards: deck.cards, days: deck.days, removed: deck.removed }
+    const repertoire = repertoireRef.current
+    const hasRepertoire = Boolean(repertoire && (repertoire.lines.length || repertoire.book.length || repertoire.choices.length))
+    if (!deck || (deck.cards.length === 0 && deck.removed.length === 0 && !hasRepertoire)) return null
+    return { cards: deck.cards, days: deck.days, removed: deck.removed, ...(hasRepertoire ? { repertoire } : {}) }
   }, [])
 
-  /** The deck as the practice dialog left it. */
-  const changed = useCallback((deck: StoredDeck) => { void apply(deck) }, [apply])
+  /** The deck as the practice dialog left it, and the repertoire as its own dialog did. */
+  const changed = useCallback((deck: StoredDeck, repertoire?: RepertoireData) => { void apply(deck, repertoire) }, [apply])
 
-  return { summary, addReview, restore, backup, changed, reload }
+  return { summary, repertoireGames, version, addReview, restore, backup, changed, reload }
 }

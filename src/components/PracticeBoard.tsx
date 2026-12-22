@@ -16,6 +16,7 @@ type Props = PracticeArt & {
   highlighted: string[]
   onMove: (move: DeckAttempt | null) => void
   hideField?: boolean
+  label?: string
 }
 
 function squareControl(square: Square) {
@@ -25,7 +26,7 @@ function squareControl(square: Square) {
 
 /** Both practice modes use a private board. No main-tree navigation, hints,
  * premoves or auto-promotion to the answer's piece. */
-export function PracticeBoard({ position, side, theme, pieces, enabled, highlighted, onMove, hideField }: Props) {
+export function PracticeBoard({ position, side, theme, pieces, enabled, highlighted, onMove, hideField, label = 'Practice board' }: Props) {
   const typedId = useId()
   const helpId = useId()
   const board = useRef<HTMLDivElement>(null)
@@ -110,7 +111,7 @@ export function PracticeBoard({ position, side, theme, pieces, enabled, highligh
     <span className="visually-hidden" id={helpId}>
       Use arrow keys to explore. {canMove && 'Press Enter or Space to select a square. Tab to type a move.'}
     </span>
-    <div className="deck-board" data-testid="deck-board" ref={board} role="group" aria-label="Practice board"
+    <div className="deck-board" data-testid="deck-board" ref={board} role="group" aria-label={label}
       aria-describedby={helpId} onKeyDownCapture={navigate}
       onFocusCapture={event => {
         const square = event.target.closest<HTMLElement>('[data-square]')?.dataset.square

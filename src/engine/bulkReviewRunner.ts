@@ -131,6 +131,7 @@ export async function reviewBulkGame(input: {
       title: deckGameTitle(parsed.headers, false),
       depth: input.depth,
       lineKey: reviewLineKey(line),
+      headers,
     },
   }
 }

@@ -29,9 +29,13 @@ export function attemptFromText(fen: string, text: string): DeckAttempt | null {
  * What can be said about an attempt without asking the engine: the answer
  * itself, the move from the game again, or something the judge must weigh.
  */
-export function immediateVerdict(card: Pick<DeckCard, 'bestUci' | 'playedUci'>, uci: string): 'correct' | 'played' | 'judge' {
+export function immediateVerdict(
+  card: Pick<DeckCard, 'bestUci' | 'playedUci' | 'opening'>, uci: string,
+): 'correct' | 'played' | 'other' | 'judge' {
   const move = uci.toLowerCase()
   if (move === card.bestUci.toLowerCase()) return 'correct'
+  // A repertoire is what you decided to play: another good move is not it, so the engine has no say.
+  if (card.opening) return card.opening.also.includes(move) ? 'correct' : move === card.playedUci.toLowerCase() ? 'played' : 'other'
   if (move === card.playedUci.toLowerCase()) return 'played'
   return 'judge'
 }
@@ -47,4 +51,5 @@ export const DECK_LABEL_WORDS: Record<DeckCard['label'], string> = {
   blunder: 'a blunder',
   mistake: 'a mistake',
   miss: 'a missed chance',
+  opening: 'away from your repertoire',
 }

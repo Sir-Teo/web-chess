@@ -1,4 +1,7 @@
 import { loadDeck, updateDeck, type StoredDeck } from './deckStorage'
+import type { RepertoireData } from './repertoire'
+import { restoreRepertoire, trackReviewedGame } from './repertoireReview'
+import { loadRepertoire } from './repertoireStorage'
 import {
   localDay, cardsFromReview, deckQueue, dueTodayCount, gameKeyOf, mergeDeckBackup, mergeIntoDeck, practiceStreak,
   type DeckBackup, type ReviewForDeck,
@@ -13,6 +16,8 @@ import {
 export type DeckSummary = {
   /** Cards to practise today: those due, and today's share of new ones. */
   due: number
+  /** Of those, the ones from your mistakes: only they can be played out. */
+  mistakesDue: number
   total: number
   training?: 'resume' | 'done'
   /** Days in a row with some practice. */
@@ -24,23 +29,29 @@ export type { StoredDeck }
 export function summarizeDeck(deck: StoredDeck, now: number): DeckSummary {
   const day = localDay(now)
   const played = deck.cards.filter(card => card.playOut?.day === day)
+  const queue = deckQueue(deck.cards, now)
   return {
+    mistakesDue: [...queue.due, ...queue.fresh].filter(card => !card.opening).length,
     training: played.length ? (played.some(card => !card.playOut?.second) ? 'resume' : 'done') : undefined,
-    due: dueTodayCount(deckQueue(deck.cards, now)),
+    due: dueTodayCount(queue),
     total: deck.cards.length,
     streak: practiceStreak(deck.days, now),
   }
 }
 
-export { loadDeck }
+export { loadDeck, loadRepertoire }
 
 export type ReviewToAdd = Omit<ReviewForDeck, 'gameKey' | 'now'> & {
   /** The reviewed line, which names the game: `reviewLineKey`. */
   lineKey: string
+  /** The game's tags, which tell it from another that began the same way. */
+  headers?: Readonly<Record<string, string>>
 }
 
 export type DeckAddition = {
   deck: StoredDeck
+  /** Your repertoire with this game in it, when the game is one side's from the usual start. */
+  repertoire?: RepertoireData
   /** Your costly moves in the game that went to the deck as new cards. */
   added: number
   /** Ones already in the deck from another game. */
@@ -51,7 +62,7 @@ export type DeckAddition = {
 
 /** Add a finished review's cards: the reader's mistakes, blunders and misses. */
 export async function addReviewToDeck(review: ReviewToAdd, now = Date.now()): Promise<DeckAddition> {
-  const { lineKey, ...rest } = review
+  const { lineKey, headers = {}, ...rest } = review
   const incoming = cardsFromReview({ ...rest, gameKey: gameKeyOf(lineKey), now })
   let added = 0
   let repeated = 0
@@ -69,7 +80,13 @@ export async function addReviewToDeck(review: ReviewToAdd, now = Date.now()): Pr
       remove: current.cards.filter(card => !kept.has(card.id)).map(card => card.id),
     }
   })
-  return { deck, added, repeated, found: incoming.length }
+  const addition = { deck, added, repeated, found: incoming.length }
+  // After the mistakes, which can say that the move you usually play is one.
+  // The mistakes are saved by now, and an opening that cannot be is no reason to say they were not.
+  const tracked = await trackReviewedGame({
+    rootFen: review.fenAt(0), moves: review.rows.map(row => row.uci), sides: review.sides, headers, title: review.title,
+  }, now).catch(() => null)
+  return tracked ? { ...addition, deck: tracked.deck, repertoire: tracked.data } : addition
 }
 
 /** The deck as a library backup carries it. */
@@ -78,7 +95,9 @@ export function deckBackup(deck: StoredDeck): DeckBackup {
 }
 
 /** Merge the deck a library backup carried into this one. */
-export async function restoreDeckBackup(value: unknown): Promise<{ deck: StoredDeck; restored: number }> {
+export async function restoreDeckBackup(
+  value: unknown,
+): Promise<{ deck: StoredDeck; repertoire?: RepertoireData; restored: number }> {
   let restored = 0
   const deck = await updateDeck(current => {
     const merged = mergeDeckBackup(current, value)
@@ -91,5 +110,8 @@ export async function restoreDeckBackup(value: unknown): Promise<{ deck: StoredD
       removed: merged.removed,
     }
   })
-  return { deck, restored }
+  const carried = (value as { repertoire?: unknown } | null)?.repertoire
+  if (!carried) return { deck, restored }
+  const { data, deck: synced, restored: lines } = await restoreRepertoire(carried, Date.now())
+  return { deck: synced, repertoire: data, restored: restored + lines }
 }

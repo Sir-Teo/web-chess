@@ -33,9 +33,12 @@ export const MAX_ARCHIVE_GAMES = 50
 /** What the field starts on: enough to review a session, small enough to be quick. */
 export const DEFAULT_ARCHIVE_GAMES = 10
 
-export function clampArchiveGameCount(value: number): number {
+/** The most a repertoire is built from in one go. Only how each game began is read, so more games are welcome than a review could use. */
+export const MAX_REPERTOIRE_GAMES = 300
+
+export function clampArchiveGameCount(value: number, ceiling = MAX_ARCHIVE_GAMES): number {
   if (!Number.isFinite(value)) return DEFAULT_ARCHIVE_GAMES
-  return Math.min(MAX_ARCHIVE_GAMES, Math.max(1, Math.floor(value)))
+  return Math.min(ceiling, Math.max(1, Math.floor(value)))
 }
 
 /**
@@ -78,8 +81,8 @@ export function normalizeArchiveUsername(raw: string): string | null {
  * a blunder is the explanation the centipawns never carry. Evaluations are not:
  * they are Lichess's own analysis, and this app has an engine.
  */
-export function lichessArchiveUrl(username: string, max: number): string {
-  const count = clampArchiveGameCount(max)
+export function lichessArchiveUrl(username: string, max: number, ceiling = MAX_ARCHIVE_GAMES): string {
+  const count = clampArchiveGameCount(max, ceiling)
   const query = new URLSearchParams({
     max: String(count),
     sort: 'dateDesc',
@@ -154,8 +157,8 @@ export function archiveGameTimestamp(pgn: string): string | null {
  * Games with no readable date keep their position behind the dated ones rather
  * than being dropped: an undated game is still a game the reader asked for.
  */
-export function latestGamesFromPgn(games: string[], max: number): string[] {
-  const count = clampArchiveGameCount(max)
+export function latestGamesFromPgn(games: string[], max: number, ceiling = MAX_ARCHIVE_GAMES): string[] {
+  const count = clampArchiveGameCount(max, ceiling)
   const ordered = games
     .map((pgn, index) => ({ pgn, index, at: archiveGameTimestamp(pgn) }))
     .sort((a, b) => {

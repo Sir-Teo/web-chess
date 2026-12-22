@@ -14497,7 +14497,7 @@ async function checkTheMistakeDeck(browser) {
       // Practise: the blunder first, on its own board, with focus on what it asks.
       const trigger = note.getByRole('button', { name: 'Practise now', exact: true })
       await trigger.click()
-      const dialog = page.getByRole('dialog', { name: 'Your mistakes' })
+      const dialog = page.getByRole('dialog', { name: 'Daily practice' })
       const prompt = dialog.locator('.deck-prompt')
       const progress = dialog.locator('.deck-progress')
       const status = dialog.locator('.deck-status')
@@ -14599,9 +14599,9 @@ async function checkTheMistakeDeck(browser) {
       const due = page.getByTestId('deck-due')
       await due.waitFor({ timeout: 15000 })
       const offer = (await due.innerText()).replace(/\s+/g, ' ').trim()
-      assert(offer === 'Practise your mistakes 2 due today', `the Start card offers "${offer}"`)
+      assert(offer === 'Daily practice 2 due today', `the Start card offers "${offer}"`)
       await due.click()
-      const dialog = page.getByRole('dialog', { name: 'Your mistakes' })
+      const dialog = page.getByRole('dialog', { name: 'Daily practice' })
       await dialog.locator('.deck-prompt').filter({ hasText: '10... cxb5 was a blunder' }).waitFor()
       const fit = await page.evaluate(() => {
         const panel = document.querySelector('.deck-dialog').getBoundingClientRect()
@@ -14644,9 +14644,204 @@ async function checkTheMistakeDeck(browser) {
       const backup = JSON.parse(fs.readFileSync(await download.path(), 'utf8'))
       assert(backup.deck?.cards?.length === 1 && backup.deck.removed?.length === 1, `the backup does not carry the deck: ${JSON.stringify(backup.deck)?.slice(0, 200)}`)
       // With no game saved, the deck alone is still worth a backup.
-      await library.getByRole('status').filter({ hasText: 'Exported your mistake deck of 1 card.' }).waitFor()
+      await library.getByRole('status').filter({ hasText: 'Exported your mistake deck of 1 card and your openings.' }).waitFor()
       assert(errors.length === 0, `mistake deck (phone) errors: ${errors.join('; ')}`)
       console.log('  mistake deck (390px): a known name added without asking; the Start card offered "2 due today"; the card fit; a removed card stayed removed through another review; the backup carried the deck')
+    } finally {
+      await context.close()
+    }
+  }
+}
+
+/**
+ * Your openings: two hundred games from a username become a repertoire
+ * without an engine starting; the tree is walked on its own board and a move
+ * in it changed; a reviewed game says where it left and who left first; that
+ * move leads the day's practice, answered from the repertoire; Insights ranks
+ * the departure and opens the tree there; the moves export as a PGN and a
+ * library backup carries them. On a phone the dialog fits.
+ */
+async function checkYourOpenings(browser) {
+  const readings = operaGameReadings()
+  const me = 'DukeKarl'
+  const game = (index, white, black, moves, result) =>
+    `[Event "Rated blitz game"]\n[Site "https://lichess.org/book${index}"]\n[UTCDate "2026.11.${String(index % 28 + 1).padStart(2, '0')}"]\n[UTCTime "10:${String(index % 60).padStart(2, '0')}:${String(Math.floor(index / 60)).padStart(2, '0')}"]\n[White "${white}"]\n[Black "${black}"]\n[Result "${result}"]\n\n${moves} ${result}`
+  const archive = Array.from({ length: 200 }, (_, index) => index % 2
+    ? game(index, 'Rival', me, '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6', '0-1')
+    : game(index, me, 'Rival', index % 10 ? '1. d4 d5 2. c4 e6 3. Nc3 Nf6' : '1. d4 d5 2. Nf3 Nf6', '1-0')).join('\n\n')
+  const opera = `[Event "Rated blitz game"]\n[Date "2026.12.03"]\n[White "Morphy"]\n[Black "${me}"]\n[Result "1-0"]\n\n${OPERA_GAME}`
+  const standIn = async page => {
+    await page.addInitScript(fakeEngineScript('practice-ownership'))
+    await page.addInitScript(({ readings, archive }) => {
+      window.__practiceReadings = readings
+      window.__archiveRequests = []
+      window.__workersStarted = 0
+      window.Worker = new Proxy(window.Worker, { construct(target, args) { window.__workersStarted += 1; return new target(...args) } })
+      const prior = window.fetch
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href)
+        if (url.hostname === 'lichess.org' && url.pathname.startsWith('/api/games/user/')) {
+          window.__archiveRequests.push(url.pathname + url.search)
+          return Promise.resolve(new Response(archive, { headers: { 'Content-Type': 'application/x-chess-pgn' } }))
+        }
+        return prior(input, init)
+      }
+      if (sessionStorage.getItem('openings-seeded')) return
+      sessionStorage.setItem('openings-seeded', '1')
+      localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'play', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1 }))
+    }, { readings, archive })
+  }
+  const words = async locator => (await locator.innerText()).replace(/\s+/g, ' ').trim()
+  const build = async page => {
+    await page.getByTestId('repertoire').click()
+    const dialog = page.getByRole('dialog', { name: 'Your openings' })
+    await dialog.getByLabel('Your Lichess username').fill(me)
+    await dialog.getByRole('button', { name: 'Build from my games', exact: true }).click()
+    await dialog.getByRole('status').filter({ hasText: 'Added 200 games.' }).waitFor({ timeout: 30000 })
+    return dialog
+  }
+
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await standIn(page)
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByTestId('start-card').getByRole('heading', { name: 'Quick start' }).waitFor()
+      const workers = await page.evaluate(() => window.__workersStarted)
+      const dialog = await build(page)
+      assert(await page.evaluate(() => window.__workersStarted) === workers, 'building a repertoire started an engine')
+      const requests = await page.evaluate(() => window.__archiveRequests)
+      assert(requests.length === 1 && requests[0].includes('max=200'), `the games were asked for as ${JSON.stringify(requests)}`)
+      assert((await dialog.locator('.bulk-count').innerText()) === '100 games as White · 100 games as Black', 'the sides were counted wrong')
+
+      // White: the move you leave, and one press to it.
+      await dialog.getByRole('button', { name: /^1\. d4 d5 Your move: c4 · left 20 of 100 times/ }).click()
+      const position = dialog.getByTestId('repertoire-position')
+      await position.filter({ hasText: 'You play c4 here most: 80 of 100 games.' }).waitFor()
+      // Another move becomes yours, and the games' move comes back.
+      await dialog.getByRole('button', { name: 'Make Nf3 my move', exact: true }).click()
+      await position.filter({ hasText: 'Nf3 is your move here, by your choice.' }).waitFor()
+      await dialog.getByRole('button', { name: 'Use my games’ move', exact: true }).click()
+      await position.filter({ hasText: 'You play c4 here most' }).waitFor()
+
+      // Black: walked by playing on the board, and a move that is not yours is said to be so.
+      await dialog.getByRole('button', { name: 'As Black', exact: true }).click()
+      const play = async move => {
+        await dialog.getByLabel('Or type it').fill(move)
+        await dialog.getByLabel('Or type it').press('Enter')
+      }
+      await play('e4')
+      await position.filter({ hasText: 'You play e5 here every time: 100 games.' }).waitFor()
+      await play('c5')
+      await dialog.getByText('Your move there is e5, not c5.').waitFor()
+      await dialog.getByRole('button', { name: 'Back', exact: true }).click()
+      assert(await dialog.getByTestId('repertoire-path').innerText() === '1. e4', 'Back did not go one move back')
+      const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Export PGN', exact: true }).click()])
+      const exported = require('fs').readFileSync(await download.path(), 'utf8')
+      assert(download.suggestedFilename() === 'web-chess-repertoire-black.pgn' && exported.includes('[Orientation "black"]')
+        && exported.includes('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6'), `the export reads ${exported}`)
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'repertoire', null, { timeout: 3000 })
+        .catch(() => assert(false, 'closing the openings did not return focus to the Start card'))
+
+      // A new game, reviewed: it left on Black's second move.
+      await page.getByTestId('start-card').getByRole('button', { name: 'Analyze a game' }).click()
+      await page.locator('.pgn-dialog textarea').fill(opera)
+      await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      await page.getByTestId('key-moments').waitFor({ timeout: 30000 })
+      const note = page.getByTestId('repertoire-note')
+      await note.waitFor({ timeout: 15000 })
+      const said = await words(note)
+      assert(said.includes('You left your repertoire with 2... d6. Your move here is Nc6. It is in your daily practice.'), `the review says "${said}"`)
+      const headline = await words(page.getByTestId('headline-accuracy'))
+      assert(/^Accuracy White [\d.]+%? Black \(you\) [\d.]+%?$/.test(headline), `the review leads with "${headline}"`)
+      // The reader is Black: White's moves are not theirs to practise.
+      const offered = await page.getByTestId('key-moments').getByRole('button', { name: /^Practice (this moment|these)/ }).innerText()
+      assert(/these 2 moments/.test(offered), `the review offers "${offered}"`)
+      await note.getByRole('button', { name: 'Show the position', exact: true }).click()
+      await page.waitForFunction(() => !document.querySelector('[data-square="f3"] img, [data-square="f3"] svg') === false, null, { timeout: 5000 })
+
+      // The move leads the day's practice, and is answered without the engine.
+      await page.evaluate(() => {
+        const stored = JSON.parse(localStorage.getItem('webchess:analysis-settings:v1') || '{}')
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ ...stored, workspaceMode: 'play' }))
+      })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      const discard = page.getByRole('button', { name: /start fresh|discard|not now/i }).first()
+      await page.getByTestId('start-card').or(discard).first().waitFor({ timeout: 15000 })
+      if (await discard.isVisible()) await discard.click()
+      await page.getByTestId('start-card').getByRole('heading', { name: 'Today' }).waitFor({ timeout: 15000 })
+      const first = page.getByTestId('start-card').locator('button').first()
+      assert(await words(first) === 'Daily practice 4 due today', `the first screen leads with "${await words(first)}"`)
+      await first.click()
+      const practice = page.getByRole('dialog', { name: 'Daily practice' })
+      const prompt = practice.locator('.deck-prompt')
+      await prompt.filter({ hasText: 'Black to move. After 1. e4 e5 2. Nf3, what do you play? You played something else here in 1 of 101 games.' }).waitFor()
+      const answer = async move => {
+        await practice.getByLabel('Or type it').fill(move)
+        await practice.getByLabel('Or type it').press('Enter')
+      }
+      await answer('Nf6')
+      await practice.getByRole('status').filter({ hasText: 'Nf6 is not the move you chose to play here. Try again.' }).waitFor()
+      await answer('d6')
+      await practice.getByRole('status').filter({ hasText: 'd6 is what you have played here instead.' }).waitFor()
+      await answer('Nc6')
+      await practice.getByRole('status').filter({ hasText: 'Correct: Nc6.' }).waitFor()
+      await practice.getByRole('button', { name: 'Next card', exact: true }).click()
+      await prompt.filter({ hasText: 'Find a better move.' }).waitFor()
+      await page.keyboard.press('Escape')
+      await practice.waitFor({ state: 'detached' })
+
+      // Insights ranks the departures, and opens the tree at one.
+      await page.getByTestId('command-palette-btn').click()
+      await page.getByRole('combobox', { name: 'Search commands', exact: true }).fill('Insights')
+      await page.locator('[data-command-id="insights"]').click()
+      const leaving = page.getByTestId('insights-departures')
+      await leaving.waitFor({ timeout: 15000 })
+      const ranked = await leaving.getByRole('button').allInnerTexts()
+      assert(ranked.length === 2 && /1\. d4 d5[\s\S]*Left in 20 of 100 games/.test(ranked[0]) && /1\. e4 e5 2\. Nf3[\s\S]*Left in 1 of 101 games/.test(ranked[1]),
+        `Insights ranks ${JSON.stringify(ranked)}`)
+      await leaving.getByRole('button').nth(1).click()
+      await dialog.getByTestId('repertoire-path').filter({ hasText: '1. e4 e5 2. Nf3' }).waitFor()
+      assert(errors.length === 0, `openings errors: ${errors.join('; ')}`)
+      console.log('  your openings (1280px): 200 games became a repertoire with no engine started; a move was changed and changed back; a review named the move that left it, which joined the day\'s practice; Insights ranked it and opened it; the PGN exported')
+    } finally {
+      await context.close()
+    }
+  }
+
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', hasTouch: true, isMobile: true })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await standIn(page)
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      const dialog = await build(page)
+      const fits = () => page.evaluate(() => {
+        const panel = document.querySelector('.repertoire-dialog').getBoundingClientRect()
+        const buttons = [...document.querySelectorAll('.repertoire-dialog button')].map(button => ({ name: button.textContent, box: button.getBoundingClientRect() }))
+        return {
+          overflow: document.documentElement.scrollWidth > innerWidth || panel.left < 0 || panel.right > innerWidth + 0.5,
+          small: buttons.filter(({ box }) => box.height < 43.5).map(({ name }) => name),
+          outside: buttons.filter(({ box }) => box.left < 0 || box.right > innerWidth + 0.5).map(({ name }) => name),
+        }
+      })
+      let fit = await fits()
+      assert(!fit.overflow && !fit.small.length && !fit.outside.length, `the openings do not fit a phone: ${JSON.stringify(fit)}`)
+      await dialog.getByRole('button', { name: 'Add games or lines', exact: true }).click()
+      await dialog.getByText('Add from a PGN', { exact: true }).click()
+      fit = await fits()
+      assert(!fit.overflow && !fit.small.length && !fit.outside.length, `adding openings does not fit a phone: ${JSON.stringify(fit)}`)
+      await dialog.getByLabel('Games, or lines with variations').fill('1. e4 c5 (1... e6 2. d4) 2. Nf3 *')
+      await dialog.getByRole('button', { name: 'Learn these as White', exact: true }).click()
+      await dialog.getByRole('status').filter({ hasText: 'Added 2 lines to your repertoire.' }).waitFor()
+      await dialog.getByTestId('repertoire-position').filter({ hasText: 'e4 is your move here, from a line you added.' }).waitFor()
+      assert(errors.length === 0, `openings (phone) errors: ${errors.join('; ')}`)
+      console.log('  your openings (390px): the tree and the form fit, every control 44px; a pasted line with a variation joined the repertoire')
     } finally {
       await context.close()
     }
@@ -14923,6 +15118,7 @@ async function checkAccessibilityAudit(browser) {
     { name: 'Mistake deck', query: 'Practise your mistakes', id: 'practise-mistakes' },
     { name: 'Background review', query: 'Review your recent games', id: 'review-my-games' },
     { name: 'Insights', query: 'Insights from your games', id: 'insights' },
+    { name: 'Your openings', query: 'Your openings', id: 'repertoire' },
   ]
   const layouts = [
     { label: '1280px, dark', options: { viewport: { width: 1280, height: 900 }, colorScheme: 'dark' } },
@@ -26100,6 +26296,7 @@ async function expectLazyDialogsOffline(page) {
     ['Play it out', 'play-it-out', 'two-decision practice'],
     ['Review your recent games', 'review-my-games', 'background review'],
     ['Insights from your games', 'insights', 'Insights'],
+    ['Your openings', 'repertoire', 'openings'],
   ]) {
     await fromPalette(query, id)
     const dialog = page.locator('[role="dialog"][aria-modal="true"]').last()
@@ -27368,6 +27565,7 @@ async function main() {
       'play-it-out': checkPlayItOut,
       'mistake-deck': checkTheMistakeDeck,
       'background-review': checkBackgroundReview,
+      'your-openings': checkYourOpenings,
       'insights': checkInsights,
       'accessibility': checkAccessibilityAudit,
       'lookup-failures': checkAFailedLookupSaysSoPlainly,
@@ -28385,6 +28583,7 @@ async function main() {
       checkPlayItOut,
       checkTheMistakeDeck,
       checkBackgroundReview,
+      checkYourOpenings,
       checkInsights,
       checkAccessibilityAudit,
       checkAFailedLookupSaysSoPlainly,

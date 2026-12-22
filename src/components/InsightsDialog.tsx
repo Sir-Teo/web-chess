@@ -7,6 +7,8 @@ import { selectExercises, focusMoves, type PlayOutRequest } from '../engine/play
 import { getPhaseLabel } from '../engine/gamePhase'
 import type { InsightMoveRef } from '../engine/insights'
 import { insightsFor, loadInsightsSource, playersOf, type InsightsResult, type InsightsSource } from '../engine/insightsBrowser'
+import { pathText, rankedDepartures, type RepertoirePosition } from '../engine/repertoire'
+import { openRepertoire } from '../engine/repertoireActions'
 import { formatAccuracyValue } from '../engine/panelReadings'
 import type { PieceCode } from '../engine/pieceSets'
 import { useModalFocus } from '../hooks/useModalFocus'
@@ -14,6 +16,8 @@ import { errorText, plural } from './countText'
 import { IconTrendingUp } from './icons'
 import { clockText, FEW_GAMES, leftOutText, openingRecordText, recordText, weakestText } from './insightsText'
 import { pieceImage, type PieceArt } from './pieceArt'
+import type { RepertoireTarget } from './RepertoireDialog'
+import { sideName } from './repertoireText'
 import './NewGameDialog.css'
 import './BulkReviewDialog.css'
 import './InsightsDialog.css'
@@ -29,6 +33,7 @@ type Props = {
   /** No saved reviews yet: go and make some. */
   onReviewGames: () => void
   onPlayOut: (request: PlayOutRequest) => void
+  onOpenRepertoire: (target: RepertoireTarget) => void
   art: PieceArt | null
   theme: BoardTheme
 }
@@ -68,12 +73,13 @@ function PositionThumbnail({ fen, art, theme }: { fen: string; art: PieceArt | n
  * and whether the clock is behind your costly moves. Every line opens the
  * game it is about, at the position it is about.
  */
-export function InsightsDialog({ open, onClose, playerNames, onRememberName, onOpenGame, onReviewGames, onPlayOut, art, theme }: Props) {
+export function InsightsDialog({ open, onClose, playerNames, onRememberName, onOpenGame, onReviewGames, onPlayOut, onOpenRepertoire, art, theme }: Props) {
   const panelRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
   const askId = useId()
   const phasesId = useId()
   const openingsId = useId()
+  const leavingId = useId()
   const repeatsId = useId()
   const clockId = useId()
   const [{ cards, readAt }, setDeck] = useState<{ cards: DeckCard[]; readAt: number }>({ cards: [], readAt: 0 })
@@ -86,6 +92,7 @@ export function InsightsDialog({ open, onClose, playerNames, onRememberName, onO
   const [adding, setAdding] = useState(false)
   const [chosen, setChosen] = useState('')
   const [opening, setOpening] = useState<string | null>(null)
+  const [departures, setDepartures] = useState<RepertoirePosition[]>([])
 
   useModalFocus(open, panelRef, onClose)
 
@@ -95,6 +102,9 @@ export function InsightsDialog({ open, onClose, playerNames, onRememberName, onO
     const controller = new AbortController()
     loadDeck().then(deck => {
       if (!controller.signal.aborted) setDeck({ cards: deck.cards, readAt: Date.now() })
+    }).catch(() => {})
+    openRepertoire().then(({ repertoire }) => {
+      if (!controller.signal.aborted) setDepartures(rankedDepartures(repertoire))
     }).catch(() => {})
     loadInsightsSource({ signal: controller.signal })
       .then(setSource, reason => {
@@ -175,6 +185,25 @@ export function InsightsDialog({ open, onClose, playerNames, onRememberName, onO
   const leftOut = result && source ? leftOutText(insights!.notYours, source.unreadable + result.unreadable) : []
   const showInsights = Boolean(insights && insights.games > 0 && !asking)
 
+  // Read from the repertoire, which needs no saved review.
+  const leaving = departures.length > 0 && (
+    <section className="insights-section" aria-labelledby={leavingId}>
+      <h3 id={leavingId}>Where you leave your repertoire</h3>
+      <ul className="insights-moves" data-testid="insights-departures">
+        {departures.slice(0, REPEATS_SHOWN).map(position => (
+          <li key={position.id}>
+            <button type="button" className="insights-move" onClick={() => onOpenRepertoire({ side: position.side, path: position.path })}>
+              <span className="insights-move-san">{pathText(position.path) || 'Your first move'}</span>
+              <span className="insights-move-game">
+                As {sideName(position.side)}, your move is {position.choice!.san}. Left in {position.left} of {plural(position.games, 'game')}.
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+
   return (
     <div className="dialog-backdrop" onClick={onClose}>
       <div
@@ -212,6 +241,8 @@ export function InsightsDialog({ open, onClose, playerNames, onRememberName, onO
               where your games go wrong, how your openings go, and the positions you keep getting wrong.
             </p>
           )}
+
+          {source && !showInsights && !asking && !progress && leaving}
 
           {asking && (
             <form id={askId} className="bulk-ask" onSubmit={submitName}>
@@ -303,6 +334,8 @@ export function InsightsDialog({ open, onClose, playerNames, onRememberName, onO
                   <p className="bulk-message">and {plural(insights.openings.length - OPENINGS_SHOWN, 'other opening')}.</p>
                 )}
               </section>
+
+              {leaving}
 
               <section className="insights-section" aria-labelledby={repeatsId}>
                 <h3 id={repeatsId}>Positions you got wrong more than once</h3>

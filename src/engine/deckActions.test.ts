@@ -59,7 +59,7 @@ describe('adding a review to the deck', () => {
 
   it('says how many are due today, and how long the streak is', async () => {
     const { deck } = await addReviewToDeck(review(), NOON)
-    expect(summarizeDeck(deck, NOON)).toEqual({ due: 2, total: 2, streak: 0 })
+    expect(summarizeDeck(deck, NOON)).toEqual({ due: 2, mistakesDue: 2, total: 2, streak: 0 })
     expect(summarizeDeck({ ...deck, days: [localDay(NOON)] }, NOON).streak).toBe(1)
   })
 })
