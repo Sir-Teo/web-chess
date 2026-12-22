@@ -58,6 +58,9 @@ engines, local-only mode, grade verification, Chess960 and benchmarks.
   time. Open the game at the position or practise a selection.
 
 **Practice**
+- [Your openings](docs/openings.md): up to 300 of your games become a tree of
+  the moves you play, with no engine. Change any move, add lines from a PGN,
+  export each side. A review says where the game left it and who left first.
 - [Play it out](docs/play-it-out.md) offers up to three positions from your
   games. Find a better move, face a local Stockfish reply and find the
   follow-up. Compare your line with the game, one move at a time. Try the
@@ -66,13 +69,14 @@ engines, local-only mode, grade verification, Chess960 and benchmarks.
   the review would grade Excellent counts, not only the engine's.
 - A mistake deck: every review adds your own mistakes, blunders and missed
   chances, and asks them again on a spaced-repetition schedule (FSRS), a few
-  new ones a day. The Start card says when some are due.
+  new ones a day. Opening moves you left join the same daily queue, and the
+  first screen leads with it when something is due.
 
 **Library and sharing**
 - Import PGN or FEN, a whole database, or recent games by Lichess or
   Chess.com username (`#lichess=NAME`, `#chesscom=NAME`).
 - A saved-game library in IndexedDB with backup and PGN export; the backup
-  carries the mistake deck too.
+  carries the mistake deck and your openings too.
 - Share links for a position or a whole game.
 - Installed, it opens Lichess game links, PGN and FEN shared from other
   apps, and `.pgn` files, and shares a review or a picture of the position.
@@ -141,6 +145,7 @@ browser suite in four shards plus the real engine in Chromium and WebKit.
 - [Native Stockfish](docs/native.md)
 - [Grading method](docs/grading.md)
 - [Play it out](docs/play-it-out.md)
+- [Your openings](docs/openings.md)
 - Records from December 2026: [competitor and UX review](docs/competitor-and-ux-review-2026-12-05.md)
   and the [milestone it led to](docs/next-milestone-2026-12-06.md)
 

@@ -56,6 +56,9 @@ not scattered over small files that load at startup anyway:
   (`engine/bulkReviewBrowser.ts`) is fetched in idle time and carries on;
   otherwise nothing loads until the dialog (`components/BulkReviewDialog.tsx`)
   opens.
+- Your openings (`components/RepertoireDialog.tsx` with
+  `engine/repertoireActions.ts`), read when the dialog opens. A review's note
+  about them (`components/RepertoireNote.tsx`) is in the Review tab's chunk.
 - Insights (`components/InsightsDialog.tsx` with `engine/insightsBrowser.ts`),
   read only when the dialog opens.
 - The piece sets other than the board's own (`assets/pieces/<set>/`), one
@@ -167,6 +170,10 @@ a removed card stays removed. When to ask again is FSRS in whole days
 found after a wrong try is Hard, shown is Again, and a shown card is asked
 once more at the end of the quick session.
 
+The same review adds the game's opening to the reader's repertoire, and the
+positions where they left it become cards in this deck (`label: 'opening'`),
+answered from the repertoire with no engine; see [openings.md](openings.md).
+
 [Play it out](play-it-out.md) and the quick deck use the same private
 `PracticeBoard`. The session takes a snapshot of at most three cards on
 open. `engine/playOut.ts` selects positions, joins saved lines, replays
@@ -217,6 +224,7 @@ reads only what it has not read before.
 | Saved reviews (up to 200) | IndexedDB | `engine/savedReviewStorage.ts` |
 | Background review list | IndexedDB, one transaction per change; a localStorage flag says one is waiting | `engine/bulkReviewStorage.ts` |
 | Mistake deck: cards, practice days, removed cards | IndexedDB, one transaction per change | `engine/deckStorage.ts` |
+| Your openings: how each game began, added lines, chosen moves | IndexedDB, one transaction per change | `engine/repertoireStorage.ts` |
 
 Every reader normalizes what it gets back and never throws on bad data.
 Lichess requests go through `engine/lichessQueue.ts`: one at a time, with a

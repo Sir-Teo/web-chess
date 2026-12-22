@@ -47,7 +47,7 @@ export type GamesAdded = {
 }
 
 /** Games between two breaths of the page: a few milliseconds each at the most. */
-const GAMES_PER_SLICE = 10
+const GAMES_PER_SLICE = 4
 
 /**
  * Add a batch of your games. Only how each began is read, and nothing is
