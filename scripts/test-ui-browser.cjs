@@ -14776,9 +14776,8 @@ async function checkYourOpenings(browser) {
         localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ ...stored, workspaceMode: 'play' }))
       })
       await page.reload({ waitUntil: 'domcontentloaded' })
-      const discard = page.getByRole('button', { name: /start fresh|discard|not now/i }).first()
-      await page.getByTestId('start-card').or(discard).first().waitFor({ timeout: 15000 })
-      if (await discard.isVisible()) await discard.click()
+      // The reviewed game was saved, so the app asks about it first; on a slow machine that comes after the first screen.
+      await page.locator('.auto-save-recovery').getByRole('button', { name: 'Start fresh', exact: true }).click({ timeout: 15000 })
       await page.getByTestId('start-card').getByRole('heading', { name: 'Today' }).waitFor({ timeout: 15000 })
       const first = page.getByTestId('start-card').locator('button').first()
       assert(await words(first) === 'Daily practice 4 due today', `the first screen leads with "${await words(first)}"`)
