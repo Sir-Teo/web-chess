@@ -44,10 +44,10 @@ try {
       }
     } else await page.getByText(/Low power · Recommended/).waitFor()
     await checkFit()
-    await tool('Offline engines and networks')
+    await tool('Offline engines and tables')
     await button('Install Full Single').waitFor()
     await checkFit()
-    await tool('Offline engines and networks')
+    await tool('Offline engines and tables')
     await tool('Device benchmark')
     await activate(button('Run device benchmark'))
     await page.locator('.bench-results').waitFor()

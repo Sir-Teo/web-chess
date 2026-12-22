@@ -1,9 +1,10 @@
 import { localOnly } from './enginePreferences'
+import { engineFiles, NETWORK_SOURCE, NETWORK_URL, publishedFiles, type EngineFiles } from './engineFiles'
+import { networkFromWasm } from './engineNetwork'
 import { assetFor, engineCache } from './installedEngine'
+import build from './localStockfishBuild.json'
 import {
   nativeRuntime,
-  deriveWasmPath,
-  toAbsoluteAssetUrl,
   type EngineProfile,
 } from './profiles'
 
@@ -12,40 +13,81 @@ export type StockfishWorkerHandle = {
   blobUrl?: string
 }
 
-// A Full worker reads both files from the verified installation when available.
-// Hash before running any downloaded JS. Hold early UCI messages until the
-// loader installs its own listener. The worker lifetime owns the object URLs.
-function verifiedBootstrap(script: string, wasm: string, proxy: string) {
-  const files = [script, wasm].map(url => ({ url, ...assetFor(url) }))
+/**
+ * A Full worker reads its files from the verified installation when there is
+ * one, and hashes whatever it reads before running any of it. Early UCI
+ * messages are held until the loader installs its own listener. The worker's
+ * lifetime owns the object URLs.
+ *
+ * Our own Full build is tried first where the browser can run it. It needs the
+ * network, which comes from the installation, from a published Full engine
+ * installed before the two were stored apart, or from the package. The
+ * published engine itself stands in only when it is installed whole: that
+ * keeps an older installation working offline.
+ */
+function verifiedBootstrap(files: EngineFiles, published: EngineFiles, proxy: string) {
+  const describe = ({ script, wasm }: EngineFiles) => [script, wasm].map(url => ({ url, ...assetFor(url) }))
+  const network = { url: NETWORK_URL, source: NETWORK_SOURCE, ...build.fullNetwork }
   return `
 const pending = [];
 const hold = event => pending.push(event.data);
 self.addEventListener('message', hold);
+const networkFromWasm = ${networkFromWasm.toString()};
 (async () => {
   const cache = await self.caches?.open(${JSON.stringify(engineCache)}).catch(() => null);
-  const files = ${JSON.stringify(files)};
-  const blobs = [];
-  for (const file of files) {
-    let response = await cache?.match(file.url);
+  const published = ${JSON.stringify(describe(published))};
+  const own = ${files.network ? JSON.stringify(describe(files)) : 'null'};
+  const network = ${JSON.stringify(network)};
+  const saved = url => cache?.match(url);
+  const read = async (url, local) => {
+    let response = await saved(url);
     if (!response) {
-      if (${localOnly()}) throw new Error('Full is not installed. Local-only mode prevents downloading it.');
-      response = await fetch(file.url, {credentials:'omit',referrerPolicy:'no-referrer'});
+      if (!local && ${localOnly()}) throw new Error('Full is not installed. Local-only mode prevents downloading it.');
+      response = await fetch(url, {credentials:'omit',referrerPolicy:'no-referrer'});
     }
     if (!response.ok) throw new Error('Stockfish download failed.');
-    const bytes = await response.arrayBuffer();
+    return response.arrayBuffer();
+  };
+  const verify = async (bytes, expected) => {
     const hash = await crypto.subtle.digest('SHA-256', bytes);
     const digest = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2,'0')).join('');
-    if (digest !== file.sha256 || bytes.byteLength !== file.size) throw new Error('Stockfish checksum mismatch.');
-    blobs.push(new Blob([bytes], {type: blobs.length ? 'application/wasm' : 'text/javascript'}));
+    if (digest !== expected.sha256 || bytes.byteLength !== expected.size) throw new Error('Stockfish checksum mismatch.');
+    return bytes;
+  };
+  const load = async files => Promise.all(files.map(async file => verify(await read(file.url, own === files), file)));
+  const older = own && (await Promise.all(published.map(file => saved(file.url)))).every(Boolean);
+  let code, weights = null;
+  try {
+    code = await load(own ?? published);
+    if (own) {
+      weights = await saved(network.url) ? await read(network.url)
+        : networkFromWasm(new Uint8Array(await read(network.source)), network.address, network.size);
+      await verify(weights, network);
+    }
+  } catch (error) {
+    if (!older) throw error;
+    weights = null;
+    code = await load(published);
   }
-  const verifiedLoader = URL.createObjectURL(blobs[0]);
+  if (older && weights) {
+    // Move an installation made before the network was stored by itself.
+    const keep = (url, bytes, type) => cache.put(url, new Response(bytes, {headers: {'Content-Type': type}}));
+    await keep(network.url, weights, 'application/octet-stream')
+      .then(() => keep(own[0].url, code[0], 'text/javascript'))
+      .then(() => keep(own[1].url, code[1], 'application/wasm'))
+      .then(() => Promise.all(published.map(file => cache.delete(file.url))))
+      .catch(() => {});
+  }
+  self.stockfishNetwork = weights;
+  weights = null;
+  const verifiedLoader = URL.createObjectURL(new Blob([code[0]], {type: 'text/javascript'}));
+  const wasm = [new Blob([code[1]], {type: 'application/wasm'})];
+  code = null;
   ${proxy}
-  // Release the extra 99 MB copy after Emscripten requests the module.
+  // Release the extra copy after Emscripten requests the module.
   self.fetch = async () => {
-    if (!blobs[1]) throw new Error('Unexpected additional engine fetch.');
-    const response = new Response(blobs[1], {headers: {'Content-Type':'application/wasm'}});
-    blobs.length = 0;
-    return response;
+    if (!wasm.length) throw new Error('Unexpected additional engine fetch.');
+    return new Response(wasm.pop(), {headers: {'Content-Type':'application/wasm'}});
   };
   self.removeEventListener('message', hold);
   importScripts(verifiedLoader);
@@ -55,10 +97,10 @@ self.addEventListener('message', hold);
 `
 }
 
-function createBootstrapSource(workerPath: string, threaded: boolean): string {
-  const scriptUrl = toAbsoluteAssetUrl(workerPath)
-  const wasmUrl = toAbsoluteAssetUrl(deriveWasmPath(workerPath))
-  const remote = workerPath.startsWith('https://')
+function createBootstrapSource(profile: EngineProfile, files: EngineFiles): string {
+  const { script: scriptUrl, wasm: wasmUrl } = files
+  const threaded = profile.requiresIsolation
+  const remote = profile.source === 'cdn'
   // Emscripten 19 starts named workers with the parent's script URL. Send
   // them straight to the verified loader, or every pthread hashes another
   // copy of the WASM. Older loaders mark the URL with a worker suffix.
@@ -105,7 +147,7 @@ self.addEventListener('unhandledrejection', function (event) {
   event.preventDefault();
 });
 try {
-  ${remote ? verifiedBootstrap(scriptUrl, wasmUrl, pthreadProxy) : `importScripts(${JSON.stringify(scriptUrl)});`}
+  ${remote ? verifiedBootstrap(files, publishedFiles(profile), pthreadProxy) : `importScripts(${JSON.stringify(scriptUrl)});`}
 } catch (error) {
   self.postMessage('__BOOT_ERROR__:' + (error && error.message ? error.message : String(error)));
 }
@@ -126,20 +168,20 @@ try {
  * -- every profile is wrapped, and a profile that spawns pthreads gets the
  * `self.Worker` proxy -- is checked rather than described.
  */
-export function engineWorkerBootstrapSource(profile: EngineProfile): string {
-  return createBootstrapSource(profile.workerPath, profile.requiresIsolation)
+export function engineWorkerBootstrapSource(profile: EngineProfile, files = engineFiles(profile)): string {
+  return createBootstrapSource(profile, files)
 }
 
 export function createStockfishWorker(profile: EngineProfile): StockfishWorkerHandle {
   if (profile.source === 'native') return { worker: new Worker(profile.workerPath + '#' + nativeRuntime?.nonce) }
-  const wasmPath = toAbsoluteAssetUrl(deriveWasmPath(profile.workerPath))
+  const files = engineFiles(profile)
   const blobUrl = URL.createObjectURL(
-    new Blob([engineWorkerBootstrapSource(profile)], { type: 'application/javascript' }),
+    new Blob([engineWorkerBootstrapSource(profile, files)], { type: 'application/javascript' }),
   )
 
   try {
     return {
-      worker: new Worker(`${blobUrl}#${encodeURIComponent(wasmPath)}`),
+      worker: new Worker(`${blobUrl}#${encodeURIComponent(files.wasm)}`),
       blobUrl,
     }
   } catch (error) {

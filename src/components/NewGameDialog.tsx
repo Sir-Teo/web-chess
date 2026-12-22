@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useModalFocus } from '../hooks/useModalFocus'
 import type { AiDifficulty } from '../hooks/useAiPlayer'
+import type { HumanModelCard as HumanModelCardPart } from './HumanModelCard'
 import { DIFFICULTY_LABELS } from '../hooks/useAiPlayer'
 import { TIME_CONTROL_PRESETS } from '../engine/chessClock'
 import { SIDE_CHOICES, resolveSideChoice, type SideChoice } from '../engine/sideChoice'
@@ -50,6 +51,9 @@ const DIFFICULTY_DESCRIPTIONS: Record<AiDifficulty, string> = {
 }
 
 import * as React from 'react'
+
+const HumanModelCard = React.lazy<typeof HumanModelCardPart>(() => import('./HumanModelCard')
+    .then(module => ({ default: module.HumanModelCard }), () => ({ default: () => <></> })))
 
 const MODE_OPTIONS: { value: GameMode; icon: React.ReactNode; label: string; description: string }[] = [
     { value: 'human-vs-human', icon: <IconUsers />, label: 'Human vs Human', description: 'Share one device' },
@@ -224,6 +228,7 @@ export function NewGameDialog({
                                 <span>{DIFFICULTY_LABELS[8]}</span>
                             </div>
                             <p className="difficulty-desc">{DIFFICULTY_DESCRIPTIONS[difficulty]}</p>
+                            {difficulty < 2 && <React.Suspense fallback={null}><HumanModelCard choice="opponent" /></React.Suspense>}
                         </div>
                     )}
                 </div>

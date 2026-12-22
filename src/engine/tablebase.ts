@@ -43,6 +43,8 @@ export type TablebaseResult = {
 }
 
 const TABLEBASE_URL = 'https://tablebase.lichess.org/standard'
+/** The most pieces `offlineTables.ts` can answer for. */
+export const OFFLINE_TABLE_PIECES = 4
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000
 const CACHE_STORAGE_KEY = 'webchess:tablebase-cache:v1'
 const CACHE_ENTRY_LIMIT = 80
@@ -357,6 +359,18 @@ export async function fetchTablebase(fen: string, signal?: AbortSignal): Promise
 
   const cached = readCacheEntry(fen)
   if (cached) return cached.payload
+
+  // With the tables installed the answer is here already, connection or not.
+  // Anything that goes wrong with them leaves the question to Lichess.
+  if (typeof caches !== 'undefined' && tablebasePieceCount(fen) <= OFFLINE_TABLE_PIECES) {
+    const local = await import('./offlineTables')
+      .then(({ probeTables }) => probeTables(normalizeTablebaseFen(fen))).catch(() => null)
+    throwIfAborted(signal)
+    if (local) {
+      writeCached(fen, local)
+      return local
+    }
+  }
 
   const response = await fetchLichessResource(buildUrl(fen), {
     signal,

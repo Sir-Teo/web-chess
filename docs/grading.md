@@ -146,6 +146,25 @@ Every note needs a full review search behind both moves it reads.
 - A Miss is judged against the grade alone; it does not ask whether the chance
   was easy to see.
 
+## Tricky moves need the human model
+
+With the optional [human model](stockfish.md#the-human-model) installed, a review
+also lists tricky moves. A move is tricky when all of these hold:
+
+1. It is graded Book, Best, Excellent or Good.
+2. The opponent's reply is a mistake or a blunder.
+3. Maia estimates that at least 30% of players at the rating you chose would
+   have made that same reply.
+
+Both moves need a full review search. The list changes no grade and no count,
+and names the share it is based on. On 336 serious mistakes from Lichess games,
+22% passed the third rule. 5...exd5 in the Elephant Trap is tricky: Maia expects
+56% of players rated 1100 to take the pawn with 6.Nxd5, which loses a piece.
+
+What this misses: a trap the opponent did not fall into is not listed, and
+neither is one they fell into in an unusual way. Chess.com's note of the same
+name has no published rule, so the two will differ.
+
 ## Every mistake and blunder says why, from engine facts only
 
 Standing at a mistake or a blunder, the Key moments card says why it was one in

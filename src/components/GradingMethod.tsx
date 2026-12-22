@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { GRADING_LADDER, MIN_REVIEW_GRADING_DEPTH } from '../engine/analysis'
 import { BRILLIANT_MIN_OFFER, BRILLIANT_MIN_WIN_PERCENT_AFTER } from '../engine/coachNotes'
+import { TRICKY_MIN_CHANCE } from '../human/humanInsights'
 import { REVIEW_LABELS } from '../engine/reviewLabels'
 import './GradingMethod.css'
 
@@ -64,6 +65,11 @@ export const GradingMethod = memo(function GradingMethod() {
       </p>
       <p><strong>Coach notes</strong> appear beside the grade in Coach view only, and change no count:</p>
       <Terms items={NOTES} />
+      <p>
+        <strong>Tricky moves</strong> are listed only with the optional human model installed: sound moves
+        the opponent answered with a mistake or blunder that at least {TRICKY_MIN_CHANCE * 100}% of players at
+        your chosen rating would also have made, as Maia estimates it.
+      </p>
     </details>
   )
 })

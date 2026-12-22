@@ -101,6 +101,10 @@ Lab loads the Chess960 rules library only when its separate board opens.
   an iPad says it is a Mac, so this goes by the browser engine. Both
   the analysis engine and the opponent fall back to single-threaded, and say
   so, if the threaded build cannot start.
+- `engine/engineFiles.ts` picks the files: our relaxed-SIMD build
+  (`scripts/engine`) where the browser can run it, else the npm package's. Our
+  Full builds take the network from a file of its own, cut out of the published
+  WebAssembly once and kept for both (`engine/engineNetwork.ts`).
 - The analysis engine does not run in Play, where the app opens. After the
   first key or pointer press there, the browser fetches the analysis build's
   loader and WebAssembly in idle time, at low priority and once
@@ -213,6 +217,17 @@ page given a turn every 12 ms or so. Replaying a game is nearly all the cost
 visit (`engine/insightsBrowser.ts`): reopening Insights, or adding a name,
 reads only what it has not read before.
 
+## The human model
+
+`src/human` is Maia: which move players of a rating make. `humanNet.ts` reads
+the authors' files and evaluates them (`convolve.c` is its one hot loop, built
+by `npm run human:kernel`), `humanModel.ts` downloads them and runs them in a
+worker, and three small modules use the answer: `humanInsights.ts` for a review,
+`mistakeLikelihood.ts` for the deck's order and `humanOpponent.ts` for Learner
+and Beginner. All of it loads on demand, and everything works without it. It
+never feeds a grade. For the opponent it picks the move and Stockfish searches
+only that move, so clocks, cancelling and the nudges are the same either way.
+
 ## Storage and services
 
 | What | Where | Module |
@@ -223,6 +238,7 @@ reads only what it has not read before.
 | Cloud eval, tablebase, opening caches | localStorage, bounded | `engine/storageCache.ts` |
 | Saved reviews (up to 200) | IndexedDB | `engine/savedReviewStorage.ts` |
 | Background review list | IndexedDB, one transaction per change; a localStorage flag says one is waiting | `engine/bulkReviewStorage.ts` |
+| Endgame tables and the human model, both optional | Cache Storage, checked by SHA-256 when stored and when read | `engine/offlineTables.ts`, `human/humanModel.ts` |
 | Mistake deck: cards, practice days, removed cards | IndexedDB, one transaction per change | `engine/deckStorage.ts` |
 | Your openings: how each game began, added lines, chosen moves | IndexedDB, one transaction per change | `engine/repertoireStorage.ts` |
 

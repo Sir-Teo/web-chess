@@ -1,5 +1,5 @@
 // Opt-in network test. Run after a production build. One isolated browser
-// context, two real Full downloads, no credentials or user game data.
+// context, one real Full download, no credentials or user game data.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
@@ -39,13 +39,18 @@ try {
   await page.goto(server.resolvedUrls.local[0])
   await page.waitForFunction(() => navigator.serviceWorker.controller && crossOriginIsolated)
   await click('Engine Lab')
-  await text('Offline engines and networks').click()
+  await text('Offline engines and tables').click()
   await page.getByRole('button', { name: /Install Full Single/ }).click()
   await text('Verified and available offline.').waitFor({ timeout: 150000 })
   console.log('Verified and installed Full Single.')
+  // The two share one network, so the second is a small download.
+  await text('Under 1 MB more').waitFor()
   await page.getByRole('button', { name: /Install Full Multi/ }).click()
   await text('Verified and available offline.').nth(1).waitFor({ timeout: 150000 })
   console.log('Verified and installed Full Multi.')
+  await page.getByRole('button', { name: 'Install endgame tables' }).click()
+  await text('Verified and available offline.').nth(2).waitFor({ timeout: 60000 })
+  console.log('Verified and installed the endgame tables.')
   await page.evaluate(() => {
     localStorage.setItem('webchess:engine-preferences:v1', 'private')
     const key = 'webchess:analysis-settings:v1'
@@ -114,7 +119,12 @@ try {
   assert.match(status, /([1-9]\d*)\/\1 accepted/)
   console.log(status)
   await click('Engine Lab')
-  await text('Offline engines and networks').click()
+  await text('Offline engines and tables').click()
+  const endgame = await context.newPage()
+  await endgame.goto(server.resolvedUrls.local[0] + '#fen=' + encodeURIComponent('8/8/8/8/8/2k5/2p5/K6R w - - 0 1'))
+  await endgame.getByText('4 pieces · Win · DTZ 7').waitFor({ timeout: 30000 })
+  await endgame.close()
+  console.log('Offline endgame tables answered.')
   const play = await context.newPage()
   await play.addInitScript(() => {
     localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({

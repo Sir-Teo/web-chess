@@ -1,0 +1,13 @@
+[
+{"fen":"8/8/8/8/8/2k5/2p5/K6R w - - 0 1","category":"win","dtz":7,"moves":[["a1a2","loss",-6],["h1f1","loss",-6],["h1g1","loss",-6],["h1c1","loss",-10],["h1h3","loss",-10],["h1b1","draw",0],["h1e1","draw",0],["h1h2","win",1],["h1d1","win",1],["h1h4","win",1],["h1h5","win",1],["h1h6","win",1],["h1h7","win",1],["h1h8","win",1]]},
+{"fen":"4k3/8/8/8/8/8/3P4/3K4 w - - 0 1","category":"win","dtz":9,"moves":[["d1c2","loss",-8],["d1e2","loss",-8],["d2d3","draw",0],["d2d4","draw",0],["d1c1","draw",0],["d1e1","draw",0]]},
+{"fen":"4k3/8/8/8/8/8/3P4/3K4 b - - 0 1","category":"draw","dtz":0,"moves":[["e8d7","draw",0],["e8e7","draw",0],["e8f7","win",13],["e8d8","win",9],["e8f8","win",9]]},
+{"fen":"8/8/3k4/8/8/3K4/2BN4/8 w - - 0 1","category":"win","dtz":51,"moves":[["d3d4","loss",-50],["d2f3","loss",-52],["d2e4","loss",-52],["c2b3","loss",-52],["d3c4","loss",-52],["d3e4","loss",-52],["d2f1","loss",-54],["d2c4","loss",-54],["c2b1","loss",-54],["c2d1","loss",-54],["c2a4","loss",-54],["d3c3","loss",-54],["d3e3","loss",-54],["d2b1","loss",-56],["d2b3","loss",-56],["d3e2","loss",-56]]},
+{"fen":"8/8/3k4/8/8/3K4/2BN4/8 w - - 60 1","category":"cursed-win","dtz":51,"moves":[["d3d4","blessed-loss",-50],["d2f3","blessed-loss",-52],["d2e4","blessed-loss",-52],["c2b3","blessed-loss",-52],["d3c4","blessed-loss",-52],["d3e4","blessed-loss",-52],["d2f1","blessed-loss",-54],["d2c4","blessed-loss",-54],["c2b1","blessed-loss",-54],["c2d1","blessed-loss",-54],["c2a4","blessed-loss",-54],["d3c3","blessed-loss",-54],["d3e3","blessed-loss",-54],["d2b1","blessed-loss",-56],["d2b3","blessed-loss",-56],["d3e2","blessed-loss",-56]]},
+{"fen":"8/8/8/8/8/k7/7p/K7 w - - 0 1","category":"loss","dtz":-2,"moves":[["a1b1","win",1]]},
+{"fen":"7k/5Q2/8/8/8/8/8/K7 b - - 0 1","category":"draw","dtz":0,"moves":[]},
+{"fen":"k7/8/1K6/8/8/8/8/7R w - - 0 1","category":"win","dtz":1,"moves":[["h1h8","loss",-1],["h1d1","loss",-2],["h1e1","loss",-2],["h1f1","loss",-2],["h1g1","loss",-2],["h1h2","loss",-2],["h1h3","loss",-2],["h1h4","loss",-2],["h1h5","loss",-2],["h1h6","loss",-2],["h1h7","loss",-2],["b6c7","loss",-2],["h1a1","loss",-4],["h1b1","loss",-4],["h1c1","loss",-4],["b6a6","loss",-4],["b6c6","loss",-4],["b6b5","loss",-8],["b6a5","loss",-10],["b6c5","loss",-10]]},
+{"fen":"8/8/8/3pP3/8/8/4k1K1/8 w - d6 0 1","category":"win","dtz":1,"moves":[["e5d6","loss",-2],["e5e6","loss",-2],["g2g3","loss",-2],["g2g1","loss",-2],["g2h3","loss",-2],["g2h1","loss",-2],["g2h2","loss",-2]]},
+{"fen":"8/8/8/8/8/3k4/3p4/3K4 w - - 0 1","category":"draw","dtz":0,"moves":[]},
+{"fen":"8/8/8/2k5/8/8/1p6/1K5N w - - 99 80","category":"draw","dtz":0,"moves":[["b1b2","draw",0],["h1f2","draw",0],["h1g3","draw",0],["b1a2","draw",0],["b1c2","draw",0]]}
+]

@@ -1,7 +1,10 @@
 import './EnginePreferences.css'
 import { useEffect, useId, useRef, useState } from 'react'
+import { installTables, OFFLINE_TABLES_BYTES, removeTables, tablesInstalled } from '../engine/offlineTables'
+import { HumanModelCard } from './HumanModelCard'
+import { OptionalDownload } from './OptionalDownload'
 import { useEnginePreferences } from '../engine/enginePreferences'
-import { installEngine, installed, removeEngine } from '../engine/installedEngine'
+import { installEngine, installed, installSize, removeEngine } from '../engine/installedEngine'
 import build from '../engine/localStockfishBuild.json'
 import { IconDownload, IconBooks } from './icons'
 import { nativeRuntime, engineProfiles, canRunThreads, type EngineCapabilities, type EngineProfileId, type EngineProfile } from '../engine/profiles'
@@ -12,20 +15,27 @@ type DownloadProps = {
   onSelect: (id: EngineProfileId) => void
 }
 
-function Download({ profile, offline, capabilities, active, onSelect }: DownloadProps & { profile: EngineProfile; offline: boolean }) {
+function Download({ profile, offline, revision, onChange, capabilities, active, onSelect }: DownloadProps & {
+  profile: EngineProfile; offline: boolean; revision: number; onChange: () => void
+}) {
   const supported = !profile.requiresIsolation || canRunThreads(capabilities)
   const [checking, setChecking] = useState(true)
   const [ready, setReady] = useState(false)
+  const [size, setSize] = useState<number | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const [message, setMessage] = useState('')
   const request = useRef<AbortController | null>(null)
   useEffect(() => {
     let live = true
-    installed(profile).then(value => { if (live) setReady(value) }).catch(() => {
+    Promise.all([installed(profile), installSize(profile)]).then(([value, bytes]) => {
+      if (live) { setReady(value); setSize(bytes) }
+    }).catch(() => {
       if (live) setMessage('Offline storage is unavailable in this browser.')
     }).finally(() => { if (live) setChecking(false) })
-    return () => { live = false; request.current?.abort() }
-  }, [profile])
+    return () => { live = false }
+    // `revision`: installing or removing one Full engine changes what the other costs.
+  }, [profile, revision])
+  useEffect(() => () => { request.current?.abort() }, [])
   useEffect(() => { if (offline) request.current?.abort() }, [offline])
 
   async function update() {
@@ -37,6 +47,7 @@ function Download({ profile, offline, capabilities, active, onSelect }: Download
       if (ready) await removeEngine(profile)
       else await installEngine(profile, controller.signal, setProgress)
       setReady(!ready)
+      onChange()
       setMessage(ready ? 'Removed.' : 'Verified and available offline.')
     } catch (error) {
       setMessage(controller.signal.aborted ? 'Cancelled.' : error instanceof Error ? error.message : 'Storage failed.')
@@ -50,7 +61,7 @@ function Download({ profile, offline, capabilities, active, onSelect }: Download
   const busy = progress !== null
   return <div className="engine-download">
     <strong>{label}</strong>
-    <span>{ready ? active === profile.id ? 'In use · Saved offline' : 'Saved offline' : checking ? 'Checking…' : '99 MB'}</span>
+    <span>{ready ? active === profile.id ? 'In use · Saved offline' : 'Saved offline' : checking ? 'Checking…' : size === null || size > 2e6 ? '99 MB' : 'Under 1 MB more'}</span>
     {!supported && <p>Multiple threads are unavailable here. Choose Full Single on this browser.</p>}
     {busy && !ready && <progress aria-label={label + ' download'} max={100} value={progress} />}
     <div className="runtime-actions">
@@ -67,6 +78,7 @@ function Download({ profile, offline, capabilities, active, onSelect }: Download
 
 export function EngineDownloads(props: DownloadProps) {
   const preferences = useEnginePreferences()
+  const [revision, setRevision] = useState(0)
   if (nativeRuntime) {
     const count = nativeRuntime.tables.match(/Found (\d+) WDL and (\d+) DTZ/)
     return <details>
@@ -82,12 +94,16 @@ export function EngineDownloads(props: DownloadProps) {
     </details>
   }
   return <details>
-    <summary><IconDownload aria-hidden="true"/><span>Offline engines and networks</span></summary>
+    <summary><IconDownload aria-hidden="true"/><span>Offline engines and tables</span></summary>
     <p>Lite comes with the app. Save a Full engine here, then use it for analysis. Stay in Engine Lab until verification finishes.</p>
     {preferences.privateMode && <p role="status">Downloads paused. Turn off Local only in Settings → Engine and privacy to install a new engine.</p>}
     {engineProfiles.filter(profile => profile.strength === 'full').map(profile =>
-      <Download key={profile.id} profile={profile} offline={preferences.privateMode} {...props} />)}
-    <p>Removing files keeps the current search running. Each download includes its network and is verified with SHA-256.</p>
+      <Download key={profile.id} profile={profile} offline={preferences.privateMode} revision={revision} onChange={() => setRevision(value => value + 1)} {...props} />)}
+    <OptionalDownload label="Endgame tables" bytes={OFFLINE_TABLES_BYTES} offline={preferences.privateMode}
+      help="The exact result of every ending with four pieces or fewer, without a connection."
+      installed={tablesInstalled} install={installTables} remove={removeTables} />
+    <HumanModelCard choice="both" />
+    <p>Removing files keeps the current search running. Both Full engines share one 98 MB network. Every file is verified with SHA-256.</p>
     <p>Stockfish.js {build.version} · Lite {build.liteNet} · Full {build.fullNet}</p>
     <a href={import.meta.env.BASE_URL + 'engine/source.txt'} target="_blank" rel="noreferrer">Engine source</a>
     {' · '}<a href={import.meta.env.BASE_URL + 'engine/Copying.txt'} target="_blank" rel="noreferrer">GPLv3</a>

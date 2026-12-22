@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createEngineProcess } from './engineProcess'
 import { createStockfishWorker, engineWorkerBootstrapSource } from './stockfishWorker'
-import { deriveWasmPath, engineProfiles, profileById, type EngineProfile } from './profiles'
+import { engineFiles } from './engineFiles'
+import { engineProfiles, profileById, type EngineProfile } from './profiles'
 
 type WorkerStub = { url: string; terminate: () => void }
 
@@ -63,7 +64,7 @@ describe('Stockfish worker bootstrap', () => {
       expect(url.startsWith('blob:')).toBe(true)
       // stockfish.js reads `window` during startup, and a worker has none.
       expect(source).toContain('self.window = self')
-      expect(source).toContain(profile.workerPath)
+      expect(source).toContain(engineFiles(profile).script)
     }
   })
 
@@ -89,8 +90,8 @@ describe('Stockfish worker bootstrap', () => {
 
   it('hands each pthread the same wasm URL its parent was given', () => {
     const profile = profileById('lite-multi-local')
-    const source = engineWorkerBootstrapSource(profile)
-    const wasmUrl = new URL(deriveWasmPath(profile.workerPath), globalThis.location?.href ?? 'http://localhost/').toString()
-    expect(source).toContain(encodeURIComponent(wasmUrl))
+    for (const files of [engineFiles(profile, true), engineFiles(profile, false)]) {
+      expect(engineWorkerBootstrapSource(profile, files)).toContain(encodeURIComponent(files.wasm))
+    }
   })
 })

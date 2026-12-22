@@ -1,0 +1,109 @@
+{
+  "version": "19.0.2",
+  "repository": "https://github.com/nmrugg/stockfish.js",
+  "commit": "6ab3d63f7fe06d609b113f1caff2eac039542843",
+  "emscripten": "7.0.5",
+  "liteNet": {
+    "file": "nn-61e7af4bb97d.nnue",
+    "sha256": "61e7af4bb97d51eeeb25d322916f86513b5cd3a827ce189c98c6e31946f99e5b"
+  },
+  "fullNet": {
+    "file": "nn-1a298aa575a0.nnue"
+  },
+  "variants": {
+    "lite-single-relaxed": {
+      "args": [
+        "--lite",
+        "--single-threaded"
+      ],
+      "env": {},
+      "relaxed": true,
+      "files": {
+        "stockfish-19-lite-single-relaxed.js": {
+          "size": 51314,
+          "sha256": "c0b7be8d257a6f7ec8362762011f05e2bb0afaef99130628c4956a81a3731dc7"
+        },
+        "stockfish-19-lite-single-relaxed.wasm": {
+          "size": 1832553,
+          "sha256": "f11a9f4edfc09afd77602cc05c347de7d4fcc224019c901871dcc1be527d5ee7"
+        }
+      }
+    },
+    "lite-relaxed": {
+      "args": [
+        "--lite"
+      ],
+      "env": {},
+      "relaxed": true,
+      "files": {
+        "stockfish-19-lite-relaxed.js": {
+          "size": 56276,
+          "sha256": "72471c7546979065df6172f8bda2de0869a195a4680bae4379627662ea512fb7"
+        },
+        "stockfish-19-lite-relaxed.wasm": {
+          "size": 1687933,
+          "sha256": "6f633c08b8e071b92e185bb1c2ad867ba87c6c1b21fc187e8143be63a6f91c04"
+        }
+      }
+    },
+    "single-relaxed": {
+      "args": [
+        "--single-threaded"
+      ],
+      "env": {
+        "WEBCHESS_EXTERNAL_NET": "yes"
+      },
+      "relaxed": true,
+      "files": {
+        "stockfish-19-single-relaxed.js": {
+          "size": 51853,
+          "sha256": "d7407bf1e68a276f851e624cb828704dcbe656fa3ee84c405d859831a9b12ab5"
+        },
+        "stockfish-19-single-relaxed.wasm": {
+          "size": 728657,
+          "sha256": "0ccaf19fb5bb1c8a0d602ade336de8ef2d738f86bf541be747e9cec46d615470"
+        }
+      }
+    },
+    "relaxed": {
+      "args": [],
+      "env": {
+        "WEBCHESS_EXTERNAL_NET": "yes"
+      },
+      "relaxed": true,
+      "files": {
+        "stockfish-19-relaxed.js": {
+          "size": 56850,
+          "sha256": "a55e57d2d833fdc5609ce21cae2030981093fe183c39520adfddf1d7a31bb402"
+        },
+        "stockfish-19-relaxed.wasm": {
+          "size": 588030,
+          "sha256": "964295d6ae6050c6961642e47c2c5a046022b10853475a9bf3c25049c7f92cad"
+        }
+      }
+    },
+    "tables": {
+      "args": [
+        "--lite",
+        "--single-threaded",
+        "--keep-syzygy"
+      ],
+      "env": {
+        "WEBCHESS_EXTERNAL_NET": "yes",
+        "WEBCHESS_TABLES": "yes",
+        "WEBCHESS_NO_ASYNCIFY": "yes"
+      },
+      "relaxed": false,
+      "files": {
+        "stockfish-19-tables.js": {
+          "size": 61292,
+          "sha256": "f650905070d8f27b43453933c36321f599011a0538f6f8b1485f0260d56d4cc4"
+        },
+        "stockfish-19-tables.wasm": {
+          "size": 569157,
+          "sha256": "d5cd5f66b719def9c0131d91dbfca734b437e03300ee6cfaf4f0ba4103d423fc"
+        }
+      }
+    }
+  }
+}

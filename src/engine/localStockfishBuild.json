@@ -2,6 +2,12 @@
   "version": "19.0.2",
   "liteNet": "nn-61e7af4bb97d",
   "fullNet": "nn-1a298aa575a0",
+  "fullNetwork": {
+    "from": "stockfish-19-single.wasm",
+    "address": 35488,
+    "size": 98511183,
+    "sha256": "1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2"
+  },
   "assets": {
     "stockfish-19-lite-single.js": {
       "size": 28360,
@@ -34,6 +40,46 @@
     "stockfish-19.wasm": {
       "size": 99076105,
       "sha256": "a599d78d72e0722d8895be84aca8b492d12e8bba3cdfcbcbc4a64017888c6667"
+    },
+    "stockfish-19-lite-single-relaxed.js": {
+      "size": 51314,
+      "sha256": "c0b7be8d257a6f7ec8362762011f05e2bb0afaef99130628c4956a81a3731dc7"
+    },
+    "stockfish-19-lite-single-relaxed.wasm": {
+      "size": 1832553,
+      "sha256": "f11a9f4edfc09afd77602cc05c347de7d4fcc224019c901871dcc1be527d5ee7"
+    },
+    "stockfish-19-lite-relaxed.js": {
+      "size": 56276,
+      "sha256": "72471c7546979065df6172f8bda2de0869a195a4680bae4379627662ea512fb7"
+    },
+    "stockfish-19-lite-relaxed.wasm": {
+      "size": 1687933,
+      "sha256": "6f633c08b8e071b92e185bb1c2ad867ba87c6c1b21fc187e8143be63a6f91c04"
+    },
+    "stockfish-19-single-relaxed.js": {
+      "size": 51853,
+      "sha256": "d7407bf1e68a276f851e624cb828704dcbe656fa3ee84c405d859831a9b12ab5"
+    },
+    "stockfish-19-single-relaxed.wasm": {
+      "size": 728657,
+      "sha256": "0ccaf19fb5bb1c8a0d602ade336de8ef2d738f86bf541be747e9cec46d615470"
+    },
+    "stockfish-19-relaxed.js": {
+      "size": 56850,
+      "sha256": "a55e57d2d833fdc5609ce21cae2030981093fe183c39520adfddf1d7a31bb402"
+    },
+    "stockfish-19-relaxed.wasm": {
+      "size": 588030,
+      "sha256": "964295d6ae6050c6961642e47c2c5a046022b10853475a9bf3c25049c7f92cad"
+    },
+    "stockfish-19-tables.js": {
+      "size": 61292,
+      "sha256": "f650905070d8f27b43453933c36321f599011a0538f6f8b1485f0260d56d4cc4"
+    },
+    "stockfish-19-tables.wasm": {
+      "size": 569157,
+      "sha256": "d5cd5f66b719def9c0131d91dbfca734b437e03300ee6cfaf4f0ba4103d423fc"
     }
   }
 }

@@ -1,0 +1,36 @@
+.human-insights > details,
+.human-model-card {
+  font-size: .8rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.human-insights > details {margin-top: .5rem}
+.human-insights summary {
+  min-height: 1.75rem;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.human-insights > div > p {margin: .4rem 0 0}
+.human-model-card {margin-top: .5rem}
+.human-model-choice {display: block; margin: .25rem 0 .6rem}
+.human-model-choice select {
+  min-height: 2rem;
+  padding: 0 .4rem;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  font: inherit;
+}
+.human-model-card .engine-download p {margin: .4rem 0 0}
+.human-model-card .runtime-actions button {
+  width: 100%;
+  min-height: 2rem;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  font: inherit;
+  cursor: pointer;
+}

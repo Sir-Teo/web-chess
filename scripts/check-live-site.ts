@@ -46,8 +46,18 @@ const STOCKFISH_BUILD = JSON.parse(readFileSync(new URL('../src/engine/localStoc
 }
 const STOCKFISH_MAJOR = STOCKFISH_BUILD.version.split('.')[0]
 
+/** Built by scripts/engine and served from here; the other Full files stay on the CDN. */
+const OWN_ENGINE = /-(?:relaxed|tables)\.(?:js|wasm)$/
+
 /** Files outside assets/ the app cannot work without, and the type each must be served as. */
 export const REQUIRED_FILES: ReadonlyArray<readonly [path: string, type: RegExp]> = [
+  // The builds most browsers run, the Full engines' code, and the endgame prober.
+  ...['lite-relaxed', 'lite-single-relaxed', 'relaxed', 'single-relaxed', 'tables'].flatMap(name => [
+    [`engine/stockfish-${STOCKFISH_MAJOR}-${name}.js`, /javascript/],
+    [`engine/stockfish-${STOCKFISH_MAJOR}-${name}.wasm`, /^application\/wasm/],
+  ] as const),
+  ['tables/syzygy-3-4.bin', /./],
+  ...[1100, 1300, 1500, 1700, 1900].map(level => [`human/maia-${level}.bin`, /./] as const),
   [`engine/stockfish-${STOCKFISH_MAJOR}-lite.js`, /javascript/],
   [`engine/stockfish-${STOCKFISH_MAJOR}-lite.wasm`, /^application\/wasm/],
   [`engine/stockfish-${STOCKFISH_MAJOR}-lite-single.js`, /javascript/],
@@ -153,7 +163,7 @@ export async function checkLiveSite(
   checks.forEach(([path, type], index) => expectOk(path, responses[index], type))
   if (verifyEngines) {
     for (const [name, asset] of Object.entries(STOCKFISH_BUILD.assets)) {
-      if (!name.includes('-lite')) continue
+      if (!OWN_ENGINE.test(name) && !name.includes('-lite')) continue
       const response = await request('engine/' + name + '?v=' + STOCKFISH_BUILD.version)
       if (!response) continue
       try {

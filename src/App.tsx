@@ -1892,7 +1892,8 @@ function App() {
   const cloudEvalStatusRef = useRef<HTMLParagraphElement>(null)
   const tablebase = useTablebase({
     fen,
-    enabled: !enginePrefs.privateMode && workspaceMode === 'analysis',
+    enabled: workspaceMode === 'analysis',
+    localOnly: enginePrefs.privateMode,
   })
   const {
     error: cloudEvalError,
@@ -8663,6 +8664,7 @@ function App() {
                   {showsReviewReport && (
                     <KeyMoments
                       moments={reviewKeyMoments}
+                      rows={reviewRows}
                       accuracy={headlineAccuracy}
                       readerSide={readerSide}
                       boardNodeIndex={boardNodeIndex}

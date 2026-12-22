@@ -5,6 +5,7 @@ import {
   hasCachedTablebaseMiss,
   isTablebaseEligible,
   normalizeTablebaseFen,
+  OFFLINE_TABLE_PIECES,
   tablebasePieceCount,
   type TablebaseResult,
 } from '../engine/tablebase'
@@ -16,13 +17,25 @@ const LOCAL_TABLEBASE_LIMIT = 80
 type UseTablebaseArgs = {
   fen: string
   enabled: boolean
+  /** Ask nobody: only the tables installed on this device may answer. */
+  localOnly?: boolean
   debounceMs?: number
 }
 
-export function useTablebase({ fen, enabled, debounceMs = 280 }: UseTablebaseArgs) {
+export function useTablebase({ fen, enabled, localOnly = false, debounceMs = 280 }: UseTablebaseArgs) {
   const fenKey = useMemo(() => normalizeTablebaseFen(fen), [fen])
   const pieceCount = useMemo(() => tablebasePieceCount(fenKey), [fenKey])
-  const eligible = enabled && isTablebaseEligible(fenKey)
+  const [tablesReady, setTablesReady] = useState(false)
+  const needsTables = enabled && localOnly && pieceCount <= OFFLINE_TABLE_PIECES
+  useEffect(() => {
+    if (!needsTables) return
+    let live = true
+    // Asked at each ending, so that tables installed a minute ago are found.
+    import('../engine/offlineTables').then(tables => tables.tablesInstalled())
+      .then(ready => { if (live) setTablesReady(ready) }, () => {})
+    return () => { live = false }
+  }, [needsTables, fenKey])
+  const eligible = enabled && isTablebaseEligible(fenKey) && (!localOnly || (needsTables && tablesReady))
   const cached = eligible ? getCachedTablebase(fenKey) : null
   const cachedMissing = eligible ? hasCachedTablebaseMiss(fenKey) : false
   const [resultByFen, setResultByFen] = useState<Record<string, TablebaseResult>>({})

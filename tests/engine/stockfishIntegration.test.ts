@@ -15,6 +15,7 @@ import { verifyAsset } from '../../src/engine/installedEngine'
 import { chess960Start, command960, move960, position960 } from '../../src/engine/chess960'
 import { summarizeReviewSearch } from '../../src/engine/reviewSearchSummary'
 import manifest from '../../src/engine/localStockfishBuild.json'
+import ownBuilds from '../../scripts/engine/builds.json'
 import cases from './perft19.json'
 
 describe('Stockfish 19 input boundaries', () => {
@@ -55,10 +56,12 @@ describe('Stockfish 19 input boundaries', () => {
 describe('engine integrity and reviews', () => {
   it('matches the installed package, manifest and each bundled Lite asset byte for byte', async () => {
     for (const [file, info] of Object.entries(manifest.assets)) {
-      const data = readFileSync('node_modules/stockfish/bin/' + file)
+      // Our own builds are not in the package: `scripts/engine/build.js` made them.
+      const own = Object.values(ownBuilds.variants).some(variant => file in variant.files)
+      const data = readFileSync((own ? 'public/engine/' : 'node_modules/stockfish/bin/') + file)
       expect(data.byteLength).toBe(info.size)
       expect(createHash('sha256').update(data).digest('hex')).toBe(info.sha256)
-      if (file.includes('-lite')) {
+      if (own || file.includes('-lite')) {
         const bytes = new Uint8Array(readFileSync('public/engine/' + file))
         await verifyAsset(file, bytes.buffer)
         bytes[0] ^= 1

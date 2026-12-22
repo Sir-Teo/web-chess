@@ -1,4 +1,4 @@
-import { useId, useMemo, type Ref } from 'react'
+import { lazy, Suspense, useId, useMemo, type Ref } from 'react'
 import type { PvMove, ReviewRow } from '../engine/analysis'
 import {
     KEY_MOMENT_GROUP_LABELS,
@@ -14,7 +14,11 @@ import { formatAccuracyValue } from '../engine/panelReadings'
 import { REVIEW_LABELS } from '../engine/reviewLabels'
 import { alreadyLosing, moveImpactLabel } from '../engine/reviewImpact'
 import { explainFault, needsWhyLine, type WhyLine, type WhyReading } from '../engine/whyLines'
+import type HumanInsightsPart from './HumanInsights'
 import { IconAlert, IconChevronLeft, IconChevronRight, IconPlay, IconShare } from './icons'
+
+/** With the human model and its download. An extra: a review whose extra will not load is still a review. */
+const HumanInsights = lazy<typeof HumanInsightsPart>(() => import('./HumanInsights').catch(() => ({ default: () => <></> })))
 
 /**
  * The top of a finished review: what happened, and the way back to it.
@@ -31,6 +35,8 @@ import { IconAlert, IconChevronLeft, IconChevronRight, IconPlay, IconShare } fro
 
 type Props = {
     moments: KeyMomentsData
+    /** Every row of the reviewed line, whatever the report is filtered to. */
+    rows: readonly ReviewRow[]
     /** Of the whole reviewed line, whatever the report below is filtered to. */
     accuracy: { white: number | null; black: number | null }
     /** Whose moves are the reader's, when that is known. */
@@ -82,7 +88,7 @@ const movePrefix = (row: ReviewRow) => (row.sideToMove === 'w' ? `${row.moveNumb
 const moveName = (row: ReviewRow) => `${movePrefix(row)} ${row.san}`
 
 export function KeyMoments({
-    moments, accuracy, readerSide, boardNodeIndex, reachable, experience, notes, hideAnswers, emptyCopy, onGoTo, onStep, onRowAction, onPractice, onPlayOut,
+    moments, rows, accuracy, readerSide, boardNodeIndex, reachable, experience, notes, hideAnswers, emptyCopy, onGoTo, onStep, onRowAction, onPractice, onPlayOut,
     positions, readings, onWhyPreview, onWhyPreviewEnd, onWhyPlay, onShare, ref,
 }: Props) {
     const headingId = useId()
@@ -104,6 +110,7 @@ export function KeyMoments({
         const why = explainFault(moment, before.fen, after.fen, readings.get(before.fen), readings.get(after.fen))
         return why ? [{ moment, why }] : []
     }), [boardNodeIndex, moments.all, positions, readings])
+    const explainedMoments = useMemo(() => explained.map(({ moment }) => moment), [explained])
     // Where a practice question is asked: the position before each fault with
     // an engine move to find. A line that starts there plays that move, so
     // while the answers are kept back it is kept back too -- the engine's own
@@ -238,6 +245,10 @@ export function KeyMoments({
                     )
                 })}
             </div>
+            <Suspense fallback={null}>
+                <HumanInsights rows={rows} mistakes={explainedMoments} positions={positions} moveName={moveName}
+                    reachable={reachable} onGoTo={onGoTo} />
+            </Suspense>
             {practicable > 0 && (
                 <button type="button" className="key-moments-practice" onClick={onPractice}>
                     <IconPlay aria-hidden="true" /> Practice {practicable === 1 ? 'this moment' : `these ${practicable} moments`}

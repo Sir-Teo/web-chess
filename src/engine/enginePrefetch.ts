@@ -1,4 +1,5 @@
-import { deriveWasmPath, toAbsoluteAssetUrl, type EngineProfile } from './profiles'
+import { engineFiles } from './engineFiles'
+import type { EngineProfile } from './profiles'
 
 /**
  * Download the engine while the reader is doing something else.
@@ -29,7 +30,8 @@ export type PrefetchConnection = {
 /** The engine files a profile loads, or none for one not served by this app. */
 export function engineFileUrls(profile: EngineProfile): string[] {
   if (profile.source !== 'local') return []
-  return [toAbsoluteAssetUrl(profile.workerPath), toAbsoluteAssetUrl(deriveWasmPath(profile.workerPath))]
+  const { script, wasm } = engineFiles(profile)
+  return [script, wasm]
 }
 
 /** Whether this connection should be spent on a download nobody has asked for yet. */

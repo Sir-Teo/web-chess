@@ -48,6 +48,8 @@ const baseUrl = import.meta.env.BASE_URL
  */
 const stockfishVersion = localStockfishBuild.version
 const stockfishMajor = stockfishVersion.split('.')[0]
+/** Where the self-hosted engine files are. */
+export const engineBase = `${baseUrl}engine/`
 const cdnBin = `https://unpkg.com/stockfish@${stockfishVersion}/bin`
 
 // Only the loopback launcher injects this capability. A static site never
@@ -94,7 +96,7 @@ export const engineProfiles: EngineProfile[] = nativeRuntime ? [{
   {
     id: 'full-single-cdn',
     name: 'Full Single (CDN)',
-    description: 'Full-strength single-thread profile from unpkg (~99MB wasm).',
+    description: 'Full-strength single-thread profile. Its network is a 99 MB download from unpkg.',
     workerPath: `${cdnBin}/stockfish-${stockfishMajor}-single.js`,
     strength: 'full',
     requiresIsolation: false,
@@ -103,7 +105,7 @@ export const engineProfiles: EngineProfile[] = nativeRuntime ? [{
   {
     id: 'full-multi-cdn',
     name: 'Full Multi (CDN)',
-    description: 'Strongest profile. Requires cross-origin isolation and larger download.',
+    description: 'Strongest profile. Requires cross-origin isolation and the same 99 MB network.',
     workerPath: `${cdnBin}/stockfish-${stockfishMajor}.js`,
     strength: 'full',
     requiresIsolation: true,

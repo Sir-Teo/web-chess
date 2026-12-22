@@ -17,6 +17,16 @@ https://tests.stockfishchess.org/nns?network_name=nn-1a298aa575a0
 Packaged JS and WASM files
 https://registry.npmjs.org/stockfish/-/stockfish-19.0.2.tgz
 
-Web Chess copies the unmodified Lite JS and WASM files from this package.
-Full profiles use the same package's unmodified Full binaries.
-Run npm ci and npm run sync:stockfish in the application checkout.
+stockfish-19-lite.* and stockfish-19-lite-single.* are this package's own
+files, unmodified, and so are the Full binaries loaded from unpkg.
+
+stockfish-19-lite-relaxed.*, stockfish-19-lite-single-relaxed.*,
+stockfish-19-relaxed.*, stockfish-19-single-relaxed.* and
+stockfish-19-tables.* are Web Chess's builds of the same source, modified in
+December 2026. The changes (scripts/engine/stockfish.patch), the build script
+(scripts/engine/build.js) and its pinned source, compiler and options
+(scripts/engine/builds.json) are in Web Chess's repository
+https://github.com/Sir-Teo/web-chess/tree/main/scripts/engine
+
+Endgame tables in ../tables are the Syzygy tables by Ronald de Man, from
+https://tablebase.lichess.ovh/tables/standard/

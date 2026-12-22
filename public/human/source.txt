@@ -1,0 +1,16 @@
+Maia: networks that predict the move a person of a given rating plays
+By Reid McIlroy-Young, Siddhartha Sen, Jon Kleinberg and Ashton Anderson,
+"Aligning Superhuman AI with Human Behavior: Chess as a Model System" (2020)
+
+maia-1100.bin to maia-1900.bin are the authors' own maia-1100.pb.gz to
+maia-1900.pb.gz, byte for byte. Only the names differ: servers send a .gz file
+in a way that has the browser unpack it, and its checksum would not match.
+They are from
+https://github.com/CSSLab/maia-chess/tree/749204cf5979ce7f8b0412e804a4ee7c83c49ff8/maia_weights
+
+Each was trained on Lichess games between players rated within 100 points of
+the number in its name, so the ratings are Lichess ratings.
+
+License: GNU General Public License, version 3 (Copying.txt)
+The code that evaluates them is Web Chess's own: src/human in
+https://github.com/Sir-Teo/web-chess

@@ -1,0 +1,258 @@
+diff --git a/build.js b/build.js
+index 2d6a3ef..b372801 100755
+--- a/build.js
++++ b/build.js
+@@ -414,7 +414,7 @@ function makeSymLink(origPath, newPath)
+ 
+ function fillInBlanks(code)
+ {
+-    code = code.replace("__YEAR__", (new Date()).getFullYear());
++    code = code.replace("__YEAR__", 2026);
+     code = code.replace("__VERSION__", stockfishVersionNumber);
+     return code;
+ }
+diff --git a/src/emscripten/credits-lite.js b/src/emscripten/credits-lite.js
+index 93108e5..287bf22 100644
+--- a/src/emscripten/credits-lite.js
++++ b/src/emscripten/credits-lite.js
+@@ -8,4 +8,6 @@
+  *
+  * Nets by Chris Bao (sscg13)
+  * https://tests.stockfishchess.org/nns?network_name=nn-61e7af4bb97d
++ * Modified by Web Chess, December 2026: see scripts/engine/stockfish.patch
++ * in its repository for the changes and how to build this file.
+  */
+diff --git a/src/emscripten/credits.js b/src/emscripten/credits.js
+index 93f391a..db95a61 100644
+--- a/src/emscripten/credits.js
++++ b/src/emscripten/credits.js
+@@ -5,4 +5,6 @@
+  *
+  * Based on Stockfish (c) T. Romstad, M. Costalba, J. Kiiski, G. Linscott and other contributors.
+  * https://github.com/official-stockfish/Stockfish
++ * Modified by Web Chess, December 2026: see scripts/engine/stockfish.patch
++ * in its repository for the changes and how to build this file.
+  */
+diff --git a/src/emscripten/extern-post.js b/src/emscripten/extern-post.js
+index bcdc5d3..239f7b1 100644
+--- a/src/emscripten/extern-post.js
++++ b/src/emscripten/extern-post.js
+@@ -578,6 +578,9 @@ if (isPthreadWorker) {
+                             postMessage("info WillOutputEngineDownloadProgress");
+                         } else if (event.data.progressPort) {
+                             progressPort = event.data.progressPort;
++                        } else if (event.data.tableFile) {
++                            /// An endgame table, for SyzygyPath "/". Only the build with tables has a file system to put it in.
++                            engine.FS.writeFile("/" + event.data.tableFile, new Uint8Array(event.data.bytes));
+                         } else {
+                             if (engine.processCommand) {
+                                 engine.processCommand(event.data);
+diff --git a/src/emscripten/network.js b/src/emscripten/network.js
+new file mode 100644
+index 0000000..b35cae2
+--- /dev/null
++++ b/src/emscripten/network.js
+@@ -0,0 +1,20 @@
++/// The network is not part of the .wasm: whoever starts the engine leaves it in
++/// self.stockfishNetwork, as bytes or a promise of them, before this runs.
++if (typeof ENVIRONMENT_IS_PTHREAD === "undefined" || !ENVIRONMENT_IS_PTHREAD) {
++    Module["preRun"] = [].concat(Module["preRun"] || [], function loadNetwork()
++    {
++        addRunDependency("network");
++        Promise.resolve(globalThis["stockfishNetwork"]).then(function (bytes)
++        {
++            globalThis["stockfishNetwork"] = null;
++            if (!bytes) {
++                throw new Error("No network was given to the engine.");
++            }
++            HEAPU8.set(new Uint8Array(bytes), _network_buffer(bytes.byteLength));
++            removeRunDependency("network");
++        }).catch(function (e)
++        {
++            setTimeout(function () { throw e; }, 1);
++        });
++    });
++}
+diff --git a/src/emscripten/wasm-makefile.mk b/src/emscripten/wasm-makefile.mk
+index cd9103f..0eecba6 100644
+--- a/src/emscripten/wasm-makefile.mk
++++ b/src/emscripten/wasm-makefile.mk
+@@ -83,7 +83,12 @@ EM_LDFLAGS  += -s EXPORT_NAME="Stockfish"
+ #EM_LDFLAGS  += -s NO_FILESYSTEM=1
+ #EM_LDFLAGS  += -s EXPORTED_FUNCTIONS="['_main','_command']"
+ 
+-EM_LDFLAGS  += -s EXPORTED_RUNTIME_METHODS=ccall
++ifeq ($(WEBCHESS_TABLES),yes)
++	EM_CXXFLAGS += -DWEBCHESS_TABLES
++	EM_LDFLAGS  += -s EXPORTED_RUNTIME_METHODS=ccall,FS -s FORCE_FILESYSTEM=1
++else
++	EM_LDFLAGS  += -s EXPORTED_RUNTIME_METHODS=ccall
++endif
+ #NOTE: Setting INCOMING_MODULE_JS_API *replaces* the default list (it does not
+ #extend it). `wasmBinary` was removed from the defaults in emscripten 6.0.2 and
+ #the Node.js loader supplies it for split builds, so we must re-list the other
+@@ -110,8 +115,12 @@ ifeq ($(WASM_SINGLE_THREADED),yes)
+ 	#EM_LDFLAGS += -s EXPORTED_FUNCTIONS="['_stop', '_ponderhit', '_main']"
+ 	# Add a second pre-js file.
+ 	#EM_LDFLAGS  += --pre-js emscripten/pre-single-threaded.js
++ifeq ($(WEBCHESS_NO_ASYNCIFY),yes)
++	EM_CXXFLAGS += -DWEBCHESS_NO_ASYNCIFY
++else
+ 	EM_LDFLAGS  += -s ASYNCIFY=1
+ 	EM_LDFLAGS  += -s ASYNCIFY_STACK_SIZE=10485760
++endif
+ 	#NOTE: Single-threaded uses the on-demand command() ccall (process_command),
+ 	#NOT the glue queue / loop() design (there is no (proxy) main thread). So
+ 	#glue.cpp is not needed and _command (not _uci) is exported.
+@@ -149,6 +158,12 @@ endif
+ # 0/1/N values so the link-time Closure compiler folds the branch checks in
+ # extern-post.js correctly. engineTotalBytes is left bare; build.js fills it in
+ # post-link (the wasm size is unknown until after linking).
++ifeq ($(WEBCHESS_EXTERNAL_NET),yes)
++	EM_CXXFLAGS += -DWEBCHESS_EXTERNAL_NET
++	EM_LDFLAGS  += --pre-js emscripten/network.js
++	EM_LDFLAGS  += -s INCOMING_MODULE_JS_API=wasmBinary,locateFile,print,printErr,instantiateWasm,wasmMemory,mainScriptUrlOrBlob,onExit,preRun
++endif
++
+ BUILD_FLAGS_JS = emscripten/build-flags.js
+ 
+ EM_LDFLAGS  += --extern-pre-js emscripten/extern-pre.js
+diff --git a/src/engine.cpp b/src/engine.cpp
+index 042b974..d86e9ea 100644
+--- a/src/engine.cpp
++++ b/src/engine.cpp
+@@ -32,6 +32,7 @@
+ 
+ #include "evaluate.h"
+ #include "misc.h"
++#include "movegen.h"
+ #include "nnue/network.h"
+ #include "nnue/nnue_common.h"
+ #include "numa.h"
+@@ -365,6 +366,36 @@ std::string Engine::visualize() const {
+     return ss.str();
+ }
+ 
++#ifdef WEBCHESS_TABLES
++std::string Engine::probe_tables() {
++    std::stringstream ss;
++
++    const auto probe = [&](const std::string& name) {
++        Tablebases::ProbeState wdlState = Tablebases::FAIL, dtzState = Tablebases::FAIL;
++        int                    wdl = 0, dtz = 0;
++        if (pos.count<ALL_PIECES>() <= Tablebases::MaxCardinality && !pos.can_castle(ANY_CASTLING))
++        {
++            wdl = Tablebases::probe_wdl(pos, &wdlState);
++            dtz = Tablebases::probe_dtz(pos, &dtzState);
++        }
++        ss << "info string tables " << name << ' '
++           << (wdlState == Tablebases::FAIL ? "?" : std::to_string(wdl)) << ' '
++           << (dtzState == Tablebases::FAIL ? "?" : std::to_string(dtz)) << '\n';
++    };
++
++    probe("position");
++    for (const auto& m : MoveList<LEGAL>(pos))
++    {
++        StateInfo st;
++        pos.do_move(m, st);
++        probe(UCIEngine::move(m, pos.is_chess960()));
++        pos.undo_move(m);
++    }
++    ss << "info string tables end";
++    return ss.str();
++}
++#endif
++
+ int Engine::get_hashfull(int maxAge) const { return tt.hashfull(maxAge); }
+ 
+ std::vector<std::pair<usize, usize>> Engine::get_bound_thread_count_by_numa_node() const {
+diff --git a/src/engine.h b/src/engine.h
+index 14f576f..7d03e35 100644
+--- a/src/engine.h
++++ b/src/engine.h
+@@ -114,6 +114,11 @@ class Engine {
+     std::string                          fen() const;
+     std::optional<PositionSetError>      flip();
+     std::string                          visualize() const;
++#ifdef WEBCHESS_TABLES
++    // One line for the position and one per legal move: WDL and DTZ for the
++    // side to move there, or "?" where a table is missing.
++    std::string probe_tables();
++#endif
+     std::vector<std::pair<usize, usize>> get_bound_thread_count_by_numa_node() const;
+     std::string                          get_numa_config_as_string() const;
+     std::string                          numa_config_information_as_string() const;
+diff --git a/src/nnue/network.cpp b/src/nnue/network.cpp
+index 44f844a..b120a49 100644
+--- a/src/nnue/network.cpp
++++ b/src/nnue/network.cpp
+@@ -46,7 +46,18 @@
+ //     const unsigned char *const gEmbeddedNNUEEnd;     // a marker to the end
+ //     const unsigned int         gEmbeddedNNUESize;    // the size of the embedded file
+ // Note that this does not work in Microsoft Visual Studio.
+-#ifdef __EMSCRIPTEN__
++#ifdef WEBCHESS_EXTERNAL_NET
++    // The network is not in this file: network.js puts it here before main().
++    #include <cstdlib>
++    #include <emscripten.h>
++    #include <iostream>
++static unsigned char* gEmbeddedNNUEData = nullptr;
++static unsigned int   gEmbeddedNNUESize = 0;
++extern "C" EMSCRIPTEN_KEEPALIVE unsigned char* network_buffer(unsigned int size) {
++    gEmbeddedNNUESize = size;
++    return gEmbeddedNNUEData = static_cast<unsigned char*>(std::malloc(size));
++}
++#elif defined(__EMSCRIPTEN__)
+ #ifdef USE_LITE_NET
+     #include "../emscripten/wasm_embedded_lite_network.h"
+ #else
+@@ -282,6 +293,21 @@ void Network::load_internal(EvalFile& evalFile) {
+         evalFile.current        = evalFile.defaultName;
+         evalFile.netDescription = description.value();
+     }
++#ifdef WEBCHESS_EXTERNAL_NET
++    #ifndef WEBCHESS_TABLES
++    // Network::verify() does nothing in the Wasm build, and an engine without
++    // its network answers every position with 0.
++    if (!description.has_value())
++    {
++        std::cerr << "The engine's network is missing or damaged." << std::endl;
++        std::abort();
++    }
++    #endif
++    // Read into its own arrays by now; the file's copy is 98 MB.
++    std::free(gEmbeddedNNUEData);
++    gEmbeddedNNUEData = nullptr;
++    gEmbeddedNNUESize = 0;
++#endif
+ }
+ 
+ 
+diff --git a/src/search.cpp b/src/search.cpp
+index b91d90b..688647c 100644
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -2129,7 +2129,7 @@ void SearchManager::check_time(Search::Worker& worker) {
+     TimePoint elapsed = tm.elapsed([&worker]() { return worker.threads.nodes_searched(); });
+     TimePoint tick    = worker.limits.startTime + elapsed;
+ 
+-#ifdef __EMSCRIPTEN_SINGLE_THREADED__
++#if defined(__EMSCRIPTEN_SINGLE_THREADED__) && !defined(WEBCHESS_NO_ASYNCIFY)
+     if (elapsed - lastElapsed >= 45) {
+         lastElapsed = elapsed;
+         emscripten_sleep(0);
+diff --git a/src/uci.cpp b/src/uci.cpp
+index f504f11..2516e74 100644
+--- a/src/uci.cpp
++++ b/src/uci.cpp
+@@ -174,6 +174,10 @@ std::string UCIEngine::process_cmd(const std::string& cmd) {
+         bench(is);
+     else if (token == BenchmarkCommand)
+         benchmark(is);
++#endif
++#ifdef WEBCHESS_TABLES
++    else if (token == "tables")
++        sync_cout << engine.probe_tables() << sync_endl;
+ #endif
+     else if (token == "d")
+         sync_cout << engine.visualize() << sync_endl;

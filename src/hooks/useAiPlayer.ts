@@ -766,6 +766,16 @@ export function useAiPlayer(enabled = true, full = false, nativeClock = false, p
                 if (tablebaseController.signal.aborted) return null
                 if (exactMove) return exactMove
 
+                // Learner and Beginner may play as people do (`humanOpponent.ts`).
+                // The model picks the move and Stockfish searches only that one,
+                // so the clock, a cancel and the reading for the nudge all stay.
+                const asked = cancelGenerationRef.current
+                const human = !hint && difficulty < 2
+                    ? await import('../human/humanOpponent').then(model =>
+                        model.humanOpponentMove(fen, difficulty as 0 | 1, history, budgetMs), () => null)
+                    : null
+                if (asked !== cancelGenerationRef.current) return null
+
                 const worker = workerRef.current
                 if (!worker || !isReadyRef.current || resolveRef.current) return null
                 if (ignoredBestMoveCountRef.current > 0) return null
@@ -810,7 +820,7 @@ export function useAiPlayer(enabled = true, full = false, nativeClock = false, p
                     searchLinesRef.current = new Map()
                     searchFenRef.current = fen
                     const position = buildPositionCommand(fen, history?.moves, history?.rootFen)
-                    const go = timedGo ?? aiGoCommand(difficulty, movetime)
+                    const go = (timedGo ?? aiGoCommand(difficulty, movetime)) + (human ? ` searchmoves ${human}` : '')
                     if (nativeRuntime && ponder && !hint && difficulty === 8) {
                         worker.postMessage('@play ' + JSON.stringify({ position, go }))
                     } else {

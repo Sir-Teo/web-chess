@@ -100,7 +100,7 @@ the lowest defaults show a recommendation instead of two identical presets.
 - **Device benchmark** runs three searches with fixed settings. Compare results
   on the same profile with other searches stopped. This measures engine speed,
   not playing strength.
-- **Offline engines and networks** in the browser verifies and saves the Full
+- **Offline engines and tables** in the browser verifies and saves the Full
   engines. Choose **Use Full Single** or **Use Full Multi** after installation.
   Online access is controlled under **Settings → Engine and privacy**.
 - **Local tablebases** in the native launcher shows detected files and launcher

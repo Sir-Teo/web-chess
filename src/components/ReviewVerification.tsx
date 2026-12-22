@@ -7,7 +7,8 @@ import { runReviewPool, type ReviewPoolRun } from '../engine/reviewPoolRunner'
 import { REVIEW_HASH_MB } from '../engine/reviewPool'
 import { REVIEW_SEARCH_CAP_MS } from '../engine/searchCaps'
 import { assetFor } from '../engine/installedEngine'
-import { nativeRuntime, deriveWasmPath, engineProfiles, profileById } from '../engine/profiles'
+import { engineFiles } from '../engine/engineFiles'
+import { nativeRuntime, engineProfiles, profileById } from '../engine/profiles'
 import manifest from '../engine/localStockfishBuild.json'
 
 type Props = {
@@ -76,8 +77,8 @@ export function ReviewVerification({ report, nodes, history, rows, onLower }: Pr
         network: nativeRuntime.network, binary: nativeRuntime.binary, tables: nativeRuntime.tables, commit: nativeRuntime.commit,
       } : known ? {
         network: profile.strength === 'lite' ? manifest.liteNet : manifest.fullNet,
-        wasm: assetFor(deriveWasmPath(profile.workerPath)).sha256,
-        loader: assetFor(profile.workerPath).sha256,
+        wasm: assetFor(engineFiles(profile).wasm).sha256,
+        loader: assetFor(engineFiles(profile).script).sha256,
       } : undefined,
       readings: [...report.evaluations.entries()].map(([fen, reading]) => ({
         fen, ...reading,

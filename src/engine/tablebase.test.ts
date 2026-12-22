@@ -124,6 +124,15 @@ describe('tablebase client', () => {
     expect(new URL(url).searchParams.get('fen')).toBe(normalizeTablebaseFen('8/8/8/8/8/8/4K3/6k1 w - - 0 1'))
   })
 
+  it('asks nobody in Local only mode, even when the installed tables cannot answer', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'webchess:engine-preferences:v1' ? 'private' : null, setItem: () => {} })
+    vi.stubGlobal('caches', { open: () => Promise.reject(new Error('damaged')) })
+    await expect(fetchTablebase('8/8/8/8/8/8/4K3/5k2 w - - 0 1')).rejects.toThrow('Local-only mode is on')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('fetches supported 8-piece op1 tablebase candidates', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,

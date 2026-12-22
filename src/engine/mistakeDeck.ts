@@ -273,8 +273,25 @@ export function byOpeningPriority(a: { opening?: OpeningCard }, b: { opening?: O
   return (y.leftAt ?? 0) - (x.leftAt ?? 0) || Number(y.left > 0) - Number(x.left > 0) || y.games - x.games
 }
 
-/** What to practise today. */
-export function deckQueue(cards: readonly DeckCard[], now: number, newPerDay = NEW_CARDS_PER_DAY): DeckQueue {
+/** Winning chances a mistake is taken to cost when its review did not record them. */
+const USUAL_LOSS: Record<DeckLabel, number> = { blunder: 25, miss: 15, mistake: 15, opening: 0 }
+
+/**
+ * What a new mistake costs a player at the reader's level, on average: how
+ * likely they are to make it, times what it loses. The likelihood is the
+ * human model's; a blunder nobody repeats comes after a habit.
+ */
+const expectedLoss = (card: DeckCard, likelihood: ReadonlyMap<string, number>) =>
+  (likelihood.get(card.id) ?? 0) * (card.context?.loss ?? USUAL_LOSS[card.label])
+
+/**
+ * What to practise today. With `likelihood`, how likely players at the
+ * reader's level are to make each mistake, by card, new mistakes come in the
+ * order of what they cost; without it, by their label.
+ */
+export function deckQueue(
+  cards: readonly DeckCard[], now: number, newPerDay = NEW_CARDS_PER_DAY, likelihood?: ReadonlyMap<string, number>,
+): DeckQueue {
   const today = localDay(now)
   const dueBy = endOfLocalDay(now)
   const due = cards
@@ -286,7 +303,8 @@ export function deckQueue(cards: readonly DeckCard[], now: number, newPerDay = N
   const introducedToday = cards.filter(card => card.introducedOn === today).length
   const mistakes = cards
     .filter(card => !card.schedule && !card.opening)
-    .sort((a, b) => LABEL_ORDER[a.label] - LABEL_ORDER[b.label] || b.games.length - a.games.length || a.addedAt - b.addedAt)
+    .sort((a, b) => (likelihood ? expectedLoss(b, likelihood) - expectedLoss(a, likelihood) : 0)
+      || LABEL_ORDER[a.label] - LABEL_ORDER[b.label] || b.games.length - a.games.length || a.addedAt - b.addedAt)
   const openings = cards.filter(card => !card.schedule && card.opening).sort(byOpeningPriority)
   const unseen: DeckCard[] = []
   for (let index = 0; index < Math.max(mistakes.length, openings.length); index += 1) {

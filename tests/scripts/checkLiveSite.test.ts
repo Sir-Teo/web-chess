@@ -72,7 +72,8 @@ describe('checkLiveSite', () => {
     const report = await checkLiveSite('https://example.test/web-chess/', { build: 'abc1234', fetcher: fetcherFor(served) })
     expect(report.problems).toContain('build-files.json answers 404')
     expect(report.problems).toContain('the site serves build (unknown), not abc1234')
-    expect(report.problems.filter(problem => problem.startsWith('engine/'))).toHaveLength(4)
+    expect(report.problems.filter(problem => problem.startsWith('engine/')))
+      .toHaveLength(REQUIRED_FILES.filter(([path]) => path.startsWith('engine/')).length)
   })
 
   it('fails an engine served as anything but WebAssembly, as a fallback page would be', async () => {

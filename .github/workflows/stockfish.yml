@@ -8,6 +8,7 @@ on:
       - 'src/engine/**'
       - 'src/hooks/useStockfishEngine.ts'
       - 'public/engine/**'
+      - 'scripts/engine/**'
       - 'scripts/test-native.js'
       - 'scripts/native/**'
       - 'src/App.tsx'
@@ -43,6 +44,28 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build
           npm run test:full-offline
+          npm run test:human
+
+  # The engines in public/engine are GPL binaries we compile. This shows that
+  # the pinned source and our patch are what they came from.
+  own-engines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install the pinned Emscripten
+        run: |
+          version=$(node -p "require('./scripts/engine/builds.json').emscripten")
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$version"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$version"
+      - name: Rebuild every engine and compare
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          npm run engine:build -- --check
 
   local-native:
     runs-on: ubuntu-latest

@@ -2,12 +2,16 @@ import fs from 'fs'
 import { createHash } from 'node:crypto'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { networkFromWasm } from '../src/engine/engineNetwork.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, '..')
 const stockfishRoot = path.join(repoRoot, 'node_modules', 'stockfish')
 const stockfishBin = path.join(stockfishRoot, 'bin')
 const publicEngine = path.join(repoRoot, 'public', 'engine')
+
+// Our own builds of the same version, made by scripts/engine/build.js.
+const own = JSON.parse(fs.readFileSync(path.join(__dirname, 'engine', 'builds.json'), 'utf8'))
 
 const packageJson = JSON.parse(fs.readFileSync(path.join(stockfishRoot, 'package.json'), 'utf8'))
 const major = packageJson.version.split('.')[0]
@@ -28,11 +32,20 @@ function copyFile(source, destination) {
   fs.copyFileSync(source, destination)
 }
 
+if (own.version !== packageJson.version) {
+  throw new Error(`scripts/engine builds Stockfish.js ${own.version}, not ${packageJson.version}. Move its pins and run npm run engine:build first.`)
+}
+const ownAssets = Object.assign({}, ...Object.values(own.variants).map(variant => variant.files))
+for (const [file, expected] of Object.entries(ownAssets)) {
+  const bytes = fs.readFileSync(path.join(publicEngine, file))
+  if (createHash('sha256').update(bytes).digest('hex') !== expected.sha256) throw new Error(`${file} is not the build scripts/engine/builds.json records.`)
+}
+
 fs.mkdirSync(publicEngine, { recursive: true })
 
 // A previous major's binaries would otherwise ship forever alongside the new.
 for (const stale of fs.readdirSync(publicEngine)) {
-  if (/^stockfish-.*\.(js|wasm)$/.test(stale) && !files.includes(stale)) {
+  if (/^stockfish-.*\.(js|wasm)$/.test(stale) && !files.includes(stale) && !ownAssets[stale]) {
     fs.rmSync(path.join(publicEngine, stale))
     console.log(`Removed stale engine asset ${stale}.`)
   }
@@ -65,7 +78,55 @@ if (network(fullFiles[3]) !== fullNet || !liteNet || network(files[1]) !== liteN
   throw new Error('Single and threaded networks must agree.')
 }
 
+// Where the Full network lies in the published single-threaded engine, so that
+// our own Full builds can be handed it (src/engine/engineNetwork.ts). It starts
+// twelve bytes before its description, and its name is the start of its
+// SHA-256, which is what finds its end.
+function locateNetwork(file, name) {
+  const wasm = fs.readFileSync(path.join(stockfishBin, file))
+  const start = wasm.indexOf('Network trained with') - 12
+  const digest = name.slice(3)
+  let at = 8
+  const number = () => {
+    let value = 0
+    for (let scale = 1; ; scale *= 128) {
+      const byte = wasm[at++]
+      value += (byte & 127) * scale
+      if (byte < 128) return value
+    }
+  }
+  let address
+  let end = 0
+  while (at < wasm.length) {
+    const section = wasm[at++]
+    const next = number() + at
+    if (section === 11) {
+      for (let left = number(); left > 0; left -= 1) {
+        at += 2
+        const to = number()
+        at += 1
+        const length = number()
+        if (at <= start && start < at + length) address = to + start - at
+        end = Math.max(end, to + length)
+        at += length
+      }
+    }
+    at = next
+  }
+  if (address === undefined) throw new Error(`No network found in ${file}.`)
+  const bytes = Buffer.from(networkFromWasm(wasm, address, end - address))
+  // Everything after the network is the engine's own data, well under 2 MB.
+  let size = bytes.length - 2 ** 21
+  const hash = createHash('sha256').update(bytes.subarray(0, size))
+  for (; size <= bytes.length; size += 1) {
+    const sha256 = hash.copy().digest('hex')
+    if (sha256.startsWith(digest)) return { from: file, address, size, sha256 }
+    hash.update(bytes.subarray(size, size + 1))
+  }
+  throw new Error(`The network in ${file} is not ${name}.`)
+}
+
 // Track the build actually copied into public/, even if node_modules changes later.
 fs.writeFileSync(path.join(repoRoot, 'src', 'engine', 'localStockfishBuild.json'),
-  `${JSON.stringify({ version: packageJson.version, liteNet, fullNet, assets }, null, 2)}\n`)
+  `${JSON.stringify({ version: packageJson.version, liteNet, fullNet, fullNetwork: locateNetwork(fullFiles[1], fullNet), assets: { ...assets, ...ownAssets } }, null, 2)}\n`)
 console.log(`Synced Stockfish ${packageJson.version} assets to public/engine.`)

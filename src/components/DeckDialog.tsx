@@ -112,10 +112,12 @@ export function DeckDialog({ open, onClose, profile, theme, pieces, onChanged, o
     setAt(0)
     setPractised(0)
     setReasked(new Set())
-    updateDeck(() => null).then(loaded => {
+    updateDeck(() => null).then(async loaded => {
+      const likelihood = await import('../human/mistakeLikelihood')
+        .then(human => human.mistakeLikelihood(loaded.cards), () => undefined)
       if (generation !== generationRef.current) return
       const now = Date.now()
-      const queue = deckQueue(loaded.cards, now)
+      const queue = deckQueue(loaded.cards, now, NEW_CARDS_PER_DAY, likelihood)
       setDeck(loaded)
       setReadAt(now)
       setSession([...queue.due, ...queue.fresh].map(card => card.id))

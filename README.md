@@ -29,6 +29,7 @@ engines, local-only mode, grade verification, Chess960 and benchmarks.
 **Play**
 - Stockfish from Learner (below the engine's 1320 Elo floor) to Maximum, as
   either colour, with clocks, premoves, hints and take-backs.
+- With the optional human model, Learner and Beginner play like people.
 - Pass-and-play and engine-vs-engine modes.
 - A Coach warns after a blunder while it can still be taken back.
 - The material count beside the board, with the captures that have not
@@ -37,7 +38,8 @@ engines, local-only mode, grade verification, Chess960 and benchmarks.
 **Analyze**
 - Cloud evaluation first, then the local engine: MultiPV lines, WDL, threats,
   and lines you can step through or preview without playing them.
-- Opening explorer (Masters and Lichess), tablebase, and ECO names offline.
+- Opening explorer (Masters and Lichess), tablebase, and ECO names offline;
+  exact endgames of up to four pieces offline with a 4.9 MB download.
 - Variations, comments, glyphs, arrows and square marks; Engine Lab with a
   UCI console and search diagnostics.
 
@@ -98,6 +100,7 @@ npm run dev
 | `npm run verify` | Typecheck, lint, unit tests, build, bundle-size budget and a check of the built CSS |
 | `npm run audit` | Dependency audit (not in `verify`, so `verify` works offline) |
 | `npm run test:ui:browser` | Build, serve and drive Chromium through every workflow, with a simulated engine |
+| `npm run engine:build` | Compile the app's own Stockfish builds (needs Emscripten; `-- --check` compares) |
 | `npm run sync:stockfish` | Copy the installed `stockfish` package's lite builds into `public/engine` |
 
 The browser suite runs every check and lists the failures together at the end.
@@ -151,5 +154,6 @@ browser suite in four shards plus the real engine in Chromium and WebKit.
 
 ## License
 
-The application uses the [MIT license](LICENSE). Stockfish uses [GPLv3](public/engine/Copying.txt).
+The application uses the [MIT license](LICENSE). Stockfish uses [GPLv3](public/engine/Copying.txt),
+and so do the [Maia networks](public/human/source.txt).
 See [engine sources](public/engine/source.txt) and the [Chess960 library license](public/engine/chess960-license.txt).
