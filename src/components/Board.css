@@ -3,7 +3,10 @@
 .board-grid {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
+  /* The board is square and shares its height out. Squares that each kept their
+     own ratio stayed as tall as they were when Safari narrowed the board. */
+  grid-template: repeat(8, minmax(0, 1fr)) / repeat(8, minmax(0, 1fr));
+  aspect-ratio: 1;
   width: 100%;
   overflow: hidden;
   /* Moving pieces, coordinates and arrows are stacked among themselves. */
@@ -15,7 +18,6 @@
 
 .board-square {
   position: relative;
-  aspect-ratio: 1;
   background-color: var(--square);
 }
 

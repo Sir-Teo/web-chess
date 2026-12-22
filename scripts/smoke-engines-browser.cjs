@@ -501,6 +501,8 @@ async function main() {
               return [board.left, board.top, board.right, board.bottom].map(Math.round)
             })
           }
+          const [boardWidth, boardHeight] = await page.locator('.board-grid').first().evaluate(el => [el.offsetWidth, el.offsetHeight])
+          assert(Math.abs(boardWidth - boardHeight) <= 1, `the narrowed board is not square: ${boardWidth} by ${boardHeight}`)
           assert.equal(boardFit.fits, true, `text-only enlargement clips the board without a way to reach it: ${JSON.stringify(boardFit)}`)
           // Opening labels can make the minimum-size board taller than its
           // stage even with compact toolbars. Keyboard focus must reveal both
