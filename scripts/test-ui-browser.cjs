@@ -1108,7 +1108,10 @@ async function checkQueuedAnalysisSurvivesFallback(browser) {
           await page.locator(`#chessboard-square-${from}`).click()
           await page.locator(`#chessboard-square-${to}`).click()
           await page.waitForFunction(({ from, to, piece }) => !document.querySelector(`#chessboard-square-${from} [data-piece]`)
-            && document.querySelector(`#chessboard-square-${to} [data-piece="${piece}"]`), { from, to, piece })
+            && document.querySelector(`#chessboard-square-${to} [data-piece="${piece}"]`), { from, to, piece }).catch(async () => {
+            const board = await page.evaluate(() => [...document.querySelectorAll('.board-surface [data-square]')].map(square => square.getAttribute('aria-label')).filter(label => !/empty$/i.test(label || '')))
+            fail(`${kind}: ${from} to ${to} was clicked and not played: ${JSON.stringify(board)}`)
+          })
         }
         const run = page.getByRole('button', { name: 'Analyze position', exact: true })
         if (manual) {
@@ -12916,6 +12919,7 @@ async function checkPreviewMaterial(browser) {
         }, { pv, theme })
         await page.goto(`${BASE}#fen=${encodeURIComponent(fen)}`, { waitUntil: 'domcontentloaded' })
         await page.evaluate(scale => { document.documentElement.style.fontSize = `${scale * 100}%` }, scale)
+        await page.locator('.board-surface [data-piece]').first().waitFor()
         const material = page.locator('.board-meta-material')
         const assertMaterial = async (label, stage) => {
           if (label === null) assert(await material.count() === 0, `${stage}: equal material still shows an advantage`)
@@ -18594,7 +18598,8 @@ async function checkConsoleClearHistory(browser) {
       assert(await command.inputValue() === 'my unsent draft', 'clearing recalled history lost the working draft')
       await run('position fen rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1')
       await command.fill('go depth 20'); await command.press('Enter')
-      await output.filter({ hasText: 'score cp 900' }).waitFor()
+      // The last line the held search prints; the first can be drawn a frame before it.
+      await output.filter({ hasText: 'depth 40' }).waitFor()
       const activeOutput = await output.textContent(), activeCount = await page.evaluate(() => window.__uciCommands.length)
       const range = await command.evaluate(el => ({ start: el.selectionStart, end: el.selectionEnd }))
       await clear.focus(); await clear.press('Space'); await cleared('go depth 20', range.start, range.end)
@@ -26562,9 +26567,10 @@ function lichessServiceScript({ host, status = 200, contentType = 'application/j
 `
 }
 
+// The sheet opens at once and its controls load into it, so wait for those.
 async function openSettings(page) {
   await page.getByRole('button', { name: /open settings/i }).click()
-  await page.locator('.settings-body').waitFor({ timeout: 5000 })
+  await page.locator('.settings-body .switch-control').first().waitFor({ state: 'attached', timeout: 5000 })
 }
 
 // Escape rather than the Done button: the dialog's own focus hook closes on
