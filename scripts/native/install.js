@@ -3,6 +3,7 @@ import { statSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, 
 import { execFileSync } from 'node:child_process'
 import { basename, join } from 'node:path'
 import { base, buildName, checkNetwork, executable, sha } from './runtime.js'
+import { download } from './download.js'
 import builds from './builds.json' with { type: 'json' }
 import tables from './tables.json' with { type: 'json' }
 
@@ -13,10 +14,6 @@ const asset = 'stockfish-' + os + (os === 'macos' ? '' : '-' + arch) + '-univers
 if (!build.archives[asset]) throw Error('No official pinned build for this system. See docs/native.md for source builds.')
 mkdirSync(base, { recursive:true })
 const tmp = mkdtempSync(join(base, 'install-'))
-function download(url, target, digest) {
-  execFileSync('curl', ['--proto','=https','--proto-redir','=https','--fail','--silent','--show-error','--location','--retry','2','--max-time','240','--output',target,url])
-  if (sha(readFileSync(target)) !== digest) throw Error('Download checksum mismatch for ' + basename(target))
-}
 try {
   const target = join(base, buildName)
   mkdirSync(target, {recursive:true})
@@ -25,7 +22,16 @@ try {
   if (process.env.STOCKFISH_ARCHIVE) {
     if (sha(readFileSync(archive)) !== build.archives[asset]) throw Error('Archive checksum mismatch')
   } else {
-    download(`https://github.com/official-stockfish/Stockfish/releases/download/${build.tag}/${asset}`, archive, build.archives[asset])
+    try {
+      download(`https://github.com/official-stockfish/Stockfish/releases/download/${build.tag}/${asset}`, archive, build.archives[asset])
+    } catch (error) {
+      // Stockfish deletes its development builds after a while. Their commits
+      // and networks stay, so the same revision can always be compiled.
+      if (buildName === 'dev' && error.missing) {
+        throw Error(`Stockfish no longer offers the ready-made build ${build.tag}. Compile the same revision with npm run native:build -- --dev, then start it with npm run native -- --source --dev.`, { cause: error })
+      }
+      throw error
+    }
   }
   // The Windows inbox tar also understands zip.
   execFileSync('tar', ['-xf',archive,'-C',tmp])

@@ -2,7 +2,7 @@ import { memo, useEffect, useRef } from 'react'
 import type { ReviewRow } from '../engine/analysis'
 import type { GameNode } from '../hooks/useGameTree'
 import { REVIEW_LABELS, reviewConfidenceLabel } from '../engine/reviewLabels'
-import { reviewImpactLabel } from '../engine/reviewImpact'
+import { moveImpactLabel } from '../engine/reviewImpact'
 import { describeClockTime, formatClockTime } from '../engine/chessClock'
 import { revealInNextFrame } from './scrollWithinContainer'
 import { COACH_NOTE_LABELS, type CoachNote } from '../engine/coachNotes'
@@ -44,7 +44,7 @@ export const ReviewMoveList = memo(function ReviewMoveList({ rows, nodes, curren
         const movePrefix = row.sideToMove === 'w' ? `${row.moveNumber}.` : `${row.moveNumber}...`
         const isCurrentReviewMove = node?.id === currentNodeId
         const qualityLabel = REVIEW_LABELS[row.quality]
-        const impactLabel = reviewImpactLabel(row.deltaCp)
+        const impactLabel = moveImpactLabel(row)
         const confidenceLabel = reviewConfidenceLabel(row.confidence, row.evalDepth)
         // Only from a search deep enough to grade the move. A row still
         // Pending on the 70ms import sweep must not recommend a move from

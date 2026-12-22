@@ -9,7 +9,7 @@ import type { PlayOutRequest } from './engine/playOut'
 import { coachNotes as readCoachNotes, countCoachNotes, type CoachNote } from './engine/coachNotes'
 import { useLichessLogin } from './hooks/useLichessLogin'
 import { EngineDetails } from './components/EngineDetails'
-import { keepControlInStrip, keepFocusedControlVisible, revealInViewport } from './components/keepFocusedControlVisible'
+import { followFocusInNestedScrollers, keepControlInStrip, keepFocusedControlVisible, revealInViewport } from './components/keepFocusedControlVisible'
 import {
   buildWdlSeries,
   buildWinrateSeries,
@@ -612,6 +612,11 @@ function App() {
     if (changed) document.querySelector(`.app-shell > .${changed} > .resize-handle`)
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
   }, [topPanelOpen, bottomPanelOpen, scrollWorkspaceChrome])
+
+  // There the workspace scrolls inside a page that scrolls too, and a focused
+  // control can stop under the bottom bar: native focus scrolling counts the
+  // part of the workspace behind the bar as visible.
+  useEffect(() => scrollWorkspaceChrome ? followFocusInNestedScrollers() : undefined, [scrollWorkspaceChrome])
 
   /**
    * Keep a focused control inside a dialog that scrolls.

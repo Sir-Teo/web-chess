@@ -63,8 +63,8 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           npm run native:upstream
-          npm run native:install -- --dev
-          npm run test:bridge -- --dev --extended
+          npm run native:build -- --dev
+          npm run test:bridge -- --source --dev --extended
           npm run native:build
           npm run test:bridge -- --source
           npm run test:throughput

@@ -30,6 +30,11 @@ slip at +9 is not called a blunder.
 | Blunder | More than that. |
 | Pending | No conclusive reading at the grading depth yet. The 70 ms pass that runs when a game is imported fills the graph but never grades a move. |
 
+A move that lets the opponent mate shows **Allows mate in N** in place of a
+cost in pawns. When the game was already going the other way (under 15%
+winning chances) few chances were left to give up, so its grade can be mild;
+Key moments then adds "already losing" beside it.
+
 The winning-chances thresholds are the centipawn thresholds measured from a
 level position on the curve above, so the two ladders are one ladder.
 

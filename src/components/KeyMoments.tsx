@@ -11,7 +11,7 @@ import {
 } from '../engine/keyMoments'
 import { COACH_NOTE_LABELS, type CoachNote } from '../engine/coachNotes'
 import { REVIEW_LABELS } from '../engine/reviewLabels'
-import { reviewImpactLabel } from '../engine/reviewImpact'
+import { alreadyLosing, moveImpactLabel } from '../engine/reviewImpact'
 import { explainFault, needsWhyLine, type WhyLine, type WhyReading } from '../engine/whyLines'
 import { IconAlert, IconChevronLeft, IconChevronRight, IconPlay, IconShare } from './icons'
 
@@ -132,10 +132,10 @@ export function KeyMoments({
                     <span className="visually-hidden">Review position before </span>
                     <span className="critical-moment-move">
                         <strong>{moveName(moment)}</strong>{' '}
-                        <span>{REVIEW_LABELS[moment.quality]}{note && ` · ${COACH_NOTE_LABELS[note]}`}</span>
+                        <span>{REVIEW_LABELS[moment.quality]}{alreadyLosing(moment) && ' · already losing'}{note && ` · ${COACH_NOTE_LABELS[note]}`}</span>
                     </span>
                     {group !== 'good' && (
-                        <>{' '}<span className="critical-moment-impact">{reviewImpactLabel(moment.deltaCp)}</span></>
+                        <>{' '}<span className="critical-moment-impact">{moveImpactLabel(moment)}</span></>
                     )}
                     {group !== 'good' && bestHint && !hideAnswers && (
                         <>{' '}<span className="critical-moment-best">{bestHint}</span></>

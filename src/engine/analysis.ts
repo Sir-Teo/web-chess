@@ -88,6 +88,8 @@ export type ReviewRow = {
   /** Read from the position before the move, so it survives an unevaluated row. */
   phase: GamePhase
   evalDepth?: number
+  /** Moves until the opponent mates, where this move is what let them: they had no mate before it. */
+  allowsMateIn?: number
   confidence: 'pending' | 'shallow' | 'standard' | 'deep'
 }
 
@@ -854,6 +856,10 @@ export function buildReviewRows(
         ? 'deep'
         : 'standard'
 
+    // The reading after a move is the opponent's, so a positive mate is theirs.
+    const allowsMateIn = !playedBest && isFiniteNumber(afterSnapshot.mate) && afterSnapshot.mate > 0
+      && !(isFiniteNumber(beforeSnapshot.mate) && beforeSnapshot.mate < 0) ? afterSnapshot.mate : undefined
+
     rows.push({
       ply: index + 1,
       moveNumber,
@@ -863,6 +869,7 @@ export function buildReviewRows(
       bestMove,
       bestMoveSan,
       phase,
+      ...(allowsMateIn === undefined ? {} : { allowsMateIn }),
       deltaCp,
       winPercentLoss,
       winPercentBefore,

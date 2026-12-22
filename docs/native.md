@@ -44,17 +44,20 @@ page. Keep the installation directory trusted.
 | Goal | Commands |
 |---|---|
 | Official release 19 | `npm run native:install` then `npm run native` |
-| Development at 5266764b | `npm run native:install -- --dev` then `npm run native -- --dev` |
 | Compile release for the host CPU | After installing the release run `npm run native:build` then `npm run native -- --source` |
-| Compile the development revision | After installing development run `npm run native:build -- --dev` then `npm run native -- --source --dev` |
+| Development at 5266764b | `npm run native:build -- --dev` then `npm run native -- --source --dev` |
 | Direct UCI, including native file operations and benchmarks | `npm run native:uci` with the same optional switches |
 | Check for upstream changes | `npm run native:upstream` or `npm run native:upstream -- --strict` |
 
 The release is the default so older results can be reproduced. Development uses
-a different architecture and different weights. The native build command needs
+a different architecture and different weights. Stockfish deletes its ready-made
+development builds after a while, so development is compiled; `native:install
+-- --dev` still works while the pinned build is offered, and says so when it is
+not. The native build command needs
 Git, GNU Make and a compatible C++ toolchain. It fetches an exact upstream
 commit in a temporary directory, extracts the verified NNUE from the installed
-binary and runs upstream’s `make ARCH=native build`. Pass `--pgo` for
+binary, or downloads it from Stockfish's network server and checks it against
+the pinned digest, and runs upstream’s `make ARCH=native build`. Pass `--pgo` for
 profile-guided optimization. Built files remain separate under `.native`. A
 CPU-specific binary may fail on a different machine. Rebuild for the target CPU
 or use the official universal release.
@@ -203,16 +206,16 @@ intentionally has the file permissions of the launching user.
 
 ## Validation
 
-After installing both versions and running `npx playwright install chromium`, or
+After installing the release, compiling development and running `npx playwright install chromium`, or
 setting `CHROMIUM_PATH` to a local Chromium executable, run the following in
 order for uncontended measurements.
 
 ```sh
 npm run verify
 npm run test:bridge -- --extended
-npm run test:bridge -- --dev --extended
+npm run test:bridge -- --source --dev --extended
 npm run test:local-ui
-npm run test:local-ui -- --dev
+npm run test:local-ui -- --source --dev
 npm run test:throughput
 npm run test:matches
 ```

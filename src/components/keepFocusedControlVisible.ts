@@ -29,6 +29,41 @@ export function keepFocusedControlVisible(target: HTMLElement) {
 }
 
 /**
+ * Keep whatever takes focus in the workspace whole, on a window short enough
+ * that the page scrolls around it. The first frames after a focus can still
+ * move the layout (the board fits itself to its column), so the control is
+ * put back again if that moves it. Nothing is corrected once the reader
+ * scrolls.
+ */
+export function followFocusInNestedScrollers(): () => void {
+  let stop = () => {}
+  const follow = (event: FocusEvent) => {
+    stop()
+    const target = event.target
+    const workspace = target instanceof HTMLElement ? target.closest<HTMLElement>('.main-container') : null
+    if (!workspace || !(target instanceof HTMLElement) || !target.matches('button, input, select, summary, a')) return
+    keepFocusedControlVisible(target)
+    const layout = new ResizeObserver(() => keepFocusedControlVisible(target))
+    for (const part of workspace.children) layout.observe(part)
+    const end = () => {
+      layout.disconnect()
+      clearTimeout(timer)
+      workspace.removeEventListener('wheel', end)
+      workspace.removeEventListener('touchmove', end)
+    }
+    const timer = setTimeout(end, 1000)
+    workspace.addEventListener('wheel', end, { passive: true })
+    workspace.addEventListener('touchmove', end, { passive: true })
+    stop = end
+  }
+  document.addEventListener('focusin', follow)
+  return () => {
+    stop()
+    document.removeEventListener('focusin', follow)
+  }
+}
+
+/**
  * Bring a focused control whole into a row that scrolls sideways. The browser
  * leaves one that already shows a few pixels where it is.
  */
