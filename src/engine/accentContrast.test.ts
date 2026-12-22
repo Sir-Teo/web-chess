@@ -131,6 +131,19 @@ describe.each(['dark', 'light'] as const)('the %s accent ink', (theme) => {
   })
 })
 
+describe.each(['dark', 'light'] as const)('the %s info colour', (theme) => {
+  /** The Step button: `--info` on its own tint. Dark once read 4.38:1. */
+  it('clears AA as text on its own tint', () => {
+    const block = blocks[theme]
+    const tint = block.match(/--info-subtle:\s*rgba\((\d+), (\d+), (\d+), ([\d.]+)\);/)
+    if (!tint) throw new Error('--info-subtle is not an rgba in this block')
+    const [r, g, b, alpha] = tint.slice(1).map(Number)
+    const ground = over({ r, g, b }, alpha, hex(token(block, 'bg-surface')))
+    const ratio = contrastRatio(hex(token(block, 'info')), ground)
+    expect(ratio, `${theme} --info on its tint is ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(AA_NORMAL_TEXT)
+  })
+})
+
 describe('the accent fill and the accent ink', () => {
   it('are allowed to differ, and on light they must', () => {
     // Kept as a statement of the finding rather than a bare inequality: the
