@@ -3920,6 +3920,8 @@ async function checkSavedReviewStorage(browser) {
     }), SAVED_REVIEWS_CAPACITY)
     await page.getByRole('button', { name: 'Use saved review', exact: true }).click()
     await page.getByText('Saved review opened.', { exact: false }).waitFor()
+    // The second page offers what the first has saved, which it does after a pause.
+    await page.waitForFunction(() => localStorage.getItem('webchess:auto-saved-game:v1'))
     const other = await context.newPage()
     await other.goto(BASE, { waitUntil: 'domcontentloaded' })
     const recovery = other.getByRole('button', { name: 'Restore', exact: true })
