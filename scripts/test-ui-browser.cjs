@@ -16931,30 +16931,28 @@ async function checkTheBoardIsNotADeadZone(browser) {
       }
       const main = document.querySelector('.main-container')
       return {
-        hasSelector: CSS.supports('selector(:has(*))'),
-        withPiece: document.querySelectorAll('.board-wrap [data-square]:has([data-piece], svg, img)').length,
+        pieces: [...document.querySelectorAll('.board-wrap [data-square] [data-piece]')].filter(piece => {
+          const box = piece.getBoundingClientRect(), square = piece.closest('[data-square]').getBoundingClientRect()
+          return Math.abs(box.width - square.width) < 1 && Math.abs(box.height - square.height) < 1
+        }).length,
         squares: document.querySelectorAll('.board-wrap [data-square]').length,
         wrap: touchAction('.board-wrap'),
-        occupied: touchAction('#chessboard-square-e2'),
+        occupied: touchAction('#chessboard-square-e2 [data-piece]'),
         empty: touchAction('#chessboard-square-e4'),
         emptyLabel: document.querySelector('#chessboard-square-e4')?.getAttribute('aria-label') || '',
         scrollable: main ? main.scrollHeight - main.clientHeight : 0,
       }
     })
 
-    assert(rule.hasSelector, 'this Chromium has no :has(), so the rule under test cannot apply')
-    // The probe before the assertions: a selector matching every square or none
-    // would let all three pass while saying nothing.
     assert(rule.squares === 64, `expected 64 squares, found ${rule.squares}`)
-    assert(rule.withPiece === 32,
-      `at the start position 32 squares hold a piece; the selector matched ${rule.withPiece}`)
+    assert(rule.pieces === 32, `at the start position 32 pieces fill their squares, found ${rule.pieces}`)
     assert(/empty/i.test(rule.emptyLabel), `e4 was meant to be empty and reads "${rule.emptyLabel}"`)
     assert(rule.scrollable > 100,
       `this check is about a page taller than its window; .main-container has ${rule.scrollable}px to scroll`)
 
     assert(rule.wrap === 'pan-y', `the board should be pannable and computes touch-action: ${rule.wrap}`)
     assert(rule.occupied === 'none',
-      `a square holding a piece must keep the gesture for the drag; e2 computes ${rule.occupied}`)
+      `a piece must keep the gesture for the drag; the one on e2 computes ${rule.occupied}`)
     assert(rule.empty !== 'none',
       `an empty square cannot start a drag and should not block a scroll; e4 computes ${rule.empty}`)
 

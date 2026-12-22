@@ -8619,6 +8619,8 @@ function App() {
 
       <div
         className="main-container"
+        data-pinned-board={workspaceMode === 'analysis' && analysisTab === 'review'
+          && pinnedReviewBoardShown && pinnedReviewBoardSticks ? true : undefined}
         ref={mainContainerRef}
         aria-hidden={settingsOpen ? true : undefined}
         inert={settingsOpen ? true : undefined}

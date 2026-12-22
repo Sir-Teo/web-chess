@@ -164,7 +164,8 @@ body.resizing * {
   font-size: 0.78rem;
   font-weight: 500;
   cursor: pointer;
-  transition: all 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition-property: var(--control-transition);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -649,7 +650,8 @@ input[type="checkbox"] {
   font-size: 0.76rem;
   font-weight: 500;
   color: var(--text-primary);
-  transition: all 150ms ease;
+  transition: 150ms ease;
+  transition-property: var(--control-transition);
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
@@ -1163,46 +1165,13 @@ button.board-meta-opening {
   gap: var(--eval-col-gap);
   border-radius: 14px;
   transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
-  touch-action: none;
+  /* A touch on an empty square cannot become a drag, so it scrolls the page: on
+     a phone the board is most of the screen. A piece takes its own touches
+     (`Board.css`), and a touch is allowed only what everything under it allows. */
+  touch-action: pan-y;
   width: min-content;
   max-width: 100%;
   margin: 0 auto;
-}
-
-/*
- * A touch that starts on an empty square can never become a drag, so it has no
- * reason to hold the browser back.
- *
- * `touch-action: none` on the whole board is what the drag sensor asks for, and
- * on a phone it costs the reader most of the page. **Measured** at 390x844 with
- * a game on: `.main-container` holds 1061px of content in 558px, and of
- * thirteen sample heights down it only three scroll -- one strip above the
- * board and two below. The board is the biggest thing on the screen and the
- * natural place to put a thumb, and it answered a swipe with nothing.
- *
- * Only a square with a piece on it can start a drag. Handing the rest back to
- * the browser costs nothing and is not a race: `touch-action` is intersected
- * from the touched element up through its ancestors, so a piece's `none` still
- * wins wherever a drag could actually begin, and the decision is made at
- * touch-down rather than raced out over the first few pixels. Measured with a
- * finger that starts slowly, 2px at a time: eight of eight drags in eight
- * directions still play, three of three taps still select, all eight sampled
- * empty squares scroll, and none of the six sampled squares holding a piece
- * does.
- *
- * Behind `@supports` because without `:has()` there is no way to say "a square
- * with a piece on it", and a browser that ignored only the second rule would
- * hand the whole board to the scroller -- which is the one outcome worse than
- * the dead zone this fixes.
- */
-@supports selector(:has(*)) {
-  .board-wrap {
-    touch-action: pan-y;
-  }
-
-  .board-wrap [data-square]:has([data-piece]) {
-    touch-action: none;
-  }
 }
 
 /* Evaluation column: in flow beside the board so it can never be clipped */
@@ -1717,7 +1686,8 @@ button.board-meta-opening {
   height: 32px;
   border-radius: 2px;
   background: rgba(110, 118, 129, 0.15);
-  transition: all 200ms ease;
+  transition: 200ms ease;
+  transition-property: var(--control-transition);
 }
 
 .resize-pill.horizontal {
@@ -3957,7 +3927,6 @@ button.pv-move:focus-visible {
   transition:
     background 120ms ease,
     border-color 120ms ease;
-  animation: move-fade-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .review-move-list li {
@@ -4084,18 +4053,6 @@ button.pv-move:focus-visible {
       "index san san quality"
       "index best best quality"
       "index impact impact quality";
-  }
-}
-
-@keyframes move-fade-in {
-  from {
-    opacity: 0;
-    transform: translateX(-3px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateX(0);
   }
 }
 
@@ -5245,7 +5202,8 @@ button.pv-move:focus-visible {
     font-size: 0.85rem;
     font-weight: 600;
     cursor: pointer;
-    transition: all 140ms ease;
+    transition: 140ms ease;
+    transition-property: var(--control-transition);
   }
 
   .top .compact-grid .settings-body button:not(.btn-icon-only),
@@ -6095,7 +6053,8 @@ button.wc-speed-pill {
   font-size: 0.67rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 120ms ease;
+  transition: 120ms ease;
+  transition-property: var(--control-transition);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -6191,10 +6150,9 @@ button.mtree-chip {
   font-weight: 500;
   cursor: pointer;
   text-align: left;
-  transition:
-    background 100ms ease,
-    color 100ms ease,
-    border-color 100ms ease;
+  /* Nor its fade. As the current move changes, that would draw the whole page
+     again for 150ms: a third of the rendering in every step. */
+  transition: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -7200,7 +7158,8 @@ button.hint-btn {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition-property: var(--control-transition);
 }
 
 .drill-btn:hover:not(:disabled) {

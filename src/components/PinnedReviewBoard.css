@@ -90,6 +90,6 @@
 
 /* Native focus scrolling knows nothing of a sticky band: a control brought
    into view by Tab would land underneath it. */
-.main-container:has(.pinned-review-board.is-sticky) {
+.main-container[data-pinned-board] {
     scroll-padding-top: calc(max(min(34vw, 9rem), 6.2rem) + 1.75rem);
 }

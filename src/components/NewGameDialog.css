@@ -588,7 +588,8 @@
     border: 1.5px solid var(--border-subtle);
     background: var(--bg-elevated);
     cursor: pointer;
-    transition: all 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition-property: var(--control-transition);
     font-family: inherit;
     text-align: center;
 }
@@ -703,7 +704,8 @@
     font-weight: 600;
     color: var(--text-primary);
     cursor: pointer;
-    transition: all 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition-property: var(--control-transition);
 }
 
 .color-btn:hover {
@@ -1077,7 +1079,8 @@
     border: 1.5px solid var(--border-subtle);
     background: var(--bg-elevated);
     cursor: pointer;
-    transition: all 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition-property: var(--control-transition);
     font-family: inherit;
     text-align: center;
 }
@@ -1189,7 +1192,8 @@
     font-size: 0.78rem;
     font-weight: 600;
     cursor: pointer;
-    transition: all 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition-property: var(--control-transition);
 }
 
 .archive-source-btn:hover {

@@ -74,7 +74,11 @@ instead of the part.
 
 ## Engine
 
-[Stockfish setup and verification](stockfish.md) covers engine selection, privacy and offline operation. Full profiles use a separate versioned Cache Storage namespace. The worker verifies JS and WASM before starting. Emscripten helper threads receive the verified loader and share the compiled module. Engine Lab loads the Chess960 rules library only when its separate board opens.
+[Stockfish setup and verification](stockfish.md) covers engine selection,
+privacy and offline operation. Full profiles use a separate versioned Cache
+Storage namespace. The worker verifies JS and WASM before starting. Emscripten
+helper threads receive the verified loader and share the compiled module. Engine
+Lab loads the Chess960 rules library only when its separate board opens.
 
 - `useStockfishEngine` is a UCI client with a command queue. `info` lines are
   parsed by `parseInfoLine` and flushed to React every 100 ms, or 200 ms on a
@@ -134,6 +138,11 @@ and clicks. The geometry is in `engine/boardGeometry.ts`.
   through a game never waits for an animation and never draws a position twice.
 - Each square is memoised, so a move renders the squares it changed. Events
   are handled once, on the grid.
+- What changes with every move does not fade: the move list's chips, or the rows
+  of a review. A colour that fades makes the browser draw the page again on
+  every frame. On a phone the chips' fade was a third of the rendering in each
+  step. Controls fade the properties in `--control-transition` (`index.css`),
+  never `all`.
 - What a square is called depends on the game around the board, so the caller
   writes the names after each render (`components/boardAccessibilitySync.ts`).
 
