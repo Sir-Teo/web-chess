@@ -8,10 +8,21 @@ Live at <https://teozeng.dev/web-chess/>.
 
 ## Native Stockfish on your computer
 
-Run the official Stockfish executable, with local Syzygy, native threading, optional pondering and history-aware reviews. With Node 24, curl and tar, run `npm ci`, `npm run build`, `npm run native:install` and `npm run native`. Open the local address printed by the launcher. The [native guide](docs/native.md) covers the development snapshot, CPU-specific source builds, larger tablebases, direct UCI access and verification. The hosted version runs the browser engines.
+The hosted version runs Stockfish as WebAssembly. From a checkout, the app can
+run the official executable instead, with native threads and local Syzygy
+tablebases. It needs Node 24, curl and tar:
 
-See the [Stockfish guide](docs/stockfish.md) for offline Full engines, local-only mode,
-Maximum clock settings, grade verification, Chess960 and device benchmarks.
+```bash
+npm ci
+npm run build
+npm run native:install
+npm run native
+```
+
+Open the local address it prints. The [native guide](docs/native.md) covers
+larger tablebases, source builds, pondering and direct UCI access. The
+[Stockfish guide](docs/stockfish.md) covers the browser engines: offline Full
+engines, local-only mode, grade verification, Chess960 and benchmarks.
 
 ## Features
 
@@ -70,7 +81,6 @@ Maximum clock settings, grade verification, Chess960 and device benchmarks.
 - Keyboard play and navigation, a command palette, light and dark themes,
   board themes, three piece sets, blindfold mode, and layouts tested from
   320 px phones to desktops at 200% text.
-- Installable, and offline once loaded.
 
 ## Develop
 
@@ -81,7 +91,7 @@ npm run dev
 
 | Command | What it does |
 | --- | --- |
-| `npm run verify` | Typecheck, lint, unit tests, build and bundle-size budget |
+| `npm run verify` | Typecheck, lint, unit tests, build, bundle-size budget and a check of the built CSS |
 | `npm run audit` | Dependency audit (not in `verify`, so `verify` works offline) |
 | `npm run test:ui:browser` | Build, serve and drive Chromium through every workflow, with a simulated engine |
 | `npm run sync:stockfish` | Copy the installed `stockfish` package's lite builds into `public/engine` |

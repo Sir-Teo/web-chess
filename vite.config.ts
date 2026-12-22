@@ -65,8 +65,9 @@ export default defineConfig({
             // always merge them back without a chunk cycle. With the
             // background review, the startup code was ten files, every one
             // loaded before the app mounts anyway, and about 4 KB more to
-            // download than the same code in one file. `$initial` is exactly the set that loads before the
-            // app mounts, so nothing lazy moves earlier.
+            // download than the same code in one file. `$initial` is exactly
+            // the set that loads before the app mounts, so nothing lazy moves
+            // earlier.
             { name: 'app', test: /[\\/]src[\\/].*\.[jt]sx?$/, tags: ['$initial'], priority: 1 },
           ],
         },

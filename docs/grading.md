@@ -63,8 +63,10 @@ Three things can still make a review differ:
 - A reading reused from an earlier review at a greater depth. A review reuses
   a reading only if a review made it, the same way; **Fresh review** searches
   every position again.
-- The 10-second limit, on a device slow enough to reach it. A timed-out position can leave a review incomplete on any device.
-  Use [Full verification](stockfish.md#analysis-and-review) to check the affected moves separately.
+- The 10-second limit, on a device slow enough to reach it. It can leave a
+  review incomplete.
+  Use [Full verification](stockfish.md#analysis-and-review) to check the
+  affected moves separately.
 - Review engines that will not start at all. Then the analysis engine reviews
   the game instead, with your settings, and those readings are not reused by
   a later review. A review engine that crashes is restarted once and asked the

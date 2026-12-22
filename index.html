@@ -54,11 +54,10 @@
   <title>Web Chess</title>
   <style>
     /* Painted with this file, so it needs nothing that is still downloading.
-       The board arrives when ~264kB (gzip, December 2026; 214kB when first
-       measured) of stylesheet and JavaScript have landed and React has
-       mounted: measured on the production build at 390x844, 1651ms behind a
-       4G connection and 5446ms behind a 3G one (at 214kB), every one of
-       them a blank screen with no brand, no shape and no sign of progress.
+       The board arrives when ~234kB (gzip) of stylesheet and JavaScript have
+       landed and React has mounted. On a first visit that is over a second and
+       a half on 4G and over five on 3G, all of it otherwise a blank screen with
+       no brand, no shape and no sign of progress.
        The colours are the app's own, for the theme the script above chose,
        and the page is already in that theme before its stylesheet by way of
        the color-scheme meta, so nothing here changes what a reader sees once
