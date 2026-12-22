@@ -534,7 +534,7 @@ const SCENARIO = ${JSON.stringify(scenario)};
   window.__workerUrls = [];
   window.Worker = function Worker(url, options) {
     const target = String(url);
-    if (SCENARIO === 'console-search' && window.__throwPreferredBoot && /stockfish-\\d+-single\\.wasm/.test(target)) throw new Error('Controlled preferred constructor failure');
+    if (SCENARIO === 'console-search' && window.__throwPreferredBoot && /stockfish-\\d+-single(?:-relaxed)?\\.wasm/.test(target)) throw new Error('Controlled preferred constructor failure');
     window.__workerUrls.push(target.slice(0, 60));
     // Only the engine is faked; anything else the app or Vite starts is real.
     if (target.startsWith('blob:') || target.includes('stockfish')) return new FakeStockfish(target);
@@ -1138,7 +1138,7 @@ async function checkQueuedAnalysisSurvivesFallback(browser) {
           })
         }
         const held = await page.evaluate(() => ({ url: window.__consoleEngine?.workerUrl, made: window.__workerUrls }))
-        assert(/stockfish-\d+-lite-single\.wasm/.test(held.url || ''), `the held worker is not the local fallback: ${JSON.stringify(held)}`)
+        assert(/stockfish-\d+-lite-single(?:-relaxed)?\.wasm/.test(held.url || ''), `the held worker is not the local fallback: ${JSON.stringify(held)}`)
         assert(await page.evaluate(() => !window.__uciCommands.some(line => /^go\s/.test(line))), 'a stale preferred-worker reply started analysis before fallback readiness')
         if (kind === 'latest') { await play('b8', 'c6', 'bN'); await run.click() }
         if (kind === 'cancelled') {
@@ -15623,7 +15623,7 @@ async function checkTheAppOpensWhatIsSharedWithIt(browser) {
  * nothing in Analysis, where the engine fetches its own files as it starts.
  */
 async function checkTheEngineDownloadsBeforeItIsAskedFor(browser) {
-  const engineFile = /\/engine\/stockfish-\d+-lite(?:-single)?\.(?:js|wasm)$/
+  const engineFile = /\/engine\/stockfish-\d+-lite(?:-single)?(?:-relaxed)?\.(?:js|wasm)$/
   for (const [label, saveData, workspaceMode] of [['Play', false, 'play'], ['Play, Save-Data', true, 'play'], ['Analysis', false, 'analysis']]) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
     const page = await context.newPage(), errors = []
@@ -26397,14 +26397,14 @@ async function checkSafariStaysSingleThreaded(browser) {
         const files = [...engineFiles]
         assert(loads === 1, `Safari on ${host} loaded ${loads} times: it reloaded for isolation`)
         assert(isolated === hostIsolates, `Safari on ${host} was ${isolated ? '' : 'not '}cross-origin isolated`)
-        assert(files.length > 0 && files.every(file => /-single\.(?:js|wasm)$/.test(file)),
+        assert(files.length > 0 && files.every(file => /-single(?:-relaxed)?\.(?:js|wasm)$/.test(file)),
           `Safari on ${host} loaded a threaded engine: ${JSON.stringify(files)}`)
         // The next load comes through the worker, which must not isolate it either.
         await page.reload({ waitUntil: 'domcontentloaded' })
         await page.locator('.analysis-context-row', { hasText: /ready/ }).waitFor({ timeout: 60000 })
         assert(await page.evaluate(() => self.crossOriginIsolated === true) === hostIsolates,
           `Safari on ${host} changed isolation on its second load, through the worker`)
-        assert([...engineFiles].every(file => /-single\.(?:js|wasm)$/.test(file)),
+        assert([...engineFiles].every(file => /-single(?:-relaxed)?\.(?:js|wasm)$/.test(file)),
           `Safari on ${host} loaded a threaded engine on its second load: ${JSON.stringify([...engineFiles])}`)
         console.log(`  safari (${BROWSER_NAME === 'webkit' ? 'WebKit' : 'its user agent in Chromium'}) on ${host}: no isolation reload, ${isolated ? 'isolated by the host' : 'not isolated'} on both loads, single-threaded engine`)
       } finally {
