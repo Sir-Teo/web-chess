@@ -6062,7 +6062,9 @@ async function checkCopyDiagnostics(browser) {
     await page.goto(BASE, { waitUntil: 'domcontentloaded' })
     const startFresh = page.getByRole('button', { name: /start fresh/i })
     if (await startFresh.count()) await startFresh.first().click()
-    // A name in the query and the hash, put there without a hashchange.
+    // A name in the query and the hash, put there without a hashchange, once the app has read the address it was opened at.
+    await page.getByRole('button', { name: 'Engine Lab', exact: true }).waitFor()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 100))))
     await page.evaluate(() => history.replaceState(null, '', `${location.pathname}?from=SecretPlayer#lichess=SecretPlayer`))
     await page.getByRole('button', { name: 'Engine Lab', exact: true }).click()
     const button = page.getByRole('button', { name: 'Copy diagnostics', exact: true })
@@ -24462,6 +24464,7 @@ async function checkEmptyGameShares(browser) {
         const recovery = page.locator('.auto-save-recovery')
         if (scenario !== 'standard' && scenario !== 'custom') {
           await page.waitForFunction(() => document.querySelector('.app-notice-region')?.textContent === 'That shared link could not be read — showing the starting position.')
+          await recovery.waitFor({ timeout: 5000 }).catch(() => {})
           assert(await recovery.isVisible(), 'a damaged move sequence or illegal root silently became an empty study')
           assert(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).pgn, key) === oldPgn, 'an invalid empty-looking game erased recovery')
           await recovery.getByRole('button', { name: 'Restore', exact: true }).click()
@@ -26242,6 +26245,8 @@ async function checkCrossOriginIsolationIsRestored(browser) {
     await goOffline(true)
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
+      // The first screen renders in slices once the document is there.
+      await page.locator('.board-area').waitFor({ state: 'attached', timeout: 10000 }).catch(() => {})
       const offline = await page.evaluate(() => ({
         rendered: Boolean(document.querySelector('.board-area')),
         isolated: self.crossOriginIsolated === true,
