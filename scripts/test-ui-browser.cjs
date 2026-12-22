@@ -6589,6 +6589,8 @@ async function checkHumanStepClockControls(browser) {
           return { width: box.width, height: box.height, fits: text.left >= box.left - 1 && text.right <= box.right + 1,
             revealed: box.left >= strip.left - 1 && box.right <= strip.right + 1 }
         })
+        // The button was Step a moment ago and is still fading from its colours.
+        await pause().evaluate(el => el.getAnimations().forEach(animation => animation.finish()))
         const contrast = await page.evaluate(contrastProbe, '.watch-controls [aria-label="Game clock"] button span')
         assert(fits.fits && fits.revealed && (!touch || fits.width >= 44 && fits.height >= 44)
           && contrast.checked === 1 && contrast.failures.length === 0, `human Step clock does not fit/reveal/contrast: ${JSON.stringify({ fits, contrast })}`)
@@ -24321,6 +24323,10 @@ async function checkSharedLinkRecoveryPriority(browser) {
           localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'play', autoAnalyze: false, theme }))
           if (restricted) Object.defineProperty(window, 'sessionStorage', { configurable: true, get: () => { throw new DOMException('Session storage denied', 'SecurityError') } })
         }, { key, oldPgn, theme, restricted: scenario === 'restricted-position' })
+        // Registered before the app's own listener, so that it can hold the event back.
+        await page.addInitScript(() => addEventListener('hashchange', event => {
+          if (window.__leavesBeforeHashChange) event.stopImmediatePropagation()
+        }))
         const enlarge = () => page.evaluate(scale => { document.documentElement.style.fontSize = `${scale * 100}%` }, scale)
         const read = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) || 'null'), key)
         const recovery = page.locator('.auto-save-recovery')
@@ -24354,6 +24360,22 @@ async function checkSharedLinkRecoveryPriority(browser) {
           } else if (scenario === 'cold-start') {
             assert(await page.locator('.board-surface [data-piece]').count() === 32 && await page.locator('.mtree-chip').count() === 0, 'the explicit starting-position link restored the older game')
             assert(await read() === null, 'the old recovery survived an explicit starting-position link')
+            // A page left before it has opened the next link must not save the
+            // position it had as that link's, for the reload to offer.
+            await page.evaluate(hash => { location.hash = hash }, '#fen=' + encodeURIComponent(custom))
+            await page.waitForFunction(key => document.querySelectorAll('.board-surface [data-piece]').length === 3 && localStorage.getItem(key), key)
+            await Promise.all([
+              page.waitForEvent('domcontentloaded'),
+              page.evaluate(hash => {
+                window.__leavesBeforeHashChange = true
+                location.hash = hash
+                location.reload()
+              }, initialHash),
+            ])
+            await enlarge()
+            await page.waitForFunction(() => document.querySelectorAll('.board-surface [data-piece]').length === 32)
+            await page.waitForFunction(key => localStorage.getItem(key) === null, key)
+            assert(await recovery.count() === 0, 'a link opened just before a reload offered the previous position instead')
           } else {
             if (scenario === 'hash-position') {
               assert(await read() === null, 'the default-FEN hash did not clear the older recovery')
@@ -24392,7 +24414,7 @@ async function checkSharedLinkRecoveryPriority(browser) {
         assert(errors.length === 0, `shared recovery errors: ${errors.join('; ')}`)
         assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'shared recovery priority overflows')
         const outcome = scenario === 'invalid' ? 'invalid link preserves the old recovery and its actual restored game'
-          : scenario === 'cold-start' ? 'explicit starting-position link opens directly in Analysis and clears older recovery'
+          : scenario === 'cold-start' ? 'explicit starting-position link opens directly in Analysis and clears older recovery, also when reloaded at once'
             : `valid link owns the board; immediate refresh restores later Unicode edits${scenario === 'restricted-position' ? ' with session storage denied' : ''}`
         console.log(`  shared recovery (${width}px, ${scale}x, ${theme}, ${scenario}): ${outcome}`)
       } finally { await context.close() }

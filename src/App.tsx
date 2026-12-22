@@ -6237,6 +6237,10 @@ function App() {
   // deadline for the noisy one.
   const autoSaveLastWriteAtRef = useRef<number | null>(null)
   const autoSaveOwnedRevisionRef = useRef<AutoSaveRevision | null>(null)
+  /** The address the board was opened from. State, so that it changes in the
+      render that changes the board: a page left between the two would save the
+      last game as if the new link had opened it, and a reload would offer it. */
+  const [openedHash, setOpenedHash] = useState(() => window.location.hash)
 
   useLayoutEffect(() => {
     // Read recovery before installing a writer: an early pagehide must not
@@ -6284,7 +6288,7 @@ function App() {
           savedAt, pgn, clock: savedClock, play: savedPlay, cursor: savedCursor,
           positionStudy: isPositionStudy || undefined,
         }
-        recordSharedRecovery(savedAt, window.location.hash)
+        recordSharedRecovery(savedAt, openedHash)
       }
       setAutoSaveResult(result)
     }
@@ -6303,7 +6307,7 @@ function App() {
       window.removeEventListener('pagehide', flush)
       document.removeEventListener('visibilitychange', flushWhenHidden)
     }
-  }, [autoSaveReady, autoSaveRecovery, autoSaveRetry, mainLineNodes, isPositionStudy, evaluationsByFen, pgnHeaders, gameTree.nodesSnapshot, gameTree.current.id])
+  }, [autoSaveReady, autoSaveRecovery, autoSaveRetry, mainLineNodes, isPositionStudy, evaluationsByFen, pgnHeaders, gameTree.nodesSnapshot, gameTree.current.id, openedHash])
 
   const downloadRecoveryPgn = useCallback(() => {
     let url: string | undefined
@@ -6540,6 +6544,7 @@ function App() {
 
   useEffect(() => {
     const loadSharedHash = (event?: HashChangeEvent) => {
+      setOpenedHash(window.location.hash)
       if (!event && resumeSharedRecoveryRef.current) return
       const sharedGame = parseGameShareHash(window.location.hash)
       if (sharedGame && loadSharedGame(sharedGame)) {
