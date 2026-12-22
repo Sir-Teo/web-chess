@@ -595,8 +595,17 @@
 }
 
 @media (max-width: 620px) {
+    /* Two to a row, or one where enlarged text leaves no room for two. */
     .dialog-export-options {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+    }
+
+    .dialog-export-options .dialog-check-option {
+        white-space: normal;
+    }
+
+    .dialog-export-options input {
+        flex: none;
     }
 
     /* As many columns as fit at a finger's width, rather than seven whatever

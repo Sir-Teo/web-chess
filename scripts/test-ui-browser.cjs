@@ -6829,8 +6829,12 @@ async function checkOpponentRetry(browser, scenarios = ['step', 'chosen-focus', 
         const paletteInput = page.getByRole('combobox', { name: 'Search commands', exact: true })
         const retryCommand = page.locator('[data-command-id="retry-opponent"]')
         const queryRetry = async () => {
-          if (scenario === 'command') await page.keyboard.press('Control+k')
-          else await page.getByTestId('command-palette-btn').click()
+          if (scenario === 'command') {
+            // The first screen renders in slices, after the page has loaded: a key pressed before it is there goes nowhere.
+            await page.getByTestId('command-palette-btn').waitFor()
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 50))))
+            await page.keyboard.press('Control+k')
+          } else await page.getByTestId('command-palette-btn').click()
           await paletteInput.fill('Retry opponent')
           await retryCommand.waitFor()
         }

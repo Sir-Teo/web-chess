@@ -256,6 +256,9 @@ import type { ReviewToAdd } from './engine/deckActions'
 import { useMistakeDeck } from './hooks/useMistakeDeck'
 import { useBulkReview } from './hooks/useBulkReview'
 import type { BulkHandover } from './components/BulkReviewDialog'
+// Ahead of App.css, whose touch sizes win ties with them: a dialog that brought its own would load after it and win instead.
+import './components/NewGameDialog.css'
+import './components/CommandPaletteDialog.css'
 import './App.css'
 
 const NewGameDialog = lazy(() =>
