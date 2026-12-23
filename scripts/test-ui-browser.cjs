@@ -25583,8 +25583,21 @@ async function checkAReplacedGameComesBack(browser) {
       await library.waitFor({ state: 'detached' })
       await page.locator('#chessboard-square-f3 [data-piece="wN"]').waitFor()
       assert(await chips() === 3 && await page.locator('.clock-face').count() === 2, `(${width}px) the Library brought back a different game`)
+
+      // A browser that refuses to store it still has it to give back.
+      await page.evaluate(() => {
+        const { setItem } = Storage.prototype
+        Storage.prototype.setItem = function (key, value) {
+          if (key === 'webchess:replaced-games:v1') throw new DOMException('full', 'QuotaExceededError')
+          return setItem.call(this, key, value)
+        }
+      })
+      await start(false)
+      await page.locator('.app-notice').filter({ hasText: 'could not be stored' }).waitFor()
+      await undo.click()
+      await page.locator('#chessboard-square-f3 [data-piece="wN"]').waitFor()
       assert(errors.length === 0, `(${width}px) replacing a game raised page errors: ${errors.join(' | ')}`)
-      console.log(`  replaced game (${width}px): Undo brings back three moves and both clocks; the Library does the same after a reload`)
+      console.log(`  replaced game (${width}px): Undo brings back three moves and both clocks; the Library does the same after a reload; Undo works without storage`)
     } finally { await context.close() }
   }
 }
