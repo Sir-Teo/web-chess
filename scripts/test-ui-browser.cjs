@@ -6017,6 +6017,7 @@ async function checkAMistakeSaysWhy(browser) {
       const reply = page.getByTestId('why-line').nth(1).getByRole('button', { name: 'Play this line up to 3... Nf6', exact: true })
       await reply.focus()
       await page.locator('.board-meta-preview').filter({ hasText: '3... Nf6' }).waitFor()
+      assert(await page.locator('.board-meta-flow').evaluate(flow => flow.scrollWidth <= flow.clientWidth + 1), `(${label}) the strip cuts the preview's name short`)
       await waitForBoardPiece(page, 'g5', 'White knight')
       await waitForBoardPiece(page, 'f6', 'Black knight')
       await reply.blur()

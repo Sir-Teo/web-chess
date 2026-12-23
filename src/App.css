@@ -819,8 +819,12 @@ input[type="checkbox"] {
 .board-meta-strip.is-practice .board-meta-flow { justify-content: flex-end; }
 
 @container board-strip (max-width: 30rem) {
-  .board-meta-strip.is-practice .board-meta-flow { display: none; }
-  .board-meta-practice { flex: 1 1 auto; }
+  .board-meta-strip.is-practice .board-meta-flow:not(:has(.board-meta-preview)) { display: none; }
+
+  /* While a line is previewed the board is not the question's position, and
+     the row says that in the question's place. */
+  .board-meta-strip.is-practice .board-meta-flow:has(.board-meta-preview)>:not(.board-meta-preview) { display: none; }
+  .board-meta-strip.is-practice:not(:has(.board-meta-preview)) .board-meta-practice { flex: 1 1 auto; }
 
   /* Two lines of question rather than half of one, between shorter buttons
      that keep their whole names for a screen reader. */
@@ -830,7 +834,8 @@ input[type="checkbox"] {
     line-height: 1.2;
   }
 
-  .practice-wide {
+  .practice-wide,
+  .board-meta-strip.is-practice:has(.board-meta-preview) .board-meta-practice>[role="status"] {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -841,7 +846,7 @@ input[type="checkbox"] {
 
 /* Text at twice its size on a phone: the question takes a line of its own. */
 @container board-strip (max-width: 14rem) {
-  .board-meta-practice { flex-wrap: wrap; }
+  .board-meta-strip.is-practice:not(:has(.board-meta-preview)) .board-meta-practice { flex-wrap: wrap; }
   .board-meta-practice>[role="status"] { flex-basis: 100%; }
 }
 
