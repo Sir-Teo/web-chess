@@ -15739,7 +15739,7 @@ async function checkTheFirstScreenShowsOnlyWhatApplies(browser) {
         `a first visit on a ${colorScheme} system drew ${first.theme} and stored ${first.stored}`)
       assert(first.status === null && !/Human vs|AI vs AI/.test(first.bottom) && first.lit.length === 0,
         `the first screen named a mode nobody chose: ${JSON.stringify(first)}`)
-      assert(first.pills === 3, `Play offers ${first.pills} game-mode pills, not three`)
+      assert(first.pills === 0, `the first screen offers ${first.pills} game-mode pills beside the start card's own games`)
 
       await page.getByRole('button', { name: 'Analysis', exact: true }).first().click()
       await page.getByRole('button', { name: 'Open PGN and FEN dialog' }).click()
@@ -25339,6 +25339,14 @@ async function checkPracticeJudgesAnotherMove(browser) {
       await page.waitForFunction(() => document.querySelector('[data-review-practice] [role="status"]')?.getAttribute('aria-label')?.startsWith('Not quite.'))
       assert((await label()).includes('Attempt 1.'), `a refused f4 read "${await label()}"`)
       await page.locator('#chessboard-square-f2 [data-piece="wP"]').waitFor()
+      // The board drew f4 and took it back while the game stood still, so the
+      // pawn that returned was a button with no name inside an "empty" image.
+      const returned = await page.evaluate(() => ['f2', 'f4'].map(square => {
+        const element = document.getElementById(`chessboard-square-${square}`)
+        return { role: element.getAttribute('role'), name: element.querySelector('[role="button"]')?.getAttribute('aria-label') ?? element.getAttribute('aria-label') }
+      }))
+      assert(returned[0].role === null && returned[0].name?.startsWith('f2, White pawn') && returned[1].name?.startsWith('f4, empty square'),
+        `after a refused f4 the board is named ${JSON.stringify(returned)}`)
       assert(await variations() === chipsBefore + 1, 'a refused move was left in the tree')
 
       // Unjudged: a search that does not score the move is not a verdict on it.
@@ -25378,6 +25386,231 @@ async function checkPracticeJudgesAnotherMove(browser) {
       console.log(`  practice judge (${width}×${height}, ${theme}): an equally good move is checked on the board and accepted; a worse one is refused and left out of the tree; an unjudged one does not count; a late verdict changes nothing`)
     } finally { await context.close() }
   }
+}
+
+/**
+ * The board keeps to its own column after a review.
+ *
+ * The strip above it does not wrap, and its width was counted in the board's:
+ * with two long names the board was centred in a box wider than its column, and
+ * from 901px to 1280px the panel on the right was drawn over up to 202px of it.
+ * Every square is asked for at its own centre, which is what a finger does.
+ */
+async function checkTheReviewLeavesTheBoardClear(browser) {
+  const pgn = '[White "Duke Karl of Brunswick and Count Isouard"]\n[Black "Paul Morphy, New Orleans"]\n[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1'
+  for (const [width, height, hasTouch] of [[920, 768, false], [1024, 768, true], [1024, 1366, true], [1100, 800, false], [1180, 820, true], [1280, 720, false], [1440, 900, false]]) {
+    const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce', hasTouch })
+    const page = await context.newPage()
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
+      await page.locator('.pgn-dialog textarea').fill(pgn)
+      await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      await page.getByTestId('review-run-summary').waitFor()
+      const covered = () => page.evaluate(() => [...document.querySelectorAll('[id^="chessboard-square-"]')].filter(square => {
+        const box = square.getBoundingClientRect()
+        return !square.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+      }).map(square => square.dataset.square))
+      assert((await covered()).length === 0, `(${width}×${height}) after a review the board is covered at ${(await covered()).join(' ')}`)
+      const strip = await page.evaluate(() => {
+        const widthOf = selector => document.querySelector(selector).getBoundingClientRect().width
+        return { layout: widthOf('.board-stage .board-layout'), stage: widthOf('.board-stage') }
+      })
+      assert(strip.layout <= strip.stage + 0.5, `(${width}×${height}) the board's layout is ${strip.layout}px wide in a ${strip.stage}px column`)
+      console.log(`  review beside the board (${width}×${height}${hasTouch ? ', touch' : ''}): all 64 squares can be pressed under two long names`)
+    } finally { await context.close() }
+  }
+}
+
+/**
+ * Practice keeps its own controls on the screen.
+ *
+ * They were among the readings of a row that scrolls sideways on a phone, so
+ * after a wrong answer Show move was cut in half and Exit was off the edge.
+ */
+async function checkPracticeControlsStayInReach(browser) {
+  for (const [width, height, scale] of [[320, 568, 1], [390, 844, 1], [390, 844, 2], [844, 390, 1], [1024, 768, 1], [1280, 800, 1]]) {
+    const touch = width <= 1024
+    const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce', hasTouch: touch })
+    const page = await context.newPage()
+    try {
+      await page.addInitScript(fakeEngineScript('review-drift'))
+      await page.addInitScript(() => {
+        window.__judgeScores = {}
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local', reviewMaxWorkers: 1 }))
+      })
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.evaluate(scale => { document.documentElement.style.fontSize = `${scale * 100}%` }, scale)
+      await page.getByRole('button', { name: 'Open PGN and FEN dialog', exact: true }).click()
+      await page.locator('.pgn-dialog textarea').fill(SAMPLE_PGN)
+      await page.getByRole('button', { name: 'Import & Review', exact: true }).click()
+      await page.getByTestId('review-run-summary').waitFor()
+      await page.getByRole('button', { name: /^Practice (these \d+ moments|the position before )/ }).first().click()
+      const prompt = page.locator('[data-review-practice]')
+      await prompt.waitFor()
+      const inReach = async when => {
+        const buttons = await prompt.getByRole('button').evaluateAll(nodes => nodes.map(node => {
+          const box = node.getBoundingClientRect()
+          const at = (x, y) => node.contains(document.elementFromPoint(x, y))
+          const y = box.y + box.height / 2
+          return { name: node.textContent, height: box.height, whole: at(box.left + 6, y) && at(box.right - 6, y) && box.left >= 0 && box.right <= innerWidth && node.scrollWidth <= node.clientWidth + 1 }
+        }))
+        const clipped = await prompt.getByRole('status').evaluate(node => node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1)
+        assert(buttons.length >= 2 && buttons.at(-1).name === 'Exit' && buttons.every(button => button.whole && (!touch || width > 900 || meetsTouchTarget(button.height))),
+          `(${width}×${height}, ${scale}x) ${when}, practice controls are out of reach: ${JSON.stringify(buttons)}`)
+        assert(!clipped || scale > 1, `(${width}×${height}, ${scale}x) ${when}, the question is cut short`)
+      }
+      await inReach('at the question')
+      if (width === 320 || width === 1024) await page.screenshot({ path: path.join(os.tmpdir(), `web-chess-practice-strip-${width}.png`) })
+      await prompt.getByRole('button', { name: 'Show move', exact: true }).click()
+      await prompt.getByRole('status').filter({ hasText: 'Answer' }).waitFor()
+      const next = prompt.locator('.practice-run-next')
+      if (await next.count()) await inReach('with the answer shown')
+      await prompt.getByRole('button', { name: 'Exit', exact: true }).click()
+      await prompt.waitFor({ state: 'detached' })
+      console.log(`  practice controls (${width}×${height}, ${scale}x): Show move, Next moment and Exit are whole and pressable beside the question`)
+    } finally { await context.close() }
+  }
+}
+
+/**
+ * One best move, wherever the app names it.
+ *
+ * With seven men or fewer the tablebase knows the answer and the card names its
+ * move, but the line under it, the arrow and the status bar went on giving the
+ * search's: a8=Q in the card, Kg3 everywhere else.
+ */
+async function checkTheTablebaseMoveIsTheOnlyBestMove(browser) {
+  const fen = '8/P6k/8/8/8/8/7K/8 w - - 0 1'
+  for (const width of [1280, 375]) {
+    const context = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: 'reduce' })
+    const page = await context.newPage()
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.addInitScript(() => {
+        window.__previewEndingPv = 'h2g3 h7g6'
+        localStorage.setItem('webchess:analysis-settings:v1', JSON.stringify({ workspaceMode: 'analysis', analysisExperience: 'beginner', autoAnalyze: false, engineProfile: 'lite-single-local' }))
+      })
+      await page.addInitScript(lichessServiceScript({
+        host: 'tablebase.lichess.org',
+        bodyJs: "JSON.stringify({ category: 'win', dtz: 1, moves: [{ uci: 'a7a8q', san: 'a8=Q', category: 'loss', dtz: -2 }, { uci: 'h2g3', san: 'Kg3', category: 'draw', dtz: 0 }] })",
+      }))
+      await page.goto(`${BASE}#fen=${encodeURIComponent(fen)}`, { waitUntil: 'domcontentloaded' })
+      await page.locator('.tablebase-move-row').first().waitFor()
+      await page.getByRole('button', { name: /^Analyze position/ }).first().click()
+      await page.locator('.bottom .best-move').first().waitFor({ state: 'attached' })
+      await page.waitForFunction(() => document.querySelector('.bottom .best-move')?.textContent === 'Best: a8=Q', null, { timeout: 5000 })
+        .catch(async () => fail(`(${width}px) the status bar names "${await page.locator('.bottom .best-move').first().textContent({ timeout: 1000 }).catch(() => 'nothing')}", not a8=Q`))
+      const named = await page.evaluate(() => ({
+        card: document.querySelector('.coach-grid')?.closest('section, .coach-card, div:has(> h3)')?.textContent ?? '',
+        arrows: [...document.querySelectorAll('.board-arrows marker')].map(marker => marker.id.split('-').slice(-2).join('')),
+      }))
+      assert(named.card.includes('a8=Q') && !named.card.includes('Kg3'), `(${width}px) the card names two best moves: ${named.card}`)
+      assert(JSON.stringify(named.arrows) === '["a7a8"]', `(${width}px) the board draws ${JSON.stringify(named.arrows)} for a8=Q`)
+      console.log(`  one best move (${width}px): card, line, arrow and status bar all say a8=Q over a search that prefers Kg3`)
+    } finally { await context.close() }
+  }
+}
+
+/**
+ * A new game does not destroy the one on the board.
+ *
+ * Its moves, opponent, side, clock and place in the line come back with Undo,
+ * or later from the Library, which is also there after a reload.
+ */
+async function checkAReplacedGameComesBack(browser) {
+  for (const width of [1280, 375]) {
+    const context = await browser.newContext({ viewport: { width, height: width > 900 ? 900 : 812 }, reducedMotion: 'reduce', hasTouch: width <= 900 })
+    const page = await context.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.addInitScript(fakeEngineScript())
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+      await page.getByTestId('start-card').waitFor()
+      const undo = page.locator('.app-notice').getByRole('button', { name: 'Undo', exact: true })
+      const start = async clock => {
+        await page.getByRole('button', { name: 'Start new game', exact: true }).first().click()
+        const dialog = page.getByRole('dialog', { name: 'New Game', exact: true })
+        await dialog.getByRole('button', { name: /^Human vs Human:/ }).click()
+        if (clock) await dialog.getByRole('button', { name: /^3 \+ 2:/ }).click()
+        await dialog.getByRole('button', { name: 'Start Game', exact: true }).click()
+        await dialog.waitFor({ state: 'detached' })
+      }
+      const play = async (from, to) => {
+        await page.locator(`#chessboard-square-${from}`).click()
+        await page.locator(`#chessboard-square-${to}`).click()
+        await page.locator(`#chessboard-square-${to} [data-piece]`).waitFor()
+      }
+      const chips = () => page.locator('.mtree-chip').count()
+
+      await start(true)
+      assert(await undo.count() === 0, `(${width}px) a first game offers to undo an empty board`)
+      await play('e2', 'e4'); await play('e7', 'e5'); await play('g1', 'f3')
+      await start(false)
+      await undo.waitFor()
+      const box = await undo.boundingBox()
+      assert(meetsTouchTarget(box.height) && meetsTouchTarget(box.width) && box.x >= 0 && box.x + box.width <= width, `(${width}px) Undo is ${JSON.stringify(box)}`)
+      await assertContrast(page, `replaced game notice / ${width}px`, 5)
+      await page.locator('#chessboard-square-e2 [data-piece="wP"]').waitFor()
+      await undo.click()
+      await page.locator('#chessboard-square-f3 [data-piece="wN"]').waitFor()
+      assert(await chips() === 3 && await page.locator('.clock-face').count() === 2, `(${width}px) Undo brought back ${await chips()} moves and ${await page.locator('.clock-face').count()} clocks`)
+      assert(await page.locator('[data-workspace-mode="play"]').count() === 1, `(${width}px) Undo left the game in Analysis`)
+      assert(await page.evaluate(() => localStorage.getItem('webchess:replaced-games:v1')) === null, `(${width}px) a game back on the board is still listed as replaced`)
+      const resume = page.getByRole('button', { name: /^(Resume|Start clock)/ })
+      if (await resume.count()) await resume.first().click()
+      await play('b8', 'c6')
+      await page.getByRole('button', { name: /^Take back/ }).first().click()
+      await page.locator('#chessboard-square-b8 [data-piece="bN"]').waitFor()
+
+      // Past the notice, and past a reload, it waits in the Library.
+      await start(false)
+      await undo.waitFor()
+      await play('d2', 'd4')
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await page.getByRole('button', { name: /start fresh/i }).first().click()
+      await page.getByRole('button', { name: 'Open saved games library' }).first().click()
+      const library = page.locator('.library-dialog')
+      const replaced = library.getByRole('region', { name: 'Recently replaced games' })
+      const restore = replaced.getByRole('button', { name: /^Restore / })
+      await restore.first().waitFor()
+      assert(await restore.count() === 1 && /^Restore Pass and play, 2 moves · Unfinished/.test(await restore.first().getAttribute('aria-label')),
+        `(${width}px) the Library lists ${await restore.count()} games, the first as "${await restore.first().getAttribute('aria-label')}"`)
+      await assertContrast(page, `recently replaced / ${width}px`, 5)
+      await restore.first().click()
+      await library.waitFor({ state: 'detached' })
+      await page.locator('#chessboard-square-f3 [data-piece="wN"]').waitFor()
+      assert(await chips() === 3 && await page.locator('.clock-face').count() === 2, `(${width}px) the Library brought back a different game`)
+      assert(errors.length === 0, `(${width}px) replacing a game raised page errors: ${errors.join(' | ')}`)
+      console.log(`  replaced game (${width}px): Undo brings back three moves and both clocks; the Library does the same after a reload`)
+    } finally { await context.close() }
+  }
+}
+
+/** The start card's "Choose settings" is about the game it offers, against Stockfish. */
+async function checkTheStartCardOpensItsOwnSettings(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+  const page = await context.newPage()
+  try {
+    await page.addInitScript(fakeEngineScript())
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    const card = page.getByTestId('start-card')
+    await card.waitFor()
+    assert(await page.locator('[data-mode-group="game"]').count() === 0, 'the first screen offers game modes above the start card that offers games')
+    await card.getByRole('button', { name: 'Choose settings', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'New Game', exact: true })
+    const chosen = () => dialog.locator('.mode-card[aria-pressed="true"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? node.textContent))
+    await dialog.waitFor()
+    assert((await chosen()).length === 1 && /Human vs AI/.test((await chosen())[0]), `Choose settings opened on ${JSON.stringify(await chosen())}`)
+    await dialog.getByRole('button', { name: /^Human vs Human:/ }).click()
+    await dialog.getByRole('button', { name: 'Start Game', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: 'Start new game', exact: true }).first().click()
+    await dialog.waitFor()
+    assert(/Human vs Human/.test((await chosen())[0]), `after a game for two, New game opened on ${JSON.stringify(await chosen())}`)
+    console.log('  start card: no second set of game buttons; Choose settings opens on the game against Stockfish, and later on the last mode played')
+  } finally { await context.close() }
 }
 
 async function checkReturnToDrill(browser) {
@@ -28526,6 +28759,11 @@ async function main() {
       checkLearnerLevelIsWeakerThanBeginner,
       checkPracticeOwnsTheBoard,
       checkPracticeJudgesAnotherMove,
+      checkTheReviewLeavesTheBoardClear,
+      checkPracticeControlsStayInReach,
+      checkTheTablebaseMoveIsTheOnlyBestMove,
+      checkAReplacedGameComesBack,
+      checkTheStartCardOpensItsOwnSettings,
       checkBoardDragsLeaveNoListeners,
       checkEngineCrashMidReviewRecovers,
       checkReturnToDrill,

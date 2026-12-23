@@ -796,13 +796,14 @@ input[type="checkbox"] {
   justify-content: flex-end;
 }
 
-.board-meta-flow>.board-meta-practice {
-  flex: 1 1 auto;
+/* A question on the board outranks the readings: it is laid out first, its
+   buttons whole, and only its sentence can shorten. */
+.board-meta-practice {
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 0.42rem;
-  overflow: visible;
   color: var(--info);
 }
 
@@ -810,6 +811,38 @@ input[type="checkbox"] {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* What is left of the row goes to whose move it is, which a board too narrow
+   for both gives up: the move the question asks to improve on says it. */
+.board-meta-strip.is-practice { container: board-strip / inline-size; }
+.board-meta-strip.is-practice .board-meta-flow { justify-content: flex-end; }
+
+@container board-strip (max-width: 30rem) {
+  .board-meta-strip.is-practice .board-meta-flow { display: none; }
+  .board-meta-practice { flex: 1 1 auto; }
+
+  /* Two lines of question rather than half of one, between shorter buttons
+     that keep their whole names for a screen reader. */
+  .board-meta-practice>[role="status"] {
+    flex: 1 1 0;
+    white-space: normal;
+    line-height: 1.2;
+  }
+
+  .practice-wide {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* Text at twice its size on a phone: the question takes a line of its own. */
+@container board-strip (max-width: 14rem) {
+  .board-meta-practice { flex-wrap: wrap; }
+  .board-meta-practice>[role="status"] { flex-basis: 100%; }
 }
 
 
@@ -4743,12 +4776,11 @@ button.pv-move:focus-visible {
     flex: none;
   }
 
-  /* The two that were written to absorb the squeeze have nothing left to
+  /* The one that was written to absorb the squeeze has nothing left to
      absorb: the row is longer than the strip and scrolls. Still the first
-     things to leave the screen, but whole, and reachable by scrolling rather
-     than drawn as a fragment of themselves. */
-  .board-meta-flow>.board-meta-game,
-  .board-meta-flow>.board-meta-practice {
+     thing to leave the screen, but whole, and reachable by scrolling rather
+     than drawn as a fragment of itself. */
+  .board-meta-flow>.board-meta-game {
     flex: none;
   }
 
@@ -5789,6 +5821,16 @@ button.pv-move:focus-visible {
     margin-inline: auto;
     max-width: none;
     flex-shrink: 0;
+  }
+
+  /* As wide as the board and never wider, as in the landscape layout above.
+     Its row does not wrap, so counted in the layout's own width it made the
+     layout as wide as the players' names: after a review the board was centred
+     in a box wider than its column, and the panel beside it covered up to
+     202px of a 320px board. */
+  .board-meta-strip {
+    width: 0;
+    min-width: 100%;
   }
 
   /* An empty graph in the rail is a placeholder, not a destination. It says
@@ -7110,6 +7152,22 @@ button.hint-btn {
   text-wrap: balance;
   box-shadow: var(--shadow-md);
   animation: app-notice-in 160ms ease-out;
+}
+
+/* The region lets presses through to what it covers; its button takes them. */
+.app-notice button {
+  min-width: 44px;
+  min-height: 44px;
+  margin-block: -0.3rem;
+  margin-inline-start: 0.5rem;
+  padding-inline: 0.7rem;
+  border: none;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  pointer-events: auto;
 }
 
 @keyframes app-notice-in {

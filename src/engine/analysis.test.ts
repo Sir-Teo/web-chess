@@ -57,16 +57,26 @@ describe('review analysis helpers', () => {
     expect(evaluations.get(finalFen)?.cp).toBe(900)
   })
 
-  it('plots White expected score from WDL, including when Black is to move', () => {
+  it('plots one scale, whether or not a reading carries a win/draw/loss split', () => {
+    // A review's reading has the split and a cloud evaluation does not. Read on
+    // Stockfish's own scale the first said 94% where the second said 65%.
     const game = new Chess()
     const rootFen = game.fen()
     const move = game.move('e4')!
     const afterFen = game.fen()
     const evaluations = new Map<string, EvalSnapshot>([
-      [rootFen, { cp: 0, wdl: { w: 100, d: 800, l: 100 } }],
-      [afterFen, { cp: 0, wdl: { w: 200, d: 700, l: 100 } }],
+      [rootFen, { cp: 168, wdl: { w: 890, d: 108, l: 2 } }],
+      [afterFen, { cp: -168 }],
     ])
-    expect(buildWinrateSeries([move], evaluations, rootFen).map(point => point.whiteWinrate)).toEqual([50, 45])
+    const [before, after] = buildWinrateSeries([move], evaluations, rootFen).map(point => point.whiteWinrate)
+    expect(before).toBeCloseTo(65, 0)
+    expect(after).toBe(before)
+  })
+
+  it('falls back to the split, White’s way up, for a reading with no score', () => {
+    const game = new Chess()
+    game.move('e4')
+    expect(whiteScoreEstimate(game.fen(), { cp: Number.NaN, wdl: { w: 200, d: 700, l: 100 } })).toBe(45)
   })
 
   it('labels reviewed moves from side-to-move centipawn deltas', () => {
@@ -1406,14 +1416,12 @@ describe('describeAdvantage', () => {
     expect(percent).toBe(Math.round(winPercentFromCp(150)))
   })
 
-  it('takes the White score graph\'s figure when it has one', () => {
-    // Stockfish's win/draw/loss can put White well above what the centipawns
-    // alone convert to; the sentence says the graph's number, the band stays.
+  it('says the White score graph\'s figure, split or no split', () => {
     const fen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1'
     const score = whiteScoreEstimate(fen, { cp: -40, wdl: { w: 50, d: 700, l: 250 } })!
-    expect(score).toBeCloseTo(60)
-    expect(describeAdvantage(40, undefined, score)).toBe('White is slightly better · 60% for White')
-    expect(describeAdvantage(40, undefined, null)).toBe(`White is slightly better · ${Math.round(winPercentFromCp(40))}% for White`)
+    expect(score).toBe(winPercentFromCp(40))
+    expect(describeAdvantage(40, undefined, score)).toBe(describeAdvantage(40, undefined, null))
+    expect(describeAdvantage(40, undefined, 60)).toBe('White is slightly better · 60% for White')
   })
 
   it('says a mate as a mate, on either side', () => {

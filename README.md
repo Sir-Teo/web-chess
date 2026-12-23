@@ -79,6 +79,8 @@ engines, local-only mode, grade verification, Chess960 and benchmarks.
   Chess.com username (`#lichess=NAME`, `#chesscom=NAME`).
 - A saved-game library in IndexedDB with backup and PGN export; the backup
   carries the mistake deck and your openings too.
+- Starting a new game keeps the one on the board: Undo puts it back, and the
+  library lists the last five.
 - Share links for a position or a whole game.
 - Installed, it opens Lichess game links, PGN and FEN shared from other
   apps, and `.pgn` files, and shares a review or a picture of the position.

@@ -92,6 +92,7 @@ import {
   readAutoSavedGame,
   writeAutoSavedGame,
 } from './engine/autoSave'
+import { forgetReplacedGame, keepReplacedGame } from './engine/replacedGames'
 import { AutoSaveStatus } from './components/AutoSaveStatus'
 import { type LibraryWriteResult, useGameLibrary } from './hooks/useGameLibrary'
 import { FEN_PARSE_ERROR, validateFenForAnalysis } from './engine/fen'
@@ -1093,8 +1094,11 @@ function App() {
    */
   const [notice, setNotice] = useState<string | null>(null)
   const noticeTimerRef = useRef<number | null>(null)
-  const announce = useCallback((text: string, holdMs = NOTICE_HOLD_MS) => {
+  /** What the notice offers to take back, for as long as it is up. */
+  const [noticeUndo, setNoticeUndo] = useState<AutoSavedGame | null>(null)
+  const announce = useCallback((text: string, holdMs = NOTICE_HOLD_MS, undo: AutoSavedGame | null = null) => {
     setNotice(text)
+    setNoticeUndo(undo)
     if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
     noticeTimerRef.current = window.setTimeout(() => {
       noticeTimerRef.current = null
@@ -2809,6 +2813,8 @@ function App() {
     last: currentLastBestMove,
     tablebase: tablebaseTopMove,
   })
+  // The status bar names the same move as the card.
+  const statusBestMove = currentLastBestMove && !isCandidateSearch ? tablebaseTopMove ?? currentLastBestMove : currentLastBestMove
   const coachBestMoveIsTablebase = isExactTablebaseCoachMove(coachBestMove, tablebaseTopMove)
   /**
    * A drill asks for the next move of a line from memory, and the engine's
@@ -4593,6 +4599,17 @@ function App() {
 
     if (!ranked.length) return list
 
+    // The tablebase has the answer; a search that prefers another move is not
+    // drawn over it. A reader who asked about certain moves still sees those.
+    if (tablebaseTopMove && !isCandidateSearch && ranked[0]!.uci !== tablebaseTopMove) {
+      list.push({
+        startSquare: tablebaseTopMove.slice(0, 2),
+        endSquare: tablebaseTopMove.slice(2, 4),
+        color: topArrowColor(0),
+      })
+      return list
+    }
+
     const bestScore = ranked[0]!.score
 
     for (const candidate of ranked) {
@@ -4604,7 +4621,7 @@ function App() {
     }
 
     return list
-  }, [activeThreat, currentBoardMove, drillAwaitingAnswer, engineEnabled, fen, hintMove, linePreview, lines, reviewPracticeAwaitingAnswer, showBoardArrows, showTopMoveArrows, topMoveArrowCount])
+  }, [activeThreat, currentBoardMove, drillAwaitingAnswer, engineEnabled, fen, hintMove, isCandidateSearch, linePreview, lines, reviewPracticeAwaitingAnswer, showBoardArrows, showTopMoveArrows, tablebaseTopMove, topMoveArrowCount])
 
   /**
    * What the board is handed: everything the engine has to say, and then the
@@ -5163,6 +5180,9 @@ function App() {
     }
   }, [linePreview])
   const isPreviewingLine = previewChess !== null
+  /** The position with a practice answer on it, drawn while the engine checks it. */
+  const checkingFen = reviewPracticeChecking?.fen
+  const checkingChess = useMemo(() => checkingFen ? new Chess(checkingFen) : null, [checkingFen])
   const previewEnding = useMemo(() => previewChess ? describeGameEnd(previewChess) : null, [previewChess])
 
   const beginPromotion = useCallback(
@@ -5386,9 +5406,11 @@ function App() {
     // The board as drawn is the previewed position while one is up: labelling
     // e4 "empty" under a pawn the reader can see is worse than no label. A
     // preview has no selection and no legal targets, because nothing can be
-    // moved in a position that is not the game.
+    // moved in a position that is not the game. A practice answer being checked
+    // is drawn without being in the game either: named from the game, the piece
+    // that came back after a wrong answer had no name at all.
     syncRenderedBoardAccessibility(
-      previewChess ?? game,
+      previewChess ?? checkingChess ?? game,
       previewChess ? null : selectedSquare,
       previewChess ? [] : legalTargets,
       blindfold,
@@ -5420,7 +5442,7 @@ function App() {
     if (focusedBefore?.matches('[id^="chessboard-square-"]') && (active === document.body || active === focusedBefore)) {
       focusSquare(focusedBefore, true)
     }
-  }, [blindfold, fen, game, legalTargets, premove, premoveAllowed, previewChess, selectedSquare])
+  }, [blindfold, checkingChess, fen, game, legalTargets, premove, premoveAllowed, previewChess, selectedSquare])
 
   const handleBoardKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -5569,9 +5591,12 @@ function App() {
     closeSheets()
     setShowNewGameDialog(true)
   }, [closeSheets, rememberModalTrigger])
+  const boardIsFresh = !gameStarted && mainLineNodes.length <= 1
+  // Before a first game the dialog is the settings of the one the start card
+  // offers, which is against Stockfish.
   const openNewGameDialog = useCallback((event?: SyntheticEvent<HTMLElement>) => {
-    openNewGameDialogForMode(gameMode, event)
-  }, [gameMode, openNewGameDialogForMode])
+    openNewGameDialogForMode(boardIsFresh ? 'human-vs-ai' : gameMode, event)
+  }, [boardIsFresh, gameMode, openNewGameDialogForMode])
   openNewGameDialogRef.current = openNewGameDialog
   const clearDroppedPgnFile = useCallback(() => setDroppedPgnFile(null), [])
   const openPgnDialog = useCallback((event?: SyntheticEvent<HTMLElement>, initialTab: 'import' | 'fen' | 'export' = 'import') => {
@@ -5936,9 +5961,52 @@ function App() {
     }
   }, [])
 
+  /** The board as it could be put back: the game, the place in it, the opponent and the clock. */
+  const snapshotBoardRef = useRef<(savedAt: number) => AutoSavedGame>(null!)
+  snapshotBoardRef.current = savedAt => {
+    const running = clockRef.current
+    return {
+      version: 1,
+      savedAt,
+      pgn: exportAnnotatedPgn(mainLineNodes, evaluationsByFen, pgnHeaders, gameTree.nodesSnapshot),
+      moveCount: mainLineNodes.length - 1,
+      positionStudy: isPositionStudy || undefined,
+      cursor: gameTreeCursor(gameTreeRef.current.currentPath()) ?? undefined,
+      // Banked times, read at this moment, so a clock that is running is stored
+      // as what it would show if it stopped now.
+      clock: running ? {
+        control: running.control,
+        whiteMs: remainingMs(running, 'w', savedAt),
+        blackMs: remainingMs(running, 'b', savedAt),
+        flagged: running.flagged,
+      } : undefined,
+      // Only for a game being played. An imported PGN under analysis has no
+      // side to take, and restoring one into Play mode would invent one.
+      play: playSessionRef.current,
+    }
+  }
+
+  /**
+   * Called before a new game or another game takes the board. An unfinished
+   * one is offered back at once; every one waits in the Library.
+   */
+  const keepBoardGame = useCallback(() => {
+    if (gameTreeRef.current.mainLine().length < 2) return
+    const kept = snapshotBoardRef.current(Date.now())
+    const stored = keepReplacedGame(kept)
+    if (stored && /^\[Result "[01]/m.test(kept.pgn)) return
+    // Undo holds the game itself, so it works where storage does not.
+    announce(stored ? 'Your last game is in the Library.' : 'Your last game could not be stored.', 10_000, kept)
+  }, [announce])
+  /** The same, for a game that was played here: one that was only opened has its own copy. */
+  const keepPlayedGame = useCallback(() => {
+    if (playSessionRef.current || playedHereRef.current?.rootId === gameTreeRef.current.mainLine()[0]?.id) keepBoardGame()
+  }, [keepBoardGame])
+
   const handlePgnImport = useCallback((pgnText: string, options?: PgnImportOptions) => {
     try {
       const importedGame = parsePgnMoveTree(pgnText)
+      keepPlayedGame()
       if (!options?.fromSample) {
         cancelSampleLoad()
       }
@@ -6020,7 +6088,7 @@ function App() {
         : 'Failed to parse PGN. Check the move text, headers, and move numbers.'
       return { ok: false, error: pgnImportUserErrorMessage(error) ?? unreadable }
     }
-  }, [announce, cancelPendingAiMove, cancelSampleLoad, clearBatchReview, clearBoardSelection, clearImportSweep, engineEnabled, game, gameTree, newGame, requestBoardReveal, setPgnHeaders])
+  }, [announce, cancelPendingAiMove, cancelSampleLoad, clearBatchReview, clearBoardSelection, clearImportSweep, engineEnabled, game, gameTree, keepPlayedGame, newGame, requestBoardReveal, setPgnHeaders])
 
   const openSavedReview = useCallback((saved: SavedReview) => {
     const sameLine = saved.lineKey === reviewLineKey(reviewLineNodesRef.current)
@@ -6125,36 +6193,14 @@ function App() {
         setAutoSaveResult('empty')
         return
       }
-      const pgn = exportAnnotatedPgn(mainLineNodes, evaluationsByFen, pgnHeaders, gameTree.nodesSnapshot)
       // Keep the exact metadata this write owns; another tab can save the same
       // PGN in the same millisecond at a different position or clock reading.
-      const savedClock = clockRef.current ? {
-        control: clockRef.current.control,
-        whiteMs: remainingMs(clockRef.current, 'w', savedAt),
-        blackMs: remainingMs(clockRef.current, 'b', savedAt),
-        flagged: clockRef.current.flagged,
-      } : undefined
-      const savedPlay = playSessionRef.current
-      const savedCursor = gameTreeCursor(gameTreeRef.current.currentPath()) ?? undefined
+      const saved = snapshotBoardRef.current(savedAt)
       const result = writeAutoSavedGame(
-        pgn,
-        plies,
-        undefined,
-        savedAt,
-        // Banked times, read at the moment of writing, so a clock that is
-        // running is stored as what it would show if it stopped now.
-        savedClock,
-        // Only for a game being played. An imported PGN under analysis has no
-        // side to take, and restoring one into Play mode would invent one.
-        savedPlay,
-        isPositionStudy,
-        savedCursor,
+        saved.pgn, plies, undefined, savedAt, saved.clock, saved.play, isPositionStudy, saved.cursor,
       )
       if (result === 'saved') {
-        autoSaveOwnedRevisionRef.current = {
-          savedAt, pgn, clock: savedClock, play: savedPlay, cursor: savedCursor,
-          positionStudy: isPositionStudy || undefined,
-        }
+        autoSaveOwnedRevisionRef.current = saved
         recordSharedRecovery(savedAt, openedHash)
       }
       setAutoSaveResult(result)
@@ -6218,24 +6264,13 @@ function App() {
     setShowPgnDialog(true)
   }, [autoSaveReady, autoSaveRecovery, closeSheets, pendingArchiveLink])
 
-  /**
-   * Nothing is recoverable once the auto-save slot is gone, so a failed
-   * restore says what went wrong, keeps the snapshot, and offers the original
-   * text to copy or download before anything is discarded.
-   */
-  const restoreAutoSavedGame = useCallback(() => {
-    if (!autoSaveRecovery) return
-    const result = handlePgnImport(autoSaveRecovery.pgn, { analyzeAfterLoad: true, cursor: autoSaveRecovery.cursor })
-    if (!result.ok) {
-      setAutoSaveRestoreError(result.error ?? 'The saved moves could not be read.')
-      return
-    }
-    autoSaveOwnedRevisionRef.current = autoSaveRecovery
-    setAutoSaveRestoreError(null)
-    setAutoSaveRecovery(null)
+  /** Put a stored game back on the board as it was left, with its opponent and its clock stopped. */
+  const restoreGame = useCallback((saved: AutoSavedGame) => {
+    const result = handlePgnImport(saved.pgn, { analyzeAfterLoad: true, cursor: saved.cursor })
+    if (!result.ok) return result
     // Everything below runs after the import, which resets the board and the
     // clock and sends the workspace to Analysis.
-    const session = autoSaveRecovery.play
+    const session = saved.play
     if (session) {
       // It was a game. Restoring it into the analysis board loses the opponent,
       // which is most of what was in progress.
@@ -6250,21 +6285,42 @@ function App() {
       // Restored after the import, which cleared it along with the board.
       if (session.resignedBy) setResignedBy(session.resignedBy)
     }
-    // Stopped, not running: the reader was not thinking while the page was
-    // closed, and starting a countdown under a board they have not looked at
-    // yet would take time off them for the reload.
-    const saved = autoSaveRecovery.clock
-    if (saved) {
-      setClock({
-        control: saved.control,
-        whiteMs: saved.whiteMs,
-        blackMs: saved.blackMs,
-        running: null,
-        since: null,
-        flagged: saved.flagged,
-      })
+    // Stopped, not running: the reader was not thinking while the game was
+    // away, and starting a countdown under a board they have not looked at
+    // yet would take time off them for that.
+    const { clock: savedClock } = saved
+    if (savedClock) setClock({ ...savedClock, running: null, since: null })
+    return result
+  }, [handlePgnImport, setAiPlayerDifficulty])
+
+  /** "Undo" after a new game, and Restore in the Library. */
+  const restoreReplacedGame = useCallback((saved: AutoSavedGame) => {
+    const result = restoreGame(saved)
+    if (!result.ok) {
+      announce(result.error ?? 'The saved moves could not be read.', NOTICE_EXPLAIN_MS)
+      return
     }
-  }, [autoSaveRecovery, handlePgnImport, setAiPlayerDifficulty])
+    forgetReplacedGame(saved)
+    closeLibraryDialog()
+    requestBoardReveal('board')
+  }, [announce, closeLibraryDialog, requestBoardReveal, restoreGame])
+
+  /**
+   * Nothing is recoverable once the auto-save slot is gone, so a failed
+   * restore says what went wrong, keeps the snapshot, and offers the original
+   * text to copy or download before anything is discarded.
+   */
+  const restoreAutoSavedGame = useCallback(() => {
+    if (!autoSaveRecovery) return
+    const result = restoreGame(autoSaveRecovery)
+    if (!result.ok) {
+      setAutoSaveRestoreError(result.error ?? 'The saved moves could not be read.')
+      return
+    }
+    autoSaveOwnedRevisionRef.current = autoSaveRecovery
+    setAutoSaveRestoreError(null)
+    setAutoSaveRecovery(null)
+  }, [autoSaveRecovery, restoreGame])
 
   const copyAutoSavedPgn = useCallback(async () => {
     const pgn = autoSaveRecovery?.pgn
@@ -6287,6 +6343,7 @@ function App() {
     }
 
     try {
+      keepPlayedGame()
       cancelSampleLoad()
       const rootFen = validation.fen
 
@@ -6329,7 +6386,7 @@ function App() {
     } catch {
       return { ok: false, error: FEN_PARSE_ERROR }
     }
-  }, [cancelPendingAiMove, cancelSampleLoad, clearBatchReview, clearImportSweep, engineEnabled, game, gameTree, newGame, requestBoardReveal, setPgnHeaders])
+  }, [cancelPendingAiMove, cancelSampleLoad, clearBatchReview, clearImportSweep, engineEnabled, game, gameTree, keepPlayedGame, newGame, requestBoardReveal, setPgnHeaders])
 
   const handleAnalysisFenLoad = useCallback(
     (fenText: string) => handleFenLoad(fenText, { forceAnalysis: true }),
@@ -6547,6 +6604,7 @@ function App() {
       difficulty: AiDifficulty
       timeControlId: string
     }) => {
+      keepBoardGame()
       cancelSampleLoad()
       setShowNewGameDialog(false)
       cancelPendingAiMove()
@@ -6609,7 +6667,7 @@ function App() {
       newGameBoardFocusRef.current = true
       requestBoardReveal('board')
     },
-    [cancelPendingAiMove, cancelSampleLoad, clearBatchReview, clearBoardSelection, clearImportSweep, game, gameTree, newGame, requestBoardReveal, retryAiPlayer, setAiPlayerDifficulty, setPgnHeaders],
+    [cancelPendingAiMove, cancelSampleLoad, clearBatchReview, clearBoardSelection, clearImportSweep, game, gameTree, keepBoardGame, newGame, requestBoardReveal, retryAiPlayer, setAiPlayerDifficulty, setPgnHeaders],
   )
 
   /**
@@ -6674,6 +6732,7 @@ function App() {
     if (!humanColor) return
     if (readBoardEnding()) return
 
+    keepPlayedGame()
     cancelSampleLoad()
     cancelPendingAiMove()
     cancelStaleBackgroundAnalysis()
@@ -6729,6 +6788,7 @@ function App() {
     clearImportSweep,
     game,
     gameTree,
+    keepPlayedGame,
     newGame,
     readBoardEnding,
     requestBoardReveal,
@@ -7164,7 +7224,7 @@ function App() {
         : `No legal move from ${selectedSquare} · Choose another piece`
       : 'Drag a piece or select two squares to move'
     : null
-  // Only highlight a mode once a game has started.
+  // A mode is named, and offered to change, once a game has started.
   const gameModeChosen = workspaceMode === 'play' && !startCardShown
   const playEngineStatus = isAiThinking ? 'thinking' : aiPlayer.status
   const aiDifficultyLabel = DIFFICULTY_LABELS[aiDifficulty]
@@ -7360,12 +7420,12 @@ function App() {
         <span className="engine-telemetry-inline">{status === 'unloaded' && 'Last search · '}{engineTelemetry}</span>
       )}
 
-      {currentLastBestMove
+      {statusBestMove
         && !isGameOver
         && !reviewPracticeAwaitingAnswer
         && !drillAwaitingAnswer
         && (
-          <p className="best-move" title={currentLastBestMove}>{isCandidateSearch ? 'Candidate' : 'Best'}: {bestMoveLabel(fen, currentLastBestMove)}</p>
+          <p className="best-move" title={statusBestMove}>{isCandidateSearch ? 'Candidate' : 'Best'}: {bestMoveLabel(fen, statusBestMove)}</p>
         )}
     </>
   )
@@ -7414,7 +7474,13 @@ function App() {
 
       {/* Always in the tree, so a screen reader is told when it fills. */}
       <div className="app-notice-region" role="status" aria-live="polite">
-        {notice && <span className="app-notice">{notice}</span>}
+        {notice && <span className="app-notice">
+          {notice}
+          {noticeUndo && <button type="button" onClick={() => {
+            setNotice(null)
+            restoreReplacedGame(noticeUndo)
+          }}>Undo</button>}
+        </span>}
       </div>
       {/* The engine's replies, spoken and not shown: the board and the move
           list already show them. */}
@@ -7501,7 +7567,10 @@ function App() {
                   Analysis it named a mode nobody was in ("Human vs Human"
                   beside a review) and opened a new game from a pill that
                   looked like a filter. Start new game is still there. */}
-              {workspaceMode === 'play' && (<>
+              {/* And not on the first screen, where nothing is being played for it
+                  to name and the card beside the board offers the games: with
+                  the pills there, seven buttons started one. */}
+              {gameModeChosen && (<>
                 <span className="toolbar-divider desktop-only" />
                 <div className="top-mode-pills" data-mode-group="game" role="group" aria-label="Game mode">
                   {([
@@ -7512,8 +7581,8 @@ function App() {
                     <button
                       key={id}
                       type="button"
-                      className={`gc-pill ${gameModeChosen && gameMode === id ? 'gc-pill-active' : ''}`}
-                      aria-pressed={gameModeChosen && gameMode === id}
+                      className={`gc-pill ${gameMode === id ? 'gc-pill-active' : ''}`}
+                      aria-pressed={gameMode === id}
                       aria-haspopup="dialog"
                       title={title}
                       onClick={event => openNewGameDialogForMode(id, event)}
@@ -7735,7 +7804,7 @@ function App() {
                 /></Suspense>}
                 {winratePoints.length > 1 && currentWinratePoint && (
                   <div className="graph-legend">
-                    <span title="Wins plus half of draws; estimated from the score when WDL is unavailable">White expected score</span>
+                    <span title="White's chances, read from the engine's score; a draw counts as half">White expected score</span>
                     <strong>{currentWinratePoint.whiteWinrate.toFixed(1)}%</strong>
                   </div>
                 )}
@@ -7843,7 +7912,16 @@ function App() {
           tabIndex={-1}
         >
           <div className="board-layout">
-            <div className="board-meta-strip" role="group" aria-label="Current game state">
+            <div className={`board-meta-strip${reviewPractice ? ' is-practice' : ''}`} role="group" aria-label="Current game state">
+              {/* Its own part of the strip, not one of the readings that scroll:
+                  among them, a phone cut Show move in half and left Exit off the
+                  edge. */}
+              {reviewPractice && (
+                <Suspense fallback={null}>
+                  <PracticeStrip practice={reviewPractice} awaitingAnswer={reviewPracticeAwaitingAnswer} run={practiceRunStep}
+                    onReveal={revealPracticeMove} onNext={advancePracticeRun} onExit={exitReviewPractice} />
+                </Suspense>
+              )}
               {/* What the strip says scrolls; what it offers to press does not.
                   The same split the top bar makes, and for the same reason: at
                   375px this row already holds six things, and a flex row with
@@ -7865,10 +7943,6 @@ function App() {
               </span>
               <span className="board-meta-move">{moveNumberLabel}</span>
               <Suspense fallback={null}>
-                {reviewPractice && (
-                  <PracticeStrip practice={reviewPractice} awaitingAnswer={reviewPracticeAwaitingAnswer} run={practiceRunStep}
-                    onReveal={revealPracticeMove} onNext={advancePracticeRun} onExit={exitReviewPractice} />
-                )}
                 {drill && <DrillStrip drill={drill} fen={fen} canReturn={canReturnToDrill} />}
               </Suspense>
               {/* The board is showing a position the game has not reached, and
@@ -8017,7 +8091,7 @@ function App() {
                     />
                   )}
                   <BoardCanvas
-                    position={linePreview ? linePreview.fen : reviewPracticeChecking?.fen ?? fen}
+                    position={linePreview ? linePreview.fen : checkingFen ?? fen}
                     orientation={orientation}
                     width={renderedBoardWidth}
                     notationFontSize={notationFontSize}
@@ -8155,6 +8229,7 @@ function App() {
               onClose={closeLibraryDialog}
               onSave={library.saveGame}
               onLoad={handleLibraryLoad}
+              onRestoreReplaced={restoreReplacedGame}
               onRename={library.renameGame}
               onDelete={library.deleteGame}
               onToggleFavorite={library.toggleFavorite}

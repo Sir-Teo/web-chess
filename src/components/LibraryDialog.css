@@ -414,3 +414,22 @@
         font-size: max(16px, 0.78rem);
     }
 }
+
+.replaced-games-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.replaced-games-header h3 {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+}
+
+.replaced-games .btn-cancel {
+    min-height: 44px;
+    padding-inline: 0.8rem;
+    font-size: 0.75rem;
+}

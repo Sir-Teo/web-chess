@@ -163,6 +163,13 @@ describe('the line the Coach card draws', () => {
     expect(selectCoachLineSource({ fen, storedBestMove: 'g1f3', bestMoveIsTablebase: true })).toBeNull()
   })
 
+  it('never plays out another move than the exact one the card names', () => {
+    const exact = { fen, storedBestMove: 'g1f3', bestMoveIsTablebase: true }
+    expect(selectCoachLineSource({ ...exact, engineLine: { pv: ['e2e4', 'e7e5'] }, cloudMoves: ['d2d4'] })).toBeNull()
+    expect(selectCoachLineSource({ ...exact, engineLine: { pv: ['g1f3', 'e7e5'] } })).toEqual({ fen, pv: ['g1f3', 'e7e5'] })
+    expect(selectCoachLineSource({ ...exact, cloudMoves: ['g1f3', 'd7d5'] })).toEqual({ fen, pv: ['g1f3', 'd7d5'] })
+  })
+
   it('has nothing to draw when nothing has evaluated the position', () => {
     expect(selectCoachLineSource({ fen })).toBeNull()
     expect(selectCoachLineSource({ fen, engineLine: { pv: [] }, cloudMoves: [], storedBestMove: '' })).toBeNull()

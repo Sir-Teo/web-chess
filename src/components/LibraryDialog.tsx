@@ -17,7 +17,9 @@ import {
 } from '../engine/gameLibrary'
 import type { LibraryWriteResult } from '../hooks/useGameLibrary'
 import type { HistoricalSampleGame } from '../assets/historicalSamples'
+import type { AutoSavedGame } from '../engine/autoSave'
 import { HistoricalGames } from './HistoricalGames'
+import { ReplacedGames } from './ReplacedGames'
 import { IconBooks, IconDownload, IconUpload, IconPlay, IconPencil, IconClose } from './icons'
 import './NewGameDialog.css'
 import './LibraryDialog.css'
@@ -40,6 +42,8 @@ type Props = {
     onSave: (name: string, pgn: string) => LibraryWriteResult
     /** Reports a parse failure so a corrupted saved game says so instead of doing nothing. */
     onLoad: (game: LibraryGame) => LibraryWriteResult
+    /** Put back a game that a new one replaced. */
+    onRestoreReplaced?: (game: AutoSavedGame) => void
     onRename: (id: string, name: string) => void
     onDelete: (id: string) => void
     onToggleFavorite: (id: string) => void
@@ -128,6 +132,7 @@ export function LibraryDialog({
     onClose,
     onSave,
     onLoad,
+    onRestoreReplaced,
     onRename,
     onDelete,
     onToggleFavorite,
@@ -509,6 +514,8 @@ export function LibraryDialog({
                             </form>
                         </div>
                     )}
+
+                    {onRestoreReplaced && <ReplacedGames onRestore={onRestoreReplaced} />}
 
                     <div className="dialog-section">
                         {/* Nothing to search or sort until something is saved. */}

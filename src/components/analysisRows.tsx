@@ -289,7 +289,7 @@ export function PracticeStrip({ practice, awaitingAnswer, run, onReveal, onNext,
       <span role="status" aria-live="polite" aria-label={spoken}>{shown}</span>
       {awaitingAnswer && !checking && (
         <button type="button" onClick={onReveal}>
-          Show move
+          Show<span className="practice-wide"> move</span>
         </button>
       )}
       {/* A run of the review's moments: on to the next once this
@@ -297,7 +297,7 @@ export function PracticeStrip({ practice, awaitingAnswer, run, onReveal, onNext,
       {run && !awaitingAnswer && !checking && run.at < run.plies.length - 1 && (
         <button type="button" className="practice-run-next" onClick={onNext}
           aria-label={`Next moment, ${run.at + 2} of ${run.plies.length}`}>
-          Next moment · {run.at + 2}/{run.plies.length}
+          Next<span className="practice-wide"> moment</span> · {run.at + 2}/{run.plies.length}
         </button>
       )}
       <button type="button" onClick={onExit}>

@@ -163,33 +163,37 @@ export function normalizeAutoSavedCursor(value: unknown): number[] | undefined {
   return [...value]
 }
 
+/** A stored game, or nothing. Checked field by field: storage is outside the app's control. */
+export function normalizeAutoSavedGame(value: unknown): AutoSavedGame | null {
+  const parsed = value as Partial<AutoSavedGame> | null
+  if (!parsed || parsed.version !== 1) return null
+  if (typeof parsed.pgn !== 'string' || !parsed.pgn.trim()) return null
+  if (typeof parsed.savedAt !== 'number' || !Number.isFinite(parsed.savedAt)) return null
+  const moveCount = typeof parsed.moveCount === 'number' && Number.isFinite(parsed.moveCount)
+    ? Math.max(0, Math.trunc(parsed.moveCount))
+    : 0
+  const clock = normalizeAutoSavedClock(parsed.clock)
+  const play = normalizeAutoSavedPlay(parsed.play)
+  const cursor = normalizeAutoSavedCursor(parsed.cursor)
+  return {
+    version: 1,
+    savedAt: parsed.savedAt,
+    pgn: parsed.pgn,
+    moveCount,
+    ...(parsed.positionStudy === true && moveCount === 0 ? { positionStudy: true } : {}),
+    ...(clock ? { clock } : {}),
+    ...(play ? { play } : {}),
+    ...(cursor ? { cursor } : {}),
+  }
+}
+
 export function readAutoSavedGame(
   storage: AutoSaveStorage | null = getLocalStorage(),
 ): AutoSavedGame | null {
   if (!storage) return null
   try {
     const raw = readStorage(AUTO_SAVED_GAME_KEY, storage)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<AutoSavedGame> | null
-    if (!parsed || parsed.version !== 1) return null
-    if (typeof parsed.pgn !== 'string' || !parsed.pgn.trim()) return null
-    if (typeof parsed.savedAt !== 'number' || !Number.isFinite(parsed.savedAt)) return null
-    const moveCount = typeof parsed.moveCount === 'number' && Number.isFinite(parsed.moveCount)
-      ? Math.max(0, Math.trunc(parsed.moveCount))
-      : 0
-    const clock = normalizeAutoSavedClock(parsed.clock)
-    const play = normalizeAutoSavedPlay(parsed.play)
-    const cursor = normalizeAutoSavedCursor(parsed.cursor)
-    return {
-      version: 1,
-      savedAt: parsed.savedAt,
-      pgn: parsed.pgn,
-      moveCount,
-      ...(parsed.positionStudy === true && moveCount === 0 ? { positionStudy: true } : {}),
-      ...(clock ? { clock } : {}),
-      ...(play ? { play } : {}),
-      ...(cursor ? { cursor } : {}),
-    }
+    return raw ? normalizeAutoSavedGame(JSON.parse(raw)) : null
   } catch {
     return null
   }

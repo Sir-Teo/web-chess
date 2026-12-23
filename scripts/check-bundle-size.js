@@ -17,14 +17,16 @@ const BUDGETS = {
   // code shared with lazy chunks is not scattered over small files. The
   // entry itself is only the modulepreload polyfill and an import of it.
   // Nearly all of the next figure now, so it shares that budget.
-  entryJsGzip: 135 * KB,
+  entryJsGzip: 136 * KB,
   // The app's own JavaScript that loads before React mounts: the entry and
   // every chunk it preloads, less the library chunks (react, chess) and
   // Rolldown's runtime. Chunking cannot flatter this one. It went from 129.9
   // to 134.4 KB when the app's own board replaced a library's (which was not
   // counted here), and the critical path below lost 15.8 KB with it. Kept
-  // close, to keep what was won: anything new belongs in a lazy chunk.
-  appStartupJsGzip: 135 * KB,
+  // close, to keep what was won: anything new belongs in a lazy chunk. Raised
+  // by 1 KB so that a game a new one replaces is kept and can be undone, which
+  // has to be ready before the board is cleared (135.4 KB).
+  appStartupJsGzip: 136 * KB,
   // Everything index.html makes the browser fetch before React can mount:
   // entry, modulepreloads and stylesheet, gzip (233.9 KB).
   criticalPathGzip: 240 * KB,

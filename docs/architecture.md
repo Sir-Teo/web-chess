@@ -234,6 +234,7 @@ only that move, so clocks, cancelling and the nudges are the same either way.
 | --- | --- | --- |
 | Saved games | IndexedDB, then localStorage, then memory | `engine/gameLibraryStorage.ts` |
 | Game in progress | localStorage, one slot | `engine/autoSave.ts` |
+| Up to five games a new one replaced | localStorage, oldest dropped first | `engine/replacedGames.ts` |
 | Settings | localStorage | `engine/appSettings.ts` |
 | Cloud eval, tablebase, opening caches | localStorage, bounded | `engine/storageCache.ts` |
 | Saved reviews (up to 200) | IndexedDB | `engine/savedReviewStorage.ts` |

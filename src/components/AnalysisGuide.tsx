@@ -7,8 +7,8 @@ export const GraphEstimateGuide = memo(function GraphEstimateGuide() {
     <details className="analysis-guide graph-estimate-guide">
       <summary>Chart guide</summary>
       <div>
-        <p><strong>White score</strong> counts a win as one point and a draw as half a point.
-          It uses Stockfish's win/draw/loss estimate when available and a score-based estimate otherwise.</p>
+        <p><strong>White score</strong> is White's chances in a game between people, from 0 to 100%, read from
+          the engine's score. It counts a draw as half a point, so 50% is an even position.</p>
         <p><strong>Win / draw / loss</strong> shows Stockfish's separate outcome estimates
           for games between strong engines. Your rating, opponent and clock affect the practical outcome.</p>
         <p><strong>Partial charts.</strong> Coverage counts show how many positions have readings.
@@ -33,8 +33,8 @@ export function AnalysisGuide() {
           even after you flip the board. +1.0 is about a pawn of advantage, not a guaranteed extra pawn.</p>
         <p><strong>What is depth?</strong> D16 means a search depth of 16 half-moves.
           Stockfish explores some lines further than others. A deeper search can change its recommendation.</p>
-        <p><strong>Why two charts?</strong> White score combines wins and half of draws into one number.
-          Win/draw/loss shows the three outcomes separately. Neither predicts your personal result.</p>
+        <p><strong>Why two charts?</strong> White score turns the engine's score into one number for games between people.
+          Win/draw/loss shows Stockfish's three outcomes between engines, so it can look far more decided. Neither predicts your personal result.</p>
         <p><strong>Try an idea.</strong> Play on the board or enter a move by name.
           Click a move in an engine line to explore it as a variation. Use the navigation arrows to return.</p>
         <p><strong>Learn from a game.</strong> Import a PGN, open Review, and choose Review game.

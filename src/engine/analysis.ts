@@ -1120,10 +1120,8 @@ const ADVANTAGE_BANDS: Array<{ upTo: number; label: string }> = [
 
 /**
  * `whiteScore` is the percentage the White score graph plots for the same
- * reading. Once that graph took Stockfish's win/draw/loss where it had one,
- * a sentence still converting centipawns said 42% beside a graph saying 60%;
- * given the graph's figure, the two cannot part again. The band still comes
- * from the centipawns, because that is what "slightly better" measures.
+ * reading, passed in so that the sentence and the graph cannot part. The band
+ * comes from the centipawns, because that is what "slightly better" measures.
  */
 export function describeAdvantage(whitePovCp?: number, whitePovMate?: number, whiteScore?: number | null): string | null {
   if (isFiniteNumber(whitePovMate)) {
@@ -1199,16 +1197,28 @@ export function normalizeWhitePovWdl(fen: string, wdl: { w: number; d: number; l
   }
 }
 
-/** Expected points for White: a win counts one, a draw half. */
+/**
+ * White's chances, 0-100: the one figure behind the White score graph, the
+ * Coach's sentence, the evaluation bar and the accuracy.
+ *
+ * It is read from the score, on the {@link winPercentFromCp} curve, whenever
+ * there is a score. Stockfish's win/draw/loss is a different scale -- it says
+ * what happens between two engines, where +1.7 is all but won -- and only some
+ * readings carry it: a cloud evaluation and an imported `[%eval]` do not. Taken
+ * where it was present, one graph mixed the two, and the same position read 94%
+ * in Review and 65% in Analyze, with a drop between two moves that lost
+ * nothing. The split has its own chart; here it answers only for a reading
+ * that has no score.
+ */
 export function whiteScoreEstimate(
   fen: string,
   snapshot: (Pick<EvalSnapshot, 'mate' | 'wdl'> & { cp?: number }) | undefined,
 ): number | null {
   if (!snapshot) return null
-  const wdl = snapshot.wdl && normalizeWhitePovWdl(fen, snapshot.wdl)
-  if (wdl) return wdl.white + wdl.draw / 2
   const cp = scoreToCp(snapshot.cp, snapshot.mate)
-  return isFiniteNumber(cp) ? winPercentFromCp(normalizeWhitePovCp(fen, cp)) : null
+  if (isFiniteNumber(cp)) return winPercentFromCp(normalizeWhitePovCp(fen, cp))
+  const wdl = snapshot.wdl && normalizeWhitePovWdl(fen, snapshot.wdl)
+  return wdl ? wdl.white + wdl.draw / 2 : null
 }
 
 

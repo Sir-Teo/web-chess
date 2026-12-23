@@ -149,7 +149,7 @@ type CoachLineInput = {
   engineLine?: { fen?: string; pv: string[] } | null
   /** Lichess's cached principal variation for this position. */
   cloudMoves?: string[] | null
-  /** The best move stored for this position, from a review or an import sweep. */
+  /** The move the card names as best: the tablebase's, or a search's. */
   storedBestMove?: string | null
   /** Whether that move is the tablebase's, which the card writes out itself. */
   bestMoveIsTablebase?: boolean
@@ -167,6 +167,9 @@ type CoachLineInput = {
  * known -- so it is drawn as one, clickable and previewable like any other.
  * The tablebase move is left out because `coachTablebaseLine` already writes
  * it with its distance to mate, which is more than an arrow would say.
+ *
+ * And a line that starts with another move than an exact one is not drawn at
+ * all: the card named a8=Q as best and played out Kg3 under it.
  */
 export function selectCoachLineSource({
   fen,
@@ -175,9 +178,10 @@ export function selectCoachLineSource({
   storedBestMove,
   bestMoveIsTablebase,
 }: CoachLineInput): CoachLineSource {
-  if (engineLine?.pv?.length) return { fen: engineLine.fen ?? fen, pv: engineLine.pv }
-  if (cloudMoves?.length) return { fen, pv: cloudMoves }
-  if (bestMoveIsTablebase) return null
   const stored = normalizeUciMove(storedBestMove)
+  const agrees = (move: string | undefined) => !bestMoveIsTablebase || normalizeUciMove(move) === stored
+  if (engineLine?.pv?.length && agrees(engineLine.pv[0])) return { fen: engineLine.fen ?? fen, pv: engineLine.pv }
+  if (cloudMoves?.length && agrees(cloudMoves[0])) return { fen, pv: cloudMoves }
+  if (bestMoveIsTablebase) return null
   return stored ? { fen, pv: [stored] } : null
 }
