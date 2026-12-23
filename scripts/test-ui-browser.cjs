@@ -14777,8 +14777,10 @@ async function checkYourOpenings(browser) {
       })
       await page.reload({ waitUntil: 'domcontentloaded' })
       const discard = page.getByRole('button', { name: /start fresh|discard|not now/i }).first()
-      await page.getByTestId('start-card').or(discard).first().waitFor({ timeout: 15000 })
-      if (await discard.isVisible()) await discard.click()
+      // The reviewed game is always offered back, and can be after the Start
+      // card has drawn. Until it is answered the card is behind a dialog.
+      await discard.waitFor({ timeout: 15000 })
+      await discard.click()
       await page.getByTestId('start-card').getByRole('heading', { name: 'Today' }).waitFor({ timeout: 15000 })
       const first = page.getByTestId('start-card').locator('button').first()
       assert(await words(first) === 'Daily practice 4 due today', `the first screen leads with "${await words(first)}"`)
@@ -20538,8 +20540,8 @@ async function checkShortDesktopWindow(browser) {
         }), 'a clock is hidden in the short Play workspace')
       }
       await page.evaluate(() => { document.documentElement.style.fontSize = '16px' })
-      await page.waitForTimeout(400)
-      assert(await page.locator('.app-shell').getAttribute('data-scroll-chrome') === null, 'restoring normal text left the bars detached')
+      await page.waitForFunction(() => document.querySelector('.app-shell')?.getAttribute('data-scroll-chrome') === null, null, { timeout: 5000 })
+        .catch(() => assert(false, 'restoring normal text left the bars detached'))
       assert(await page.locator('.app-shell').evaluate(el => el.scrollTop === 0), 'restoring the fixed workspace retained an old scroll offset')
       assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight), 'short-window layout overflowed the document')
       assert(errors.length === 0, `short-window page errors: ${errors.join('; ')}`)
@@ -27015,6 +27017,9 @@ async function checkCommandPaletteKeyboard(browser) {
       if (await startFresh.count()) await startFresh.first().click()
       const guide = page.locator('.keyboard-guide-btn')
       const hasPointer = await page.evaluate(() => matchMedia('(any-pointer: fine)').matches)
+      // The first render comes in slices: read the page once it is all there.
+      await page.locator('.start-card').waitFor()
+      if (width === 1280 && hasPointer) await guide.waitFor()
       assert(await guide.isVisible() === (width === 1280 && hasPointer), 'shortcut guide did not fit the layout')
       if (await guide.isVisible()) {
         await guide.click()
