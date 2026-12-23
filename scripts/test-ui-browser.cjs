@@ -2360,7 +2360,11 @@ async function checkReviewListFollowsPosition(browser) {
       await expectSelectionVisible()
       assert(await previous.evaluate(el => el === document.activeElement), 'following a review move stole focus from navigation')
       await last.click()
+      await page.waitForFunction(() => document.querySelector('.review-move-list [aria-current="true"]')?.textContent.includes('Nbd7'))
       await expectSelectionVisible()
+      // The list follows the move in the next frame. The row can be in view
+      // already, so let that frame go by before scrolling by hand.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
 
       // Reading earlier rows is independent of the selected board position.
       // A fresh run replaces the report as real search replies arrive.
